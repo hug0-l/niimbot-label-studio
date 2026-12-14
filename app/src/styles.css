@@ -388,6 +388,7 @@ code {
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 8px 8px 0;
   border-bottom: 1px solid var(--border);
@@ -1399,6 +1400,11 @@ button.printer-chip:hover {
 
 .template-preview-empty {
   color: var(--faint);
+}
+
+/* The Print tab wants a bigger version of the same document thumbnail. */
+.print-preview .template-preview {
+  height: 140px;
 }
 
 .template-card-head {

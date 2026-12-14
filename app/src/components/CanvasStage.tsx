@@ -19,6 +19,8 @@ import { paperPreview } from '../paper';
 import type { PaperForm } from '../paper';
 import { SNAP_GRID_OPTIONS_MM, snapRectToBounds } from '../snap';
 import type { SnapSettings } from '../snap';
+import { nextRotation, quarterTurn } from '../rotation';
+import type { Rotation } from '../rotation';
 import { ElementNode } from './ElementNode';
 import type { ElementPatch } from './ElementNode';
 import { CalibrationDialog } from './CalibrationDialog';
@@ -97,12 +99,16 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const groupRef = useRef<Konva.Group>(null);
+  // Wrapper group that turns the whole label view (never the document).
+  const viewGroupRef = useRef<Konva.Group>(null);
   const paperLayerRef = useRef<Konva.Layer>(null);
   const gridLayerRef = useRef<Konva.Layer>(null);
   const overlayLayerRef = useRef<Konva.Layer>(null);
   const trRef = useRef<Konva.Transformer>(null);
   const t = useT();
   const [calibrationOpen, setCalibrationOpen] = useState(false);
+  // View-only rotation of the canvas, cycled from the zoom bar (0/90/180/270).
+  const [viewRotation, setViewRotation] = useState<Rotation>(0);
   const paper = paperPreview(paperType);
   const checkerPattern = useMemo(
     () => (paper.background === 'checkerboard' ? makeCheckerPattern() : null),
@@ -126,8 +132,11 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
     0.5,
     Math.min(
       MAX_FIT,
-      (size.w - PAD * 2) / doc.width_mm,
-      (size.h - PAD * 2) / doc.height_mm,
+      // A quarter turn shows the label sideways, so fit the swapped size.
+      (size.w - PAD * 2) /
+        (viewRotation === 90 || viewRotation === 270 ? doc.height_mm : doc.width_mm),
+      (size.h - PAD * 2) /
+        (viewRotation === 90 || viewRotation === 270 ? doc.width_mm : doc.height_mm),
     ),
   );
   // Fit-relative or absolute (96/25.4 CSS px per mm, calibrated); the zoom
@@ -139,6 +148,45 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const labelH = doc.height_mm * pxPerMm;
   const ox = (size.w - labelW) / 2;
   const oy = (size.h - labelH) / 2;
+
+  // View rotation turns the whole label view around its centre. The paper,
+  // grid and element layers share the same transform, so what you see stays
+  // aligned; the document itself is never touched.
+  const viewCx = ox + labelW / 2;
+  const viewCy = oy + labelH / 2;
+  const { cos: viewCos, sin: viewSin } = quarterTurn(viewRotation);
+  const viewTransform = {
+    x: viewCx,
+    y: viewCy,
+    offsetX: viewCx,
+    offsetY: viewCy,
+    rotation: viewRotation,
+  };
+  /** Stage point → label millimetres (undoes the view rotation). */
+  const stageToLabelMm = (point: { x: number; y: number }) => {
+    const dx = point.x - viewCx;
+    const dy = point.y - viewCy;
+    const rx = viewCx + dx * viewCos + dy * viewSin;
+    const ry = viewCy - dx * viewSin + dy * viewCos;
+    return { x: (rx - ox) / pxPerMm, y: (ry - oy) / pxPerMm };
+  };
+  /** Label millimetres → stage point (applies the view rotation). */
+  const labelMmToStage = (point: { x: number; y: number }) => {
+    const dx = ox + point.x * pxPerMm - viewCx;
+    const dy = oy + point.y * pxPerMm - viewCy;
+    return {
+      x: viewCx + dx * viewCos - dy * viewSin,
+      y: viewCy + dx * viewSin + dy * viewCos,
+    };
+  };
+  /** Axis-aligned bounds of mapped corners. */
+  const boundsOf = (points: Array<{ x: number; y: number }>) => {
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+  };
 
   const selected = doc.elements.find((e) => e.id === selectedIds[selectedIds.length - 1]) ?? null;
 
@@ -170,16 +218,22 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
       exportPng: (dpi: number): string | null => {
         const stage = stageRef.current;
         const group = groupRef.current;
+        const viewGroup = viewGroupRef.current;
         const paperLayer = paperLayerRef.current;
         const grid = gridLayerRef.current;
         const overlay = overlayLayerRef.current;
-        if (!stage || !group || !paperLayer || !grid || !overlay) return null;
+        if (!stage || !group || !viewGroup || !paperLayer || !grid || !overlay) return null;
 
         const saved = {
           x: group.x(),
           y: group.y(),
           sx: group.scaleX(),
           sy: group.scaleY(),
+          viewX: viewGroup.x(),
+          viewY: viewGroup.y(),
+          viewOx: viewGroup.offsetX(),
+          viewOy: viewGroup.offsetY(),
+          viewRotation: viewGroup.rotation(),
           w: stage.width(),
           h: stage.height(),
         };
@@ -189,10 +243,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         const H = Math.max(1, Math.round(doc.height_mm * targetPxPerMm));
 
         // Editor-only chrome: paper preview, grid and transformer are never
-        // part of the exported label.
+        // part of the exported label. The view rotation is a display setting
+        // too, so it is reset (and restored below) for the export.
         paperLayer.visible(false);
         grid.visible(false);
         overlay.visible(false);
+        viewGroup.setAttrs({ x: 0, y: 0, offsetX: 0, offsetY: 0, rotation: 0 });
         group.position({ x: 0, y: 0 });
         group.scale({ x: s, y: s });
         stage.size({ width: W, height: H });
@@ -221,6 +277,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
           overlay.visible(true);
           group.position({ x: saved.x, y: saved.y });
           group.scale({ x: saved.sx, y: saved.sy });
+          viewGroup.setAttrs({
+            x: saved.viewX,
+            y: saved.viewY,
+            offsetX: saved.viewOx,
+            offsetY: saved.viewOy,
+            rotation: saved.viewRotation,
+          });
           stage.size({ width: saved.w, height: saved.h });
           stage.draw();
         }
@@ -257,104 +320,110 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         }}
       >
         <Layer ref={paperLayerRef} listening={false}>
-          <Rect
-            x={ox}
-            y={oy}
-            width={labelW}
-            height={labelH}
-            fill="#ffffff"
-            cornerRadius={1}
-            shadowColor="#000000"
-            shadowBlur={28}
-            shadowOpacity={0.45}
-            shadowOffsetY={8}
-          />
-          {checkerPattern && (
+          <Group {...viewTransform}>
             <Rect
               x={ox}
               y={oy}
               width={labelW}
               height={labelH}
-              // Konva accepts a canvas; react-konva types only declare images.
-              fillPatternImage={checkerPattern as unknown as HTMLImageElement}
-              fillPatternRepeat="repeat"
+              fill="#ffffff"
               cornerRadius={1}
+              shadowColor="#000000"
+              shadowBlur={28}
+              shadowOpacity={0.45}
+              shadowOffsetY={8}
             />
-          )}
-          {paper.blackMark && (
-            <Rect
-              x={ox}
-              y={oy + labelH}
-              width={labelW}
-              height={Math.max(3, pxPerMm * 2)}
-              fill="#111827"
-              cornerRadius={1}
-            />
-          )}
+            {checkerPattern && (
+              <Rect
+                x={ox}
+                y={oy}
+                width={labelW}
+                height={labelH}
+                // Konva accepts a canvas; react-konva types only declare images.
+                fillPatternImage={checkerPattern as unknown as HTMLImageElement}
+                fillPatternRepeat="repeat"
+                cornerRadius={1}
+              />
+            )}
+            {paper.blackMark && (
+              <Rect
+                x={ox}
+                y={oy + labelH}
+                width={labelW}
+                height={Math.max(3, pxPerMm * 2)}
+                fill="#111827"
+                cornerRadius={1}
+              />
+            )}
+          </Group>
         </Layer>
 
         <Layer ref={gridLayerRef} listening={false}>
-          <Group clipX={ox} clipY={oy} clipWidth={labelW} clipHeight={labelH}>
-            {vLines.map((mm) => {
-              const major = Math.abs(mm % 5) < 0.001;
-              return (
-                <Line
-                  key={`v${mm}`}
-                  points={[ox + mm * pxPerMm, oy, ox + mm * pxPerMm, oy + labelH]}
-                  stroke={major ? 'rgba(17,24,39,0.20)' : 'rgba(17,24,39,0.08)'}
-                  strokeWidth={1}
-                />
-              );
-            })}
-            {hLines.map((mm) => {
-              const major = Math.abs(mm % 5) < 0.001;
-              return (
-                <Line
-                  key={`h${mm}`}
-                  points={[ox, oy + mm * pxPerMm, ox + labelW, oy + mm * pxPerMm]}
-                  stroke={major ? 'rgba(17,24,39,0.20)' : 'rgba(17,24,39,0.08)'}
-                  strokeWidth={1}
-                />
-              );
-            })}
+          <Group {...viewTransform}>
+            <Group clipX={ox} clipY={oy} clipWidth={labelW} clipHeight={labelH}>
+              {vLines.map((mm) => {
+                const major = Math.abs(mm % 5) < 0.001;
+                return (
+                  <Line
+                    key={`v${mm}`}
+                    points={[ox + mm * pxPerMm, oy, ox + mm * pxPerMm, oy + labelH]}
+                    stroke={major ? 'rgba(17,24,39,0.20)' : 'rgba(17,24,39,0.08)'}
+                    strokeWidth={1}
+                  />
+                );
+              })}
+              {hLines.map((mm) => {
+                const major = Math.abs(mm % 5) < 0.001;
+                return (
+                  <Line
+                    key={`h${mm}`}
+                    points={[ox, oy + mm * pxPerMm, ox + labelW, oy + mm * pxPerMm]}
+                    stroke={major ? 'rgba(17,24,39,0.20)' : 'rgba(17,24,39,0.08)'}
+                    strokeWidth={1}
+                  />
+                );
+              })}
+            </Group>
+            <Rect
+              x={ox}
+              y={oy}
+              width={labelW}
+              height={labelH}
+              stroke="rgba(255,255,255,0.35)"
+              strokeWidth={1}
+              cornerRadius={1}
+            />
+            <Text
+              x={ox}
+              y={oy - 22}
+              text={`${doc.width_mm} × ${doc.height_mm} mm · ${doc.dpi} dpi`}
+              fontSize={11}
+              fontFamily="system-ui, sans-serif"
+              fill="#8a93a6"
+            />
           </Group>
-          <Rect
-            x={ox}
-            y={oy}
-            width={labelW}
-            height={labelH}
-            stroke="rgba(255,255,255,0.35)"
-            strokeWidth={1}
-            cornerRadius={1}
-          />
-          <Text
-            x={ox}
-            y={oy - 22}
-            text={`${doc.width_mm} × ${doc.height_mm} mm · ${doc.dpi} dpi`}
-            fontSize={11}
-            fontFamily="system-ui, sans-serif"
-            fill="#8a93a6"
-          />
         </Layer>
 
         <Layer>
-          <Group ref={groupRef} x={ox} y={oy} scaleX={scale} scaleY={scale}>
-            {doc.elements.map((el) =>
-              isElementHidden(editorState, el.id) ? null : (
-                <ElementNode
-                  key={el.id}
-                  element={el}
-                  values={doc.values}
-                  locked={isElementLocked(editorState, el.id)}
-                  snapGridMm={snap.enabled ? snap.gridMm : 0}
-                  labelWidthMm={doc.width_mm}
-                  labelHeightMm={doc.height_mm}
-                  onSelect={onSelect}
-                  onChange={onChangeElement}
-                  onContextMenu={onContextMenu}
-                />
-              ),
-            )}
+          <Group ref={viewGroupRef} {...viewTransform}>
+            <Group ref={groupRef} x={ox} y={oy} scaleX={scale} scaleY={scale}>
+              {doc.elements.map((el) =>
+                isElementHidden(editorState, el.id) ? null : (
+                  <ElementNode
+                    key={el.id}
+                    element={el}
+                    values={doc.values}
+                    locked={isElementLocked(editorState, el.id)}
+                    snapGridMm={snap.enabled ? snap.gridMm : 0}
+                    labelWidthMm={doc.width_mm}
+                    labelHeightMm={doc.height_mm}
+                    onSelect={onSelect}
+                    onChange={onChangeElement}
+                    onContextMenu={onContextMenu}
+                  />
+                ),
+              )}
+            </Group>
           </Group>
         </Layer>
 
@@ -376,24 +445,37 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
                 return oldBox;
               }
               if (!snap.enabled) return newBox;
-              // The transformer box is padded; snap the inner node rectangle
-              // in millimetres and map it back to stage coordinates.
-              const inner = {
-                x: (newBox.x + TR_PADDING - ox) / pxPerMm,
-                y: (newBox.y + TR_PADDING - oy) / pxPerMm,
-                w: (newBox.width - TR_PADDING * 2) / pxPerMm,
-                h: (newBox.height - TR_PADDING * 2) / pxPerMm,
-              };
+              // The transformer box is padded and in stage coordinates. Map its
+              // inner rectangle to label millimetres (undoing the view
+              // rotation), snap there, then map the snapped rect back.
+              const corners = [
+                { x: newBox.x + TR_PADDING, y: newBox.y + TR_PADDING },
+                { x: newBox.x + newBox.width - TR_PADDING, y: newBox.y + TR_PADDING },
+                {
+                  x: newBox.x + newBox.width - TR_PADDING,
+                  y: newBox.y + newBox.height - TR_PADDING,
+                },
+                { x: newBox.x + TR_PADDING, y: newBox.y + newBox.height - TR_PADDING },
+              ];
+              const inner = boundsOf(corners.map(stageToLabelMm));
               const snapped = snapRectToBounds(inner, snap.gridMm, {
                 width: doc.width_mm,
                 height: doc.height_mm,
               });
+              const outer = boundsOf(
+                [
+                  { x: snapped.x, y: snapped.y },
+                  { x: snapped.x + snapped.w, y: snapped.y },
+                  { x: snapped.x + snapped.w, y: snapped.y + snapped.h },
+                  { x: snapped.x, y: snapped.y + snapped.h },
+                ].map(labelMmToStage),
+              );
               return {
                 ...newBox,
-                x: ox + snapped.x * pxPerMm - TR_PADDING,
-                y: oy + snapped.y * pxPerMm - TR_PADDING,
-                width: snapped.w * pxPerMm + TR_PADDING * 2,
-                height: snapped.h * pxPerMm + TR_PADDING * 2,
+                x: outer.x - TR_PADDING,
+                y: outer.y - TR_PADDING,
+                width: outer.w + TR_PADDING * 2,
+                height: outer.h + TR_PADDING * 2,
               };
             }}
           />
@@ -465,6 +547,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
             {t('canvas.calibrate')}
           </button>
         )}
+        <button
+          type="button"
+          className={viewRotation ? 'zoom-fit active' : 'zoom-fit'}
+          onClick={() => setViewRotation((current) => nextRotation(current))}
+          title={t('canvas.rotateViewHint')}
+          aria-label={t('canvas.rotateViewAria', { degrees: viewRotation })}
+        >
+          ⟳ {viewRotation}°
+        </button>
         <button
           type="button"
           className={snap.enabled ? 'zoom-fit active' : 'zoom-fit'}

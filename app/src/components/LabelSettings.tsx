@@ -17,9 +17,7 @@ import {
 } from '../paper';
 import type { PaperForm } from '../paper';
 import { NumberInput } from './NumberInput';
-import { PrinterPanel } from './PrinterPanel';
 import { ConsumablePanel } from './ConsumablePanel';
-import { PrintSettings } from './PrintSettings';
 
 interface Props {
   doc: LabelDocument;
@@ -32,8 +30,6 @@ interface Props {
   onPaperTypeChange: (paperType: PaperForm) => void;
   /** Apply the model's dpi and width limit to the document. */
   onApplyModelDefaults: () => void;
-  onTestBackend: () => void;
-  backendBusy: boolean;
   printer: PrinterController;
   /** Last RFID roll read, shared with the Data tab's batch estimate. */
   onRollChange: (roll: RollSnapshot | null) => void;
@@ -47,8 +43,6 @@ export function LabelSettings({
   paperType,
   onPaperTypeChange,
   onApplyModelDefaults,
-  onTestBackend,
-  backendBusy,
   printer,
   onRollChange,
 }: Props) {
@@ -237,25 +231,6 @@ export function LabelSettings({
             </button>
           </div>
         )}
-      </section>
-
-      <section className="section">
-        <h3>{t('printer.title')}</h3>
-        <PrinterPanel printer={printer} />
-        {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
-        <button type="button" className="btn" disabled={backendBusy} onClick={onTestBackend}>
-          {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
-        </button>
-      </section>
-
-      <section className="section">
-        <h3>{t('printSettings.title')}</h3>
-        <PrintSettings
-          key={modelId}
-          spec={profile.spec}
-          paperType={paperType}
-          printer={printer}
-        />
       </section>
 
       <section className="section">

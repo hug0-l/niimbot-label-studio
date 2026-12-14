@@ -21,6 +21,7 @@ const en: Dict = {
   'app.tabLayers': 'Layers',
   'app.tabValues': 'Values',
   'app.tabLabel': 'Label',
+  'app.tabPrint': 'Print',
   'app.tabData': 'Data',
   'app.confirmNew': 'Discard the current label and start a new one?',
   'app.confirmOpen': 'Discard unsaved changes and open another label?',
@@ -300,6 +301,24 @@ const en: Dict = {
   'printSettings.sent': 'Settings sent. The printer is printing a test page.',
   'printSettings.failed': 'Could not configure the printer: {error}',
 
+  'print.previewTitle': 'Print preview',
+  'print.previewSize': 'Label size',
+  'print.previewDots': 'Raster',
+  'print.previewRows': 'Dot rows',
+  'print.previewRowsValue_one': '{count} dot row',
+  'print.previewRowsValue_other': '{count} dot rows',
+  'print.previewHead': 'Print head',
+  'print.previewResolution': 'Printer resolution',
+  'print.previewTooWide':
+    'The label raster is {width} dots wide but the print head only has {head} dots.',
+  'print.previewHint':
+    'The label is rasterized at the printer resolution; one dot row is sent per vertical dot.',
+  'print.batchTitle': 'Batch',
+  'print.batchHint': 'Print or export many labels from an imported table in the Data tab.',
+  'print.batchRemaining_one': '{count} label remains on the current roll.',
+  'print.batchRemaining_other': '{count} labels remain on the current roll.',
+  'print.openBatch': 'Open batch / mail merge',
+
   'consumable.title': 'Consumable',
   'consumable.readRfid': 'Read RFID',
   'consumable.reading': 'Reading…',
@@ -425,6 +444,9 @@ const en: Dict = {
   'canvas.calibrationFactor': 'Scale',
   'canvas.calibrationReset': 'Reset',
   'canvas.calibrationClose': 'Done',
+  'canvas.rotateViewHint':
+    'Rotate the canvas view only: the label and the exported PNG do not change',
+  'canvas.rotateViewAria': 'Rotate view, currently {degrees} degrees',
 
   'data.title': 'Mail merge',
   'data.hint':
@@ -508,6 +530,7 @@ const zhTW: Dict = {
   'app.tabLayers': '圖層',
   'app.tabValues': '數值',
   'app.tabLabel': '標籤',
+  'app.tabPrint': '列印',
   'app.tabData': '資料',
   'app.confirmNew': '要捨棄目前的標籤並重新開始嗎？',
   'app.confirmOpen': '要捨棄未儲存的變更並開啟其他標籤嗎？',
@@ -783,6 +806,22 @@ const zhTW: Dict = {
   'printSettings.sent': '設定已傳送，印表機正在列印測試頁。',
   'printSettings.failed': '無法設定印表機：{error}',
 
+  'print.previewTitle': '列印預覽',
+  'print.previewSize': '標籤尺寸',
+  'print.previewDots': '點陣大小',
+  'print.previewRows': '點列數',
+  'print.previewRowsValue_one': '{count} 列點',
+  'print.previewRowsValue_other': '{count} 列點',
+  'print.previewHead': '列印頭',
+  'print.previewResolution': '印表機解析度',
+  'print.previewTooWide': '標籤點陣寬 {width} 點，但列印頭只有 {head} 點。',
+  'print.previewHint': '標籤會以印表機解析度點陣化，每個垂直點會送出一個點列。',
+  'print.batchTitle': '批次',
+  'print.batchHint': '在「資料」分頁匯入表格後，即可批次列印或匯出多張標籤。',
+  'print.batchRemaining_one': '目前紙卷還剩 {count} 張標籤。',
+  'print.batchRemaining_other': '目前紙卷還剩 {count} 張標籤。',
+  'print.openBatch': '開啟批次／合併列印',
+
   'consumable.title': '耗材',
   'consumable.readRfid': '讀取 RFID',
   'consumable.reading': '讀取中…',
@@ -905,6 +944,8 @@ const zhTW: Dict = {
   'canvas.calibrationFactor': '比例',
   'canvas.calibrationReset': '重設',
   'canvas.calibrationClose': '完成',
+  'canvas.rotateViewHint': '只旋轉畫布檢視：標籤內容與匯出的 PNG 都不會改變',
+  'canvas.rotateViewAria': '旋轉檢視，目前 {degrees} 度',
 
   'data.title': '合併列印',
   'data.hint':

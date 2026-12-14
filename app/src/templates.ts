@@ -9,6 +9,7 @@
  */
 import type { LabelDocument, QrEc, TextAlign } from './types';
 import { parseDocument } from './document';
+import { normalizeRotation, rotateDocument, rotatedSize } from './rotation';
 
 export interface NiimbotTemplateMeta {
   width_mm: number;
@@ -128,7 +129,10 @@ export function niimbotTemplateMeta(raw: unknown): NiimbotTemplateMeta | null {
   const size = templateSize(o);
   if (!size) return null;
   const elementCount = rawElements(o).filter((el) => convertElement(el) !== null).length;
-  return { width_mm: size.width, height_mm: size.height, elementCount };
+  // Report the size the converted document will have: canvasRotate turns the
+  // whole canvas, so a quarter turn swaps width and height.
+  const rotated = rotatedSize(size.width, size.height, normalizeRotation(o.canvasRotate));
+  return { width_mm: rotated.width, height_mm: rotated.height, elementCount };
 }
 
 /** Convert a NIIMBOT template into an editor document. Throws on unusable input. */
@@ -146,7 +150,7 @@ export function parseNiimbotTemplate(raw: unknown): LabelDocument {
     .map(({ el }) => convertElement(el))
     .filter((el): el is RawObject => el !== null);
 
-  return parseDocument({
+  const doc = parseDocument({
     version: 1,
     width_mm: size.width,
     height_mm: size.height,
@@ -154,4 +158,7 @@ export function parseNiimbotTemplate(raw: unknown): LabelDocument {
     values: {},
     elements,
   });
+  // The app stores element geometry in the unrotated canvas; canvasRotate is
+  // the editor view turn. Bake it in so the document matches what the user saw.
+  return rotateDocument(doc, normalizeRotation(o.canvasRotate));
 }

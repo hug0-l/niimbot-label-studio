@@ -1,0 +1,118 @@
+import type { LabelDocument } from '../types';
+import type { PrinterController } from '../hooks/usePrinter';
+import { useT } from '../i18n';
+import { remainingOnRoll } from '../lib/roll';
+import type { RollSnapshot } from '../lib/roll';
+import { effectiveMaxWidthMm, profileForModel } from '../printerProfile';
+import { printMetrics } from '../lib/printMetrics';
+import type { PaperForm } from '../paper';
+import { PrinterPanel } from './PrinterPanel';
+import { PrintSettings } from './PrintSettings';
+import { TemplatePreview } from './TemplatePreview';
+
+interface Props {
+  doc: LabelDocument;
+  /** Selected printer model id; drives the preview raster size. */
+  modelId: string;
+  paperType: PaperForm;
+  printer: PrinterController;
+  onTestBackend: () => void;
+  backendBusy: boolean;
+  /** Open the mail-merge / batch tab. */
+  onOpenBatch: () => void;
+  /** Last RFID roll read, for the batch entry point. */
+  roll: RollSnapshot | null;
+}
+
+/**
+ * Print tab: printer connection, print-quality settings, a preview of the
+ * current label at the model's resolution and the batch entry point. Design
+ * geometry and paper stay in the Label tab; hardware maintenance lives in the
+ * device settings dialog opened from the printer panel.
+ */
+export function PrintPanel({
+  doc,
+  modelId,
+  paperType,
+  printer,
+  onTestBackend,
+  backendBusy,
+  onOpenBatch,
+  roll,
+}: Props) {
+  const t = useT();
+  const profile = profileForModel(modelId);
+  const metrics = printMetrics(doc, profile.spec);
+  const remaining = roll ? remainingOnRoll(roll) : null;
+
+  return (
+    <div>
+      <section className="section">
+        <h3>{t('printer.title')}</h3>
+        <PrinterPanel printer={printer} />
+        {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
+        <button type="button" className="btn" disabled={backendBusy} onClick={onTestBackend}>
+          {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
+        </button>
+      </section>
+
+      <section className="section">
+        <h3>{t('printSettings.title')}</h3>
+        <PrintSettings key={modelId} spec={profile.spec} paperType={paperType} printer={printer} />
+      </section>
+
+      <section className="section print-preview">
+        <h3>{t('print.previewTitle')}</h3>
+        <TemplatePreview doc={doc} />
+        <dl className="printer-meta">
+          <div>
+            <dt>{t('print.previewSize')}</dt>
+            <dd>
+              {doc.width_mm} × {doc.height_mm} mm
+            </dd>
+          </div>
+          <div>
+            <dt>{t('print.previewDots')}</dt>
+            <dd>
+              {metrics.widthDots} × {metrics.heightDots} dots
+            </dd>
+          </div>
+          <div>
+            <dt>{t('print.previewRows')}</dt>
+            <dd>{t('print.previewRowsValue', { count: metrics.rows })}</dd>
+          </div>
+          <div>
+            <dt>{t('print.previewHead')}</dt>
+            <dd>
+              {metrics.headDots} dots · {effectiveMaxWidthMm(profile.spec)} mm
+            </dd>
+          </div>
+          <div>
+            <dt>{t('print.previewResolution')}</dt>
+            <dd>{profile.spec.dpi} dpi</dd>
+          </div>
+        </dl>
+        {!metrics.fitsHead && (
+          <div className="model-warning warn">
+            {t('print.previewTooWide', {
+              width: metrics.widthDots,
+              head: metrics.headDots,
+            })}
+          </div>
+        )}
+        <p className="hint">{t('print.previewHint')}</p>
+      </section>
+
+      <section className="section">
+        <h3>{t('print.batchTitle')}</h3>
+        <p className="hint">{t('print.batchHint')}</p>
+        {remaining !== null && (
+          <p className="hint">{t('print.batchRemaining', { count: remaining })}</p>
+        )}
+        <button type="button" className="btn" onClick={onOpenBatch}>
+          {t('print.openBatch')}
+        </button>
+      </section>
+    </div>
+  );
+}

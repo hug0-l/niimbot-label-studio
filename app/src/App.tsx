@@ -63,11 +63,12 @@ import { Palette } from './components/Palette';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ValuesEditor } from './components/ValuesEditor';
 import { LabelSettings } from './components/LabelSettings';
+import { PrintPanel } from './components/PrintPanel';
 import { LayersPanel } from './components/LayersPanel';
 import { DataPanel } from './components/DataPanel';
 import { TemplatesGallery } from './components/TemplatesGallery';
 
-type Tab = 'element' | 'layers' | 'values' | 'label' | 'data';
+type Tab = 'element' | 'layers' | 'values' | 'label' | 'print' | 'data';
 type ToastKind = 'info' | 'success' | 'error';
 
 interface Toast {
@@ -80,6 +81,7 @@ const TABS: Array<{ id: Tab; labelKey: string }> = [
   { id: 'layers', labelKey: 'app.tabLayers' },
   { id: 'values', labelKey: 'app.tabValues' },
   { id: 'label', labelKey: 'app.tabLabel' },
+  { id: 'print', labelKey: 'app.tabPrint' },
   { id: 'data', labelKey: 'app.tabData' },
 ];
 
@@ -1016,7 +1018,7 @@ export default function App() {
         onSave={saveDocument}
         onSaveProject={() => void saveProject()}
         onExport={exportPng}
-        onOpenPrinter={() => setTab('label')}
+        onOpenPrinter={() => setTab('print')}
         printerName={printer.connected?.name ?? (printer.connected ? printer.connected.address : null)}
       />
 
@@ -1125,10 +1127,25 @@ export default function App() {
                 paperType={paperType}
                 onPaperTypeChange={setPaperType}
                 onApplyModelDefaults={applyDefaults}
-                onTestBackend={() => void testBackend()}
-                backendBusy={backendBusy}
                 printer={printer}
                 onRollChange={applyRoll}
+              />
+            </div>
+            <div
+              id="panel-print"
+              role="tabpanel"
+              aria-labelledby="tab-print"
+              hidden={tab !== 'print'}
+            >
+              <PrintPanel
+                doc={doc}
+                modelId={modelId}
+                paperType={paperType}
+                printer={printer}
+                onTestBackend={() => void testBackend()}
+                backendBusy={backendBusy}
+                onOpenBatch={() => setTab('data')}
+                roll={roll}
               />
             </div>
             <div
@@ -1168,7 +1185,7 @@ export default function App() {
             : t('footer.nothingSelected')}
         </span>
         <div className="spacer" />
-        <button type="button" className="printer-chip" onClick={() => setTab('label')}>
+        <button type="button" className="printer-chip" onClick={() => setTab('print')}>
           <span className={printer.connected ? 'printer-dot connected' : 'printer-dot'} />
           {printer.connected
             ? t('footer.printerConnected', { name: printer.connected.name ?? printer.connected.address })

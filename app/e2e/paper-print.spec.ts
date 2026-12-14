@@ -22,7 +22,7 @@ test('paper presets resize the label and changing the form hints at calibration'
 
 test('print settings are desktop-gated and disabled without a printer', async ({ page }) => {
   await gotoApp(page);
-  await page.getByRole('tab', { name: 'Label' }).click();
+  await page.getByRole('tab', { name: 'Print' }).click();
 
   const settings = page
     .locator('section')
@@ -30,6 +30,26 @@ test('print settings are desktop-gated and disabled without a printer', async ({
   await expect(settings.getByText(/Desktop app only/)).toBeVisible();
   await expect(settings.getByRole('button', { name: 'Test page' })).toBeDisabled();
   await expect(settings.getByRole('slider').first()).toBeDisabled();
+});
+
+test('the Print tab previews the label at printer resolution', async ({ page }) => {
+  await gotoApp(page);
+  await page.getByRole('tab', { name: 'Print' }).click();
+
+  const preview = page.locator('section').filter({ hasText: 'Print preview' });
+  // Default document 30 × 20 mm at the D11 Pro's 300 dpi -> 354 × 236 dots.
+  await expect(preview.getByText('354 × 236 dots')).toBeVisible();
+  await expect(preview.getByText('236 dot rows')).toBeVisible();
+  // 12 mm print head at 300 dpi = 142 dots; the label is wider.
+  await expect(preview.getByText('142 dots · 12 mm')).toBeVisible();
+  await expect(preview.getByText(/print head only has 142 dots/)).toBeVisible();
+
+  // Batch entry point opens the mail-merge tab.
+  await page.getByRole('button', { name: 'Open batch / mail merge' }).click();
+  await expect(page.getByRole('tab', { name: 'Data' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
 });
 
 test('flags built-in templates wider than the selected printer', async ({ page }) => {
