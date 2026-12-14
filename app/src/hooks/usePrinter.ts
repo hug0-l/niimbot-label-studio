@@ -1,0 +1,121 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { PrinterDevice, PrinterInfo } from '../lib/tauri';
+import {
+  connectPrinter,
+  disconnectPrinter,
+  isTauri,
+  printerStatus,
+  scanPrinters,
+} from '../lib/tauri';
+
+/** Error to render through i18n: `key` is a message key, `detail` the backend text. */
+export interface PrinterNotice {
+  key: string;
+  detail?: string;
+}
+
+export interface PrinterController {
+  desktop: boolean;
+  devices: PrinterDevice[];
+  connected: PrinterInfo | null;
+  scanning: boolean;
+  connecting: string | null;
+  disconnecting: boolean;
+  notice: PrinterNotice | null;
+  scan: () => Promise<void>;
+  connect: (address: string) => Promise<void>;
+  disconnect: () => Promise<void>;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** BLE printer connection state shared by the toolbar chip and the Printer panel. */
+export function usePrinter(): PrinterController {
+  const desktop = isTauri();
+  const [devices, setDevices] = useState<PrinterDevice[]>([]);
+  const [connected, setConnected] = useState<PrinterInfo | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [notice, setNotice] = useState<PrinterNotice | null>(null);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let cancelled = false;
+    // A missing command or absent printer is not an error worth banner-ing on load.
+    printerStatus()
+      .then((info) => {
+        if (!cancelled) setConnected(info);
+      })
+      .catch(() => {
+        // Keep the "not connected" state; explicit actions surface errors.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [desktop]);
+
+  const scan = useCallback(async () => {
+    if (!desktop) {
+      setNotice({ key: 'printer.desktopOnly' });
+      return;
+    }
+    setScanning(true);
+    setNotice(null);
+    try {
+      setDevices(await scanPrinters());
+    } catch (err) {
+      setNotice({ key: 'printer.scanFailed', detail: errorText(err) });
+    } finally {
+      setScanning(false);
+    }
+  }, [desktop]);
+
+  const connect = useCallback(async (address: string) => {
+    if (!desktop) {
+      setNotice({ key: 'printer.desktopOnly' });
+      return;
+    }
+    setConnecting(address);
+    setNotice(null);
+    try {
+      setConnected(await connectPrinter(address));
+    } catch (err) {
+      setNotice({ key: 'printer.connectFailed', detail: errorText(err) });
+    } finally {
+      setConnecting(null);
+    }
+  }, [desktop]);
+
+  const disconnect = useCallback(async () => {
+    if (!desktop) {
+      setNotice({ key: 'printer.desktopOnly' });
+      return;
+    }
+    setDisconnecting(true);
+    setNotice(null);
+    try {
+      await disconnectPrinter();
+      setConnected(null);
+    } catch (err) {
+      setNotice({ key: 'printer.disconnectFailed', detail: errorText(err) });
+    } finally {
+      setDisconnecting(false);
+    }
+  }, [desktop]);
+
+  return {
+    desktop,
+    devices,
+    connected,
+    scanning,
+    connecting,
+    disconnecting,
+    notice,
+    scan,
+    connect,
+    disconnect,
+  };
+}

@@ -19,6 +19,10 @@ export interface TextElement extends BaseElement {
   text: string;
   font_size_mm: number;
   align: TextAlign;
+  /** Optional font family name; absent means the editor default. */
+  font_family?: string;
+  /** Optional font file path for the printer renderer (not loaded by the webview). */
+  font_path?: string;
 }
 
 export interface QrElement extends BaseElement {

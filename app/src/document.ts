@@ -154,14 +154,19 @@ function parseElement(raw: unknown): LabelElement | null {
   const h = Math.max(1, num(o.h_mm, 5));
   const common = { id: newId(), x_mm: x, y_mm: y, w_mm: w, h_mm: h };
   switch (type) {
-    case 'text':
+    case 'text': {
+      const fontFamily = typeof o.font_family === 'string' ? o.font_family.trim() : '';
+      const fontPath = typeof o.font_path === 'string' ? o.font_path.trim() : '';
       return {
         ...common,
         type,
         text: String(o.text ?? ''),
         font_size_mm: Math.max(0.5, num(o.font_size_mm, 2.5)),
         align: TEXT_ALIGNS.includes(o.align as TextAlign) ? (o.align as TextAlign) : 'left',
+        ...(fontFamily ? { font_family: fontFamily } : {}),
+        ...(fontPath ? { font_path: fontPath } : {}),
       };
+    }
     case 'qr':
       return {
         ...common,
@@ -238,7 +243,14 @@ export function serializeDocument(doc: LabelDocument): LabelDocumentJson {
       switch (el.type) {
         case 'text': {
           const t = el as TextElement;
-          return { ...base, text: t.text, font_size_mm: round2(t.font_size_mm), align: t.align };
+          return {
+            ...base,
+            text: t.text,
+            font_size_mm: round2(t.font_size_mm),
+            align: t.align,
+            ...(t.font_family ? { font_family: t.font_family } : {}),
+            ...(t.font_path ? { font_path: t.font_path } : {}),
+          };
         }
         case 'qr': {
           const q = el as QrElement;

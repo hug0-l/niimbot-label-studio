@@ -1,3 +1,4 @@
+import { LANGS, useI18n } from '../i18n';
 import {
   IconExport,
   IconNew,
@@ -11,45 +12,75 @@ interface Props {
   onOpen: () => void;
   onSave: () => void;
   onExport: () => void;
+  onOpenPrinter: () => void;
+  printerName: string | null;
 }
 
-export function Toolbar({ onNew, onOpen, onSave, onExport }: Props) {
+export function Toolbar({
+  onNew,
+  onOpen,
+  onSave,
+  onExport,
+  onOpenPrinter,
+  printerName,
+}: Props) {
+  const { t, lang, setLang } = useI18n();
+
   return (
     <header className="toolbar">
       <div className="brand">
         <div className="brand-mark">N</div>
         <div className="brand-text">
           <div className="brand-name">Label Studio</div>
-          <div className="brand-sub">NIIMBOT · mm editor</div>
+          <div className="brand-sub">{t('toolbar.brandSub')}</div>
         </div>
       </div>
 
-      <button type="button" className="tbtn" onClick={onNew} data-tip="New label">
-        <IconNew /> New
+      <button type="button" className="tbtn" onClick={onNew} data-tip={t('toolbar.newTip')}>
+        <IconNew /> {t('toolbar.new')}
       </button>
-      <button type="button" className="tbtn" onClick={onOpen} data-tip="Open label JSON">
-        <IconOpen /> Open
+      <button type="button" className="tbtn" onClick={onOpen} data-tip={t('toolbar.openTip')}>
+        <IconOpen /> {t('toolbar.open')}
       </button>
-      <button type="button" className="tbtn" onClick={onSave} data-tip="Save label JSON (Ctrl+S)">
-        <IconSave /> Save
+      <button type="button" className="tbtn" onClick={onSave} data-tip={t('toolbar.saveTip')}>
+        <IconSave /> {t('toolbar.save')}
       </button>
       <button
         type="button"
         className="tbtn"
         onClick={onExport}
-        data-tip="Export a PNG at the label's print resolution"
+        data-tip={t('toolbar.exportTip')}
       >
-        <IconExport /> Export PNG
+        <IconExport /> {t('toolbar.export')}
       </button>
 
       <div className="spacer" />
 
-      <span className="printer-chip">
-        <span className="printer-dot" /> No printer
-      </span>
-      <span className="tip-wrap" data-tip="Connect a printer to enable printing">
+      <div className="lang-switch" role="group" aria-label={t('toolbar.language')}>
+        {LANGS.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            className={lang === option.id ? 'active' : ''}
+            onClick={() => setLang(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+
+      <button
+        type="button"
+        className="printer-chip"
+        onClick={onOpenPrinter}
+        data-tip={t('printer.title')}
+      >
+        <span className={printerName ? 'printer-dot connected' : 'printer-dot'} />
+        {printerName ?? t('printer.chipNone')}
+      </button>
+      <span className="tip-wrap" data-tip={t('toolbar.printTip')}>
         <button type="button" className="tbtn primary" disabled>
-          <IconPrint /> Print
+          <IconPrint /> {t('toolbar.print')}
         </button>
       </span>
     </header>

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { ElementType } from '../types';
+import { useT } from '../i18n';
 import {
   IconBarcode,
   IconDataMatrix,
@@ -15,37 +16,48 @@ interface Props {
 
 const ITEMS: Array<{
   type: ElementType;
-  label: string;
+  labelKey: string;
   icon: ReactNode;
-  tip: string;
+  tipKey: string;
 }> = [
-  { type: 'text', label: 'Text', icon: <IconText size={18} />, tip: 'Add a text element' },
-  { type: 'qr', label: 'QR', icon: <IconQr size={18} />, tip: 'Add a QR code' },
-  { type: 'barcode', label: 'Barcode', icon: <IconBarcode size={18} />, tip: 'Add a 1D barcode' },
+  { type: 'text', labelKey: 'palette.text', icon: <IconText size={18} />, tipKey: 'palette.textTip' },
+  { type: 'qr', labelKey: 'palette.qr', icon: <IconQr size={18} />, tipKey: 'palette.qrTip' },
+  {
+    type: 'barcode',
+    labelKey: 'palette.barcode',
+    icon: <IconBarcode size={18} />,
+    tipKey: 'palette.barcodeTip',
+  },
   {
     type: 'datamatrix',
-    label: 'Data MX',
+    labelKey: 'palette.dataMatrix',
     icon: <IconDataMatrix size={18} />,
-    tip: 'Add a Data Matrix code',
+    tipKey: 'palette.dataMatrixTip',
   },
-  { type: 'image', label: 'Image', icon: <IconImage size={18} />, tip: 'Add an image' },
+  {
+    type: 'image',
+    labelKey: 'palette.image',
+    icon: <IconImage size={18} />,
+    tipKey: 'palette.imageTip',
+  },
 ];
 
 export function Palette({ onAdd, onAddImage }: Props) {
+  const t = useT();
   return (
-    <nav className="palette" aria-label="Element palette">
-      <div className="palette-title">Insert</div>
+    <nav className="palette" aria-label={t('palette.aria')}>
+      <div className="palette-title">{t('palette.insert')}</div>
       {ITEMS.map((item) => (
         <button
           key={item.type}
           type="button"
           className="pal-btn"
-          data-tip={item.tip}
+          data-tip={t(item.tipKey)}
           data-tip-side="right"
           onClick={() => (item.type === 'image' ? onAddImage() : onAdd(item.type))}
         >
           {item.icon}
-          <span>{item.label}</span>
+          <span>{t(item.labelKey)}</span>
         </button>
       ))}
     </nav>

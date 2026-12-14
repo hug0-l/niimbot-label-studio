@@ -3,6 +3,9 @@ import type Konva from 'konva';
 import type { LabelElement, TextAlign, QrEc } from '../types';
 import { resolveTemplate } from '../document';
 import { BASE_PX_PER_MM } from '../constants';
+import { defaultFontStack, fontFamilyCss } from '../fonts';
+import { useI18n } from '../i18n';
+import type { Lang, Translate } from '../i18n';
 import { useCodePreview } from '../hooks/useCodePreview';
 import { blankImageSrc, useHtmlImage } from '../hooks/useHtmlImage';
 
@@ -13,6 +16,8 @@ export interface ElementPatch {
   h_mm?: number;
   text?: string;
   font_size_mm?: number;
+  font_family?: string;
+  font_path?: string;
   align?: TextAlign;
   data?: string;
   ec?: QrEc;
@@ -31,9 +36,8 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-const FONT_STACK = '"Segoe UI", system-ui, sans-serif';
-
 export function ElementNode({ element, values, onSelect, onChange }: Props) {
+  const { t, lang } = useI18n();
   const w = element.w_mm * BASE_PX_PER_MM;
   const h = element.h_mm * BASE_PX_PER_MM;
 
@@ -75,7 +79,7 @@ export function ElementNode({ element, values, onSelect, onChange }: Props) {
         height={h}
         text={resolveTemplate(element.text, values)}
         fontSize={element.font_size_mm * BASE_PX_PER_MM}
-        fontFamily={FONT_STACK}
+        fontFamily={fontFamilyCss(element.font_family, lang)}
         fill="#111827"
         align={element.align}
         verticalAlign="top"
@@ -92,6 +96,8 @@ export function ElementNode({ element, values, onSelect, onChange }: Props) {
       common={common}
       w={w}
       h={h}
+      t={t}
+      lang={lang}
     />
   );
 }
@@ -102,9 +108,11 @@ interface InnerProps {
   common: Record<string, unknown>;
   w: number;
   h: number;
+  t: Translate;
+  lang: Lang;
 }
 
-function CodeOrImageNode({ element, values, common, w, h }: InnerProps) {
+function CodeOrImageNode({ element, values, common, w, h, t, lang }: InnerProps) {
   const isImage = element.type === 'image';
   const preview = useCodePreview(element, values);
   const src = isImage
@@ -115,13 +123,13 @@ function CodeOrImageNode({ element, values, common, w, h }: InnerProps) {
   let overlay: string | null = null;
   let overlayColor = '#94a3b8';
   if (isImage && !(element as { path: string }).path) {
-    overlay = 'Choose image…';
+    overlay = t('element.chooseImage');
   } else if (!isImage) {
-    if (preview.empty) overlay = 'No data';
+    if (preview.empty) overlay = t('element.noData');
     else if (preview.error) {
       overlay = preview.error;
       overlayColor = '#b45309';
-    } else if (!preview.src) overlay = 'Rendering…';
+    } else if (!preview.src) overlay = t('element.rendering');
   }
 
   return (
@@ -141,7 +149,7 @@ function CodeOrImageNode({ element, values, common, w, h }: InnerProps) {
           height={h}
           text={overlay}
           fontSize={10}
-          fontFamily={FONT_STACK}
+          fontFamily={defaultFontStack(lang)}
           fill={overlayColor}
           align="center"
           verticalAlign="middle"

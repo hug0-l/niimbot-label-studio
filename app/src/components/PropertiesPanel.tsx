@@ -1,7 +1,9 @@
+import { useState } from 'react';
 import type { LabelDocument, LabelElement } from '../types';
-import { ELEMENT_TYPE_LABEL } from '../types';
 import { BARCODE_SYMBOLOGIES, QR_EC_LEVELS } from '../document';
 import type { QrEc, TextAlign } from '../types';
+import { CUSTOM_FONT_ID, FONT_OPTIONS } from '../fonts';
+import { elementTypeKey, useT } from '../i18n';
 import { NumberInput } from './NumberInput';
 import type { ElementPatch } from './ElementNode';
 import {
@@ -35,36 +37,45 @@ export function PropertiesPanel({
   onZOrder,
   onPickImage,
 }: Props) {
+  const t = useT();
+  // Which element is showing the custom font-path field while no path is set yet.
+  const [customFontFor, setCustomFontFor] = useState<string | null>(null);
+
   if (!element) {
     return (
       <div className="empty-state">
         <div className="big">
           <IconText size={20} />
         </div>
-        <p>No element selected</p>
+        <p>{t('props.empty')}</p>
+        <p className="hint">{t('props.emptyHint')}</p>
         <p className="hint">
-          Click an element on the canvas, or add one from the palette on the left.
-        </p>
-        <p className="hint">
-          <kbd>Del</kbd> delete · <kbd>Ctrl</kbd>+<kbd>S</kbd> save · arrow keys nudge
+          <kbd>Del</kbd> {t('common.delete')} · <kbd>Ctrl</kbd>+<kbd>S</kbd>{' '}
+          {t('common.save')} · {t('props.arrowNudge')}
         </p>
       </div>
     );
   }
 
   const index = doc.elements.findIndex((e) => e.id === element.id);
+  const presetIds = FONT_OPTIONS.map((o) => o.id);
+  const fontFamily = element.type === 'text' ? (element.font_family ?? '') : '';
+  const fontPath = element.type === 'text' ? (element.font_path ?? '') : '';
+  const customFont = Boolean(fontPath) || customFontFor === element.id;
+  const extraFamily = !customFont && fontFamily && !presetIds.includes(fontFamily) ? fontFamily : null;
+  const fontSelectValue = customFont ? CUSTOM_FONT_ID : fontFamily;
 
   return (
     <div>
       <div className="element-heading">
-        <span className="type-chip">{ELEMENT_TYPE_LABEL[element.type]}</span>
+        <span className="type-chip">{t(elementTypeKey(element.type))}</span>
         <span className="muted">
-          layer {index + 1}/{doc.elements.length}
+          {t('props.layer', { index: index + 1, total: doc.elements.length })}
         </span>
       </div>
 
       <section className="section">
-        <h3>Geometry</h3>
+        <h3>{t('props.geometry')}</h3>
         <div className="grid-2">
           <NumberInput
             label="X"
@@ -81,14 +92,14 @@ export function PropertiesPanel({
             onChange={(v) => onChange(element.id, { y_mm: v })}
           />
           <NumberInput
-            label="Width"
+            label={t('common.width')}
             value={element.w_mm}
             min={1}
             suffix="mm"
             onChange={(v) => onChange(element.id, { w_mm: v })}
           />
           <NumberInput
-            label="Height"
+            label={t('common.height')}
             value={element.h_mm}
             min={1}
             suffix="mm"
@@ -98,18 +109,18 @@ export function PropertiesPanel({
       </section>
 
       <section className="section">
-        <h3>Content</h3>
+        <h3>{t('props.content')}</h3>
         {element.type === 'text' && (
           <>
             <label className="field">
-              <span className="label">Text (use {'{key}'} placeholders)</span>
+              <span className="label">{t('props.textLabel')}</span>
               <textarea
                 value={element.text}
                 onChange={(e) => onChange(element.id, { text: e.target.value })}
               />
             </label>
             <NumberInput
-              label="Font size"
+              label={t('props.fontSize')}
               value={element.font_size_mm}
               min={0.5}
               max={100}
@@ -117,8 +128,47 @@ export function PropertiesPanel({
               suffix="mm"
               onChange={(v) => onChange(element.id, { font_size_mm: v })}
             />
+            <label className="field">
+              <span className="label">{t('props.fontFamily')}</span>
+              <select
+                value={fontSelectValue}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (value === CUSTOM_FONT_ID) {
+                    setCustomFontFor(element.id);
+                    return;
+                  }
+                  setCustomFontFor(null);
+                  onChange(element.id, { font_family: value, font_path: '' });
+                }}
+              >
+                {FONT_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {t(option.labelKey)}
+                  </option>
+                ))}
+                {extraFamily && <option value={extraFamily}>{extraFamily}</option>}
+                <option value={CUSTOM_FONT_ID}>{t('font.custom')}</option>
+              </select>
+            </label>
+            {customFont && (
+              <>
+                <label className="field">
+                  <span className="label">{t('props.fontPath')}</span>
+                  <input
+                    type="text"
+                    value={fontPath}
+                    placeholder="C:\Windows\Fonts\msjh.ttc"
+                    onChange={(e) => onChange(element.id, { font_path: e.target.value })}
+                  />
+                </label>
+                <p className="hint" style={{ marginTop: 0 }}>
+                  {t('props.fontPathHint')}
+                </p>
+              </>
+            )}
             <div className="field">
-              <span className="label">Align</span>
+              <span className="label">{t('props.align')}</span>
               <div className="seg">
                 {ALIGNS.map((a) => (
                   <button
@@ -127,7 +177,7 @@ export function PropertiesPanel({
                     className={element.align === a ? 'active' : ''}
                     onClick={() => onChange(element.id, { align: a })}
                   >
-                    {a}
+                    {t(`align.${a}`)}
                   </button>
                 ))}
               </div>
@@ -138,14 +188,14 @@ export function PropertiesPanel({
         {element.type === 'qr' && (
           <>
             <label className="field">
-              <span className="label">Data</span>
+              <span className="label">{t('common.data')}</span>
               <textarea
                 value={element.data}
                 onChange={(e) => onChange(element.id, { data: e.target.value })}
               />
             </label>
             <label className="field">
-              <span className="label">Error correction</span>
+              <span className="label">{t('props.errorCorrection')}</span>
               <select
                 value={element.ec}
                 onChange={(e) => onChange(element.id, { ec: e.target.value as QrEc })}
@@ -163,14 +213,14 @@ export function PropertiesPanel({
         {element.type === 'barcode' && (
           <>
             <label className="field">
-              <span className="label">Data</span>
+              <span className="label">{t('common.data')}</span>
               <textarea
                 value={element.data}
                 onChange={(e) => onChange(element.id, { data: e.target.value })}
               />
             </label>
             <label className="field">
-              <span className="label">Symbology</span>
+              <span className="label">{t('props.symbology')}</span>
               <select
                 value={element.sym}
                 onChange={(e) => onChange(element.id, { sym: e.target.value })}
@@ -187,7 +237,7 @@ export function PropertiesPanel({
 
         {element.type === 'datamatrix' && (
           <label className="field">
-            <span className="label">Data</span>
+            <span className="label">{t('common.data')}</span>
             <textarea
               value={element.data}
               onChange={(e) => onChange(element.id, { data: e.target.value })}
@@ -198,13 +248,13 @@ export function PropertiesPanel({
         {element.type === 'image' && (
           <>
             {element.path ? (
-              <img className="thumb" src={element.path} alt="Embedded element" />
+              <img className="thumb" src={element.path} alt={t('props.imageAlt')} />
             ) : (
-              <p className="hint">No image selected.</p>
+              <p className="hint">{t('props.noImage')}</p>
             )}
             <div className="btn-row">
               <button type="button" className="btn" onClick={() => onPickImage(element.id)}>
-                Choose image…
+                {t('props.chooseImage')}
               </button>
               {element.path && (
                 <button
@@ -212,22 +262,22 @@ export function PropertiesPanel({
                   className="btn ghost"
                   onClick={() => onChange(element.id, { path: '' })}
                 >
-                  Clear
+                  {t('common.clear')}
                 </button>
               )}
             </div>
-            <p className="hint">Images are embedded in the document as data URLs.</p>
+            <p className="hint">{t('props.imageHint')}</p>
           </>
         )}
       </section>
 
       <section className="section">
-        <h3>Arrange</h3>
+        <h3>{t('props.arrange')}</h3>
         <div className="icon-actions">
           <button
             type="button"
             className="small-btn"
-            title="Send to back"
+            title={t('props.sendBack')}
             disabled={index === 0}
             onClick={() => onZOrder(element.id, 'back')}
           >
@@ -236,7 +286,7 @@ export function PropertiesPanel({
           <button
             type="button"
             className="small-btn"
-            title="Send backward"
+            title={t('props.sendBackward')}
             disabled={index === 0}
             onClick={() => onZOrder(element.id, 'down')}
           >
@@ -245,7 +295,7 @@ export function PropertiesPanel({
           <button
             type="button"
             className="small-btn"
-            title="Bring forward"
+            title={t('props.bringForward')}
             disabled={index === doc.elements.length - 1}
             onClick={() => onZOrder(element.id, 'up')}
           >
@@ -254,7 +304,7 @@ export function PropertiesPanel({
           <button
             type="button"
             className="small-btn"
-            title="Bring to front"
+            title={t('props.bringToFront')}
             disabled={index === doc.elements.length - 1}
             onClick={() => onZOrder(element.id, 'front')}
           >
@@ -263,10 +313,10 @@ export function PropertiesPanel({
         </div>
         <div className="btn-row" style={{ marginTop: 8 }}>
           <button type="button" className="btn" onClick={() => onDuplicate(element.id)}>
-            <IconCopy size={14} /> Duplicate
+            <IconCopy size={14} /> {t('common.duplicate')}
           </button>
           <button type="button" className="btn danger" onClick={() => onDelete(element.id)}>
-            <IconTrash size={14} /> Delete
+            <IconTrash size={14} /> {t('common.delete')}
           </button>
         </div>
       </section>

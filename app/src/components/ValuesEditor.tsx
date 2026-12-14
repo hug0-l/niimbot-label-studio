@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useT } from '../i18n';
 import { IconTrash } from './icons';
 
 interface Props {
@@ -15,6 +16,7 @@ function KeyInput({
   existing: string[];
   onCommit: (key: string) => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState(value);
   const [focused, setFocused] = useState(false);
 
@@ -34,7 +36,7 @@ function KeyInput({
   return (
     <input
       value={draft}
-      aria-label="Value key"
+      aria-label={t('values.keyAria')}
       onFocus={() => setFocused(true)}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {
@@ -49,6 +51,7 @@ function KeyInput({
 }
 
 export function ValuesEditor({ values, onChange }: Props) {
+  const t = useT();
   const entries = Object.entries(values);
 
   const renameKey = (oldKey: string, newKey: string) => {
@@ -70,18 +73,16 @@ export function ValuesEditor({ values, onChange }: Props) {
   return (
     <div>
       <p className="hint" style={{ marginTop: 0 }}>
-        Reference values from text, QR, barcode or Data Matrix content with{' '}
-        <code>{'{key}'}</code>. Placeholders are resolved on the canvas; the saved document keeps
-        both the template and the values.
+        {t('values.hint')}
       </p>
 
       <div className="values-head">
-        <span>Key</span>
-        <span>Value</span>
+        <span>{t('values.key')}</span>
+        <span>{t('values.value')}</span>
         <span />
       </div>
 
-      {entries.length === 0 && <p className="hint">No values yet.</p>}
+      {entries.length === 0 && <p className="hint">{t('values.empty')}</p>}
 
       {entries.map(([key, val]) => (
         <div className="value-row" key={key}>
@@ -92,13 +93,13 @@ export function ValuesEditor({ values, onChange }: Props) {
           />
           <input
             value={val}
-            aria-label={`Value for ${key}`}
+            aria-label={t('values.valueAria', { key })}
             onChange={(e) => onChange({ ...values, [key]: e.target.value })}
           />
           <button
             type="button"
             className="small-btn"
-            title={`Remove ${key}`}
+            title={t('values.remove', { key })}
             onClick={() => {
               const next = { ...values };
               delete next[key];
@@ -111,7 +112,7 @@ export function ValuesEditor({ values, onChange }: Props) {
       ))}
 
       <button type="button" className="btn" style={{ marginTop: 6 }} onClick={addValue}>
-        Add value
+        {t('values.add')}
       </button>
     </div>
   );

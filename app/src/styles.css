@@ -13,7 +13,8 @@
   --accent-ink: #1a1505;
   --danger: #f87171;
   --success: #34d399;
-  --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font: "Segoe UI", "Microsoft JhengHei", "Noto Sans TC", "PingFang TC", system-ui,
+    -apple-system, sans-serif;
   --mono: "Cascadia Code", Consolas, "Courier New", monospace;
 }
 
@@ -756,6 +757,149 @@ input[type="number"] {
 
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* ------------------------------------------------------- language switch */
+
+.lang-switch {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.lang-switch button {
+  padding: 3px 9px;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.lang-switch button:hover {
+  color: var(--text);
+}
+
+.lang-switch button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+button.printer-chip {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+
+button.printer-chip:hover {
+  color: var(--text);
+}
+
+.printer-dot.connected {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.14);
+}
+
+/* ------------------------------------------------------- printer panel */
+
+.printer-row {
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.status-pill.ok {
+  border-color: rgba(52, 211, 153, 0.35);
+  color: var(--success);
+}
+
+.status-dot.ok {
+  background: var(--success);
+}
+
+.printer-meta {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0;
+}
+
+.printer-meta > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+}
+
+.printer-meta dt {
+  color: var(--muted);
+}
+
+.printer-meta dd {
+  margin: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-list-title {
+  margin: 10px 0 5px;
+  color: var(--faint);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+}
+
+.device-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.device-name {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-meta {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error-text {
+  margin: 8px 0;
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 /* ----------------------------------------------------------- responsive */

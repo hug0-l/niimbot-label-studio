@@ -1,21 +1,28 @@
 import type { LabelDocument } from '../types';
+import type { PrinterController } from '../hooks/usePrinter';
+import { useT } from '../i18n';
 import { NumberInput } from './NumberInput';
+import { PrinterPanel } from './PrinterPanel';
 
 interface Props {
   doc: LabelDocument;
   onChange: (patch: Partial<Pick<LabelDocument, 'width_mm' | 'height_mm' | 'dpi'>>) => void;
   onTestBackend: () => void;
   backendBusy: boolean;
+  printer: PrinterController;
 }
 
-export function LabelSettings({ doc, onChange, onTestBackend, backendBusy }: Props) {
+export function LabelSettings({ doc, onChange, onTestBackend, backendBusy, printer }: Props) {
+  const t = useT();
+  const valueCount = Object.keys(doc.values).length;
+
   return (
     <div>
       <section className="section">
-        <h3>Label</h3>
+        <h3>{t('label.title')}</h3>
         <div className="grid-2">
           <NumberInput
-            label="Width"
+            label={t('common.width')}
             value={doc.width_mm}
             min={1}
             max={500}
@@ -23,7 +30,7 @@ export function LabelSettings({ doc, onChange, onTestBackend, backendBusy }: Pro
             onChange={(v) => onChange({ width_mm: v })}
           />
           <NumberInput
-            label="Height"
+            label={t('common.height')}
             value={doc.height_mm}
             min={1}
             max={500}
@@ -32,7 +39,7 @@ export function LabelSettings({ doc, onChange, onTestBackend, backendBusy }: Pro
           />
         </div>
         <NumberInput
-          label="Print resolution"
+          label={t('label.printResolution')}
           value={doc.dpi}
           min={72}
           max={1200}
@@ -41,33 +48,28 @@ export function LabelSettings({ doc, onChange, onTestBackend, backendBusy }: Pro
           onChange={(v) => onChange({ dpi: Math.round(v) })}
         />
         <p className="hint">
-          Geometry is millimetres; the renderer converts with{' '}
-          <code>px = round(dpi / 25.4 × mm)</code>. 203 dpi ≈ 8 dots/mm, 300 dpi ≈ 11.8 dots/mm.
+          {t('label.geometryHint')} <code>px = round(dpi / 25.4 × mm)</code>.{' '}
+          {t('label.geometryHint2')}
         </p>
       </section>
 
       <section className="section">
-        <h3>Printer</h3>
-        <div className="printer-row">
-          <span className="status-pill">
-            <span className="status-dot" /> not connected
-          </span>
-        </div>
-        <p className="hint">
-          Printing is disabled until a NIIMBOT transport is connected. The Tauri command{' '}
-          <code>print_label</code> is a stub that answers “not connected”.
-        </p>
+        <h3>{t('printer.title')}</h3>
+        <PrinterPanel printer={printer} />
+        {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
         <button type="button" className="btn" disabled={backendBusy} onClick={onTestBackend}>
-          {backendBusy ? 'Checking…' : 'Check backend'}
+          {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
         </button>
       </section>
 
       <section className="section">
-        <h3>Document</h3>
+        <h3>{t('label.document')}</h3>
         <p className="hint">
-          {doc.elements.length} element{doc.elements.length === 1 ? '' : 's'} ·{' '}
-          {Object.keys(doc.values).length} value{Object.keys(doc.values).length === 1 ? '' : 's'} ·
-          schema v{doc.version}
+          {t('label.docSummary', {
+            elements: t('footer.elements', { count: doc.elements.length }),
+            values: t('footer.values', { count: valueCount }),
+            version: doc.version,
+          })}
         </p>
       </section>
     </div>

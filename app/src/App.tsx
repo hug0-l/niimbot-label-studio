@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ElementType, ImageElement, LabelDocument, LabelElement } from './types';
-import { ELEMENT_TYPE_LABEL } from './types';
 import {
   createBlankDocument,
   createElement,
@@ -16,6 +15,8 @@ import {
   readTextFile,
 } from './lib/files';
 import { printLabel } from './lib/tauri';
+import { elementTypeKey, useI18n } from './i18n';
+import { usePrinter } from './hooks/usePrinter';
 import { CanvasStage } from './components/CanvasStage';
 import type { CanvasStageHandle } from './components/CanvasStage';
 import type { ElementPatch } from './components/ElementNode';
@@ -34,6 +35,8 @@ interface Toast {
 }
 
 export default function App() {
+  const { t } = useI18n();
+  const printer = usePrinter();
   const [doc, setDoc] = useState<LabelDocument>(() => createStarterDocument());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('element');
@@ -122,7 +125,7 @@ export default function App() {
   };
 
   const newDocument = () => {
-    if (doc.elements.length > 0 && !window.confirm('Discard the current label and start a new one?')) {
+    if (doc.elements.length > 0 && !window.confirm(t('app.confirmNew'))) {
       return;
     }
     setDoc(createBlankDocument());
@@ -137,10 +140,13 @@ export default function App() {
       const parsed = parseDocument(JSON.parse(file.text));
       setDoc(parsed);
       setSelectedId(null);
-      notify(`Opened ${file.name}`, 'success');
+      notify(t('app.opened', { name: file.name }), 'success');
     } catch (err) {
       notify(
-        `Could not open ${file.name}: ${err instanceof Error ? err.message : String(err)}`,
+        t('app.openFailed', {
+          name: file.name,
+          error: err instanceof Error ? err.message : String(err),
+        }),
         'error',
       );
     }
@@ -149,26 +155,29 @@ export default function App() {
   const saveDocument = () => {
     const json = `${JSON.stringify(serializeDocument(doc), null, 2)}\n`;
     downloadText(json, 'label.json');
-    notify('Saved label.json', 'success');
+    notify(t('app.saved'), 'success');
   };
 
   const exportPng = () => {
     const url = stageRef.current?.exportPng(doc.dpi);
     if (!url) {
-      notify('PNG export failed', 'error');
+      notify(t('app.exportFailed'), 'error');
       return;
     }
     downloadDataUrl(url, `label_${doc.dpi}dpi.png`);
-    notify(`Exported PNG at ${doc.dpi} dpi`, 'success');
+    notify(t('app.exported', { dpi: doc.dpi }), 'success');
   };
 
   const testBackend = async () => {
     setBackendBusy(true);
     try {
       const message = await printLabel(JSON.stringify(serializeDocument(doc)));
-      notify(`Backend: ${message}`, message.includes('not connected') ? 'info' : 'success');
+      notify(t('app.backend', { message }), message.includes('not connected') ? 'info' : 'success');
     } catch (err) {
-      notify(`Backend error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      notify(
+        t('app.backendError', { error: err instanceof Error ? err.message : String(err) }),
+        'error',
+      );
     } finally {
       setBackendBusy(false);
     }
@@ -232,6 +241,8 @@ export default function App() {
         onOpen={() => void openDocument()}
         onSave={saveDocument}
         onExport={exportPng}
+        onOpenPrinter={() => setTab('label')}
+        printerName={printer.connected?.name ?? (printer.connected ? printer.connected.address : null)}
       />
 
       <div className="workspace">
@@ -253,7 +264,7 @@ export default function App() {
               className={tab === 'element' ? 'tab active' : 'tab'}
               onClick={() => setTab('element')}
             >
-              Element
+              {t('app.tabElement')}
             </button>
             <button
               type="button"
@@ -261,7 +272,7 @@ export default function App() {
               className={tab === 'values' ? 'tab active' : 'tab'}
               onClick={() => setTab('values')}
             >
-              Values
+              {t('app.tabValues')}
             </button>
             <button
               type="button"
@@ -269,7 +280,7 @@ export default function App() {
               className={tab === 'label' ? 'tab active' : 'tab'}
               onClick={() => setTab('label')}
             >
-              Label
+              {t('app.tabLabel')}
             </button>
           </div>
           <div className="tab-body">
@@ -296,6 +307,7 @@ export default function App() {
                 onChange={(patch) => setDoc((d) => ({ ...d, ...patch }))}
                 onTestBackend={() => void testBackend()}
                 backendBusy={backendBusy}
+                printer={printer}
               />
             )}
           </div>
@@ -309,15 +321,20 @@ export default function App() {
         <span className="sep">·</span>
         <span>{doc.dpi} dpi</span>
         <span className="sep">·</span>
-        <span>
-          {doc.elements.length} element{doc.elements.length === 1 ? '' : 's'}
-        </span>
+        <span>{t('footer.elements', { count: doc.elements.length })}</span>
         <span className="sep">·</span>
-        <span>{selected ? `${ELEMENT_TYPE_LABEL[selected.type]} selected` : 'Nothing selected'}</span>
-        <div className="spacer" />
-        <span className="printer-chip">
-          <span className="printer-dot" /> No printer connected
+        <span>
+          {selected
+            ? t('footer.selected', { type: t(elementTypeKey(selected.type)) })
+            : t('footer.nothingSelected')}
         </span>
+        <div className="spacer" />
+        <button type="button" className="printer-chip" onClick={() => setTab('label')}>
+          <span className={printer.connected ? 'printer-dot connected' : 'printer-dot'} />
+          {printer.connected
+            ? t('footer.printerConnected', { name: printer.connected.name ?? printer.connected.address })
+            : t('footer.printerNone')}
+        </button>
         <span className="version">v0.1</span>
       </footer>
 

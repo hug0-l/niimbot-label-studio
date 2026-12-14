@@ -1,0 +1,388 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { ElementType } from './types';
+
+/**
+ * Dependency-free i18n: flat key dictionaries, `{name}` interpolation,
+ * `_one` / `_other` plural keys when `count` is passed, English fallback.
+ */
+
+export type Lang = 'en' | 'zh-TW';
+
+export const LANGS: Array<{ id: Lang; label: string }> = [
+  { id: 'en', label: 'EN' },
+  { id: 'zh-TW', label: '繁中' },
+];
+
+type Dict = Record<string, string>;
+
+const en: Dict = {
+  'app.tabElement': 'Element',
+  'app.tabValues': 'Values',
+  'app.tabLabel': 'Label',
+  'app.confirmNew': 'Discard the current label and start a new one?',
+  'app.opened': 'Opened {name}',
+  'app.openFailed': 'Could not open {name}: {error}',
+  'app.saved': 'Saved label.json',
+  'app.exportFailed': 'PNG export failed',
+  'app.exported': 'Exported PNG at {dpi} dpi',
+  'app.backend': 'Backend: {message}',
+  'app.backendError': 'Backend error: {error}',
+
+  'footer.elements_one': '{count} element',
+  'footer.elements_other': '{count} elements',
+  'footer.values_one': '{count} value',
+  'footer.values_other': '{count} values',
+  'footer.selected': '{type} selected',
+  'footer.nothingSelected': 'Nothing selected',
+  'footer.printerNone': 'No printer connected',
+  'footer.printerConnected': 'Connected: {name}',
+
+  'toolbar.brandSub': 'NIIMBOT · mm editor',
+  'toolbar.new': 'New',
+  'toolbar.newTip': 'New label',
+  'toolbar.open': 'Open',
+  'toolbar.openTip': 'Open label JSON',
+  'toolbar.save': 'Save',
+  'toolbar.saveTip': 'Save label JSON (Ctrl+S)',
+  'toolbar.export': 'Export PNG',
+  'toolbar.exportTip': "Export a PNG at the label's print resolution",
+  'toolbar.print': 'Print',
+  'toolbar.printTip': 'Connect a printer to enable printing',
+  'toolbar.language': 'Language',
+
+  'palette.aria': 'Element palette',
+  'palette.insert': 'Insert',
+  'palette.text': 'Text',
+  'palette.qr': 'QR',
+  'palette.barcode': 'Barcode',
+  'palette.dataMatrix': 'Data MX',
+  'palette.image': 'Image',
+  'palette.textTip': 'Add a text element',
+  'palette.qrTip': 'Add a QR code',
+  'palette.barcodeTip': 'Add a 1D barcode',
+  'palette.dataMatrixTip': 'Add a Data Matrix code',
+  'palette.imageTip': 'Add an image',
+
+  'props.empty': 'No element selected',
+  'props.emptyHint': 'Click an element on the canvas, or add one from the palette on the left.',
+  'props.arrowNudge': 'arrow keys nudge',
+  'props.layer': 'layer {index}/{total}',
+  'props.geometry': 'Geometry',
+  'props.content': 'Content',
+  'props.textLabel': 'Text (use {key} placeholders)',
+  'props.fontFamily': 'Font family',
+  'props.fontSize': 'Font size',
+  'props.align': 'Align',
+  'props.fontPath': 'Font file path',
+  'props.fontPathHint':
+    'The custom font path is saved with the document for the printer renderer. The canvas preview uses the selected family.',
+  'props.errorCorrection': 'Error correction',
+  'props.symbology': 'Symbology',
+  'props.noImage': 'No image selected.',
+  'props.chooseImage': 'Choose image…',
+  'props.imageAlt': 'Embedded element',
+  'props.imageHint': 'Images are embedded in the document as data URLs.',
+  'props.arrange': 'Arrange',
+  'props.sendBack': 'Send to back',
+  'props.sendBackward': 'Send backward',
+  'props.bringForward': 'Bring forward',
+  'props.bringToFront': 'Bring to front',
+
+  'common.width': 'Width',
+  'common.height': 'Height',
+  'common.data': 'Data',
+  'common.clear': 'Clear',
+  'common.duplicate': 'Duplicate',
+  'common.delete': 'Delete',
+  'common.save': 'save',
+
+  'align.left': 'left',
+  'align.center': 'center',
+  'align.right': 'right',
+
+  'font.default': 'Sans (default)',
+  'font.arial': 'Arial',
+  'font.segoe': 'Segoe UI',
+  'font.noto': 'Noto Sans TC',
+  'font.jhenghei': 'Microsoft JhengHei',
+  'font.pingfang': 'PingFang TC',
+  'font.custom': 'Custom…',
+
+  'values.hint':
+    'Reference values from text, QR, barcode or Data Matrix content with {key}. Placeholders are resolved on the canvas; the saved document keeps both the template and the values.',
+  'values.key': 'Key',
+  'values.value': 'Value',
+  'values.empty': 'No values yet.',
+  'values.add': 'Add value',
+  'values.keyAria': 'Value key',
+  'values.valueAria': 'Value for {key}',
+  'values.remove': 'Remove {key}',
+
+  'label.title': 'Label',
+  'label.printResolution': 'Print resolution',
+  'label.geometryHint': 'Geometry is millimetres; the renderer converts with',
+  'label.geometryHint2': '203 dpi ≈ 8 dots/mm, 300 dpi ≈ 11.8 dots/mm.',
+  'label.document': 'Document',
+  'label.docSummary': '{elements} · {values} · schema v{version}',
+
+  'printer.title': 'Printer',
+  'printer.notConnected': 'not connected',
+  'printer.connected': 'connected',
+  'printer.disabledHint': 'Printing is disabled until a NIIMBOT transport is connected.',
+  'printer.scan': 'Scan',
+  'printer.scanning': 'Scanning…',
+  'printer.connect': 'Connect',
+  'printer.connecting': 'Connecting…',
+  'printer.disconnect': 'Disconnect',
+  'printer.disconnecting': 'Disconnecting…',
+  'printer.devices': 'Devices',
+  'printer.noDevices': 'No devices found yet. Press Scan to search.',
+  'printer.desktopOnly': 'Desktop app only. Run the Tauri app to use the printer.',
+  'printer.protocol': 'Protocol',
+  'printer.maxSend': 'Max send size',
+  'printer.address': 'Address',
+  'printer.scanFailed': 'Scan failed: {error}',
+  'printer.connectFailed': 'Connection failed: {error}',
+  'printer.disconnectFailed': 'Disconnect failed: {error}',
+  'printer.chipNone': 'No printer',
+  'printer.checkBackend': 'Check backend',
+  'printer.checking': 'Checking…',
+
+  'canvas.empty': 'Add an element from the palette to start',
+  'canvas.zoomOut': 'Zoom out',
+  'canvas.zoomIn': 'Zoom in',
+  'canvas.zoom': 'Zoom',
+  'canvas.fit': 'Fit',
+
+  'element.text': 'Text',
+  'element.qr': 'QR code',
+  'element.barcode': 'Barcode',
+  'element.datamatrix': 'Data Matrix',
+  'element.image': 'Image',
+  'element.chooseImage': 'Choose image…',
+  'element.noData': 'No data',
+  'element.rendering': 'Rendering…',
+};
+
+const zhTW: Dict = {
+  'app.tabElement': '元素',
+  'app.tabValues': '數值',
+  'app.tabLabel': '標籤',
+  'app.confirmNew': '要捨棄目前的標籤並重新開始嗎？',
+  'app.opened': '已開啟 {name}',
+  'app.openFailed': '無法開啟 {name}：{error}',
+  'app.saved': '已儲存 label.json',
+  'app.exportFailed': 'PNG 匯出失敗',
+  'app.exported': '已匯出 {dpi} dpi PNG',
+  'app.backend': '後端：{message}',
+  'app.backendError': '後端錯誤：{error}',
+
+  'footer.elements_one': '{count} 個元素',
+  'footer.elements_other': '{count} 個元素',
+  'footer.values_one': '{count} 個數值',
+  'footer.values_other': '{count} 個數值',
+  'footer.selected': '已選取{type}',
+  'footer.nothingSelected': '未選取任何元素',
+  'footer.printerNone': '尚未連接印表機',
+  'footer.printerConnected': '已連接：{name}',
+
+  'toolbar.brandSub': 'NIIMBOT · 毫米標籤編輯器',
+  'toolbar.new': '新增',
+  'toolbar.newTip': '新增標籤',
+  'toolbar.open': '開啟',
+  'toolbar.openTip': '開啟標籤 JSON',
+  'toolbar.save': '儲存',
+  'toolbar.saveTip': '儲存標籤 JSON（Ctrl+S）',
+  'toolbar.export': '匯出 PNG',
+  'toolbar.exportTip': '以標籤列印解析度匯出 PNG',
+  'toolbar.print': '列印',
+  'toolbar.printTip': '連接印表機後即可列印',
+  'toolbar.language': '語言',
+
+  'palette.aria': '元素面板',
+  'palette.insert': '插入',
+  'palette.text': '文字',
+  'palette.qr': 'QR',
+  'palette.barcode': '條碼',
+  'palette.dataMatrix': '資料矩陣',
+  'palette.image': '圖片',
+  'palette.textTip': '新增文字元素',
+  'palette.qrTip': '新增 QR 碼',
+  'palette.barcodeTip': '新增一維條碼',
+  'palette.dataMatrixTip': '新增資料矩陣碼',
+  'palette.imageTip': '新增圖片',
+
+  'props.empty': '未選取元素',
+  'props.emptyHint': '在畫布上點選元素，或從左側面板新增。',
+  'props.arrowNudge': '方向鍵微調',
+  'props.layer': '圖層 {index}/{total}',
+  'props.geometry': '位置與尺寸',
+  'props.content': '內容',
+  'props.textLabel': '文字（可用 {key} 佔位符）',
+  'props.fontFamily': '字型',
+  'props.fontSize': '字級',
+  'props.align': '對齊',
+  'props.fontPath': '字型檔路徑',
+  'props.fontPathHint': '自訂字型路徑會隨文件儲存，供印表機渲染使用；畫布預覽會使用所選字型。',
+  'props.errorCorrection': '容錯等級',
+  'props.symbology': '條碼類型',
+  'props.noImage': '尚未選擇圖片。',
+  'props.chooseImage': '選擇圖片…',
+  'props.imageAlt': '內嵌元素',
+  'props.imageHint': '圖片會以 data URL 內嵌在文件中。',
+  'props.arrange': '排列',
+  'props.sendBack': '移到最下層',
+  'props.sendBackward': '下移一層',
+  'props.bringForward': '上移一層',
+  'props.bringToFront': '移到最上層',
+
+  'common.width': '寬度',
+  'common.height': '高度',
+  'common.data': '資料',
+  'common.clear': '清除',
+  'common.duplicate': '複製',
+  'common.delete': '刪除',
+  'common.save': '儲存',
+
+  'align.left': '靠左',
+  'align.center': '置中',
+  'align.right': '靠右',
+
+  'font.default': '預設（Sans）',
+  'font.custom': '自訂字型…',
+
+  'values.hint':
+    '用 {key} 從文字、QR、條碼或資料矩陣的內容參照數值。佔位符會在畫布上即時解析，儲存的文件會同時保留範本與數值。',
+  'values.key': '鍵名',
+  'values.value': '數值',
+  'values.empty': '尚無數值。',
+  'values.add': '新增數值',
+  'values.keyAria': '數值鍵名',
+  'values.valueAria': '{key} 的數值',
+  'values.remove': '移除 {key}',
+
+  'label.title': '標籤',
+  'label.printResolution': '列印解析度',
+  'label.geometryHint': '尺寸單位為毫米，渲染器會換算為',
+  'label.geometryHint2': '203 dpi ≈ 8 點/毫米，300 dpi ≈ 11.8 點/毫米。',
+  'label.document': '文件',
+  'label.docSummary': '{elements} · {values} · 結構版本 v{version}',
+
+  'printer.title': '印表機',
+  'printer.notConnected': '尚未連接',
+  'printer.connected': '已連接',
+  'printer.disabledHint': '連接 NIIMBOT 印表機後才能列印。',
+  'printer.scan': '掃描',
+  'printer.scanning': '掃描中…',
+  'printer.connect': '連接',
+  'printer.connecting': '連接中…',
+  'printer.disconnect': '中斷連線',
+  'printer.disconnecting': '中斷中…',
+  'printer.devices': '裝置',
+  'printer.noDevices': '尚未找到裝置，按下「掃描」開始搜尋。',
+  'printer.desktopOnly': '僅限桌面版。請在 Tauri 應用程式中執行才能使用印表機功能。',
+  'printer.protocol': '通訊協定',
+  'printer.maxSend': '單次傳送上限',
+  'printer.address': '位址',
+  'printer.scanFailed': '掃描失敗：{error}',
+  'printer.connectFailed': '連接失敗：{error}',
+  'printer.disconnectFailed': '中斷連線失敗：{error}',
+  'printer.chipNone': '未連接印表機',
+  'printer.checkBackend': '檢查後端',
+  'printer.checking': '檢查中…',
+
+  'canvas.empty': '從左側面板新增元素開始編輯',
+  'canvas.zoomOut': '縮小',
+  'canvas.zoomIn': '放大',
+  'canvas.zoom': '縮放',
+  'canvas.fit': '符合畫面',
+
+  'element.text': '文字',
+  'element.qr': 'QR 碼',
+  'element.barcode': '條碼',
+  'element.datamatrix': '資料矩陣',
+  'element.image': '圖片',
+  'element.chooseImage': '選擇圖片…',
+  'element.noData': '沒有資料',
+  'element.rendering': '繪製中…',
+};
+
+export const DICTIONARIES: Record<Lang, Dict> = { en, 'zh-TW': zhTW };
+
+export const LANG_STORAGE_KEY = 'niimbot.lang';
+
+export function detectLang(): Lang {
+  if (typeof localStorage !== 'undefined') {
+    const stored = localStorage.getItem(LANG_STORAGE_KEY);
+    if (stored === 'en' || stored === 'zh-TW') return stored;
+  }
+  if (typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh')) {
+    return 'zh-TW';
+  }
+  return 'en';
+}
+
+export type TVars = Record<string, string | number>;
+export type Translate = (key: string, vars?: TVars) => string;
+
+export function translate(lang: Lang, key: string, vars?: TVars): string {
+  const dict = DICTIONARIES[lang] ?? en;
+  let resolvedKey = key;
+  if (vars && typeof vars.count === 'number') {
+    const pluralKey = `${key}_${vars.count === 1 ? 'one' : 'other'}`;
+    if (pluralKey in dict || pluralKey in en) resolvedKey = pluralKey;
+  }
+  const template = dict[resolvedKey] ?? en[resolvedKey] ?? key;
+  if (!vars) return template;
+  return template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    name in vars ? String(vars[name]) : match,
+  );
+}
+
+interface I18nValue {
+  lang: Lang;
+  setLang: (lang: Lang) => void;
+  t: Translate;
+}
+
+const I18nContext = createContext<I18nValue | null>(null);
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Lang>(detectLang);
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'zh-TW' ? 'zh-Hant-TW' : 'en';
+  }, [lang]);
+
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next);
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, next);
+    } catch {
+      // Storage can be unavailable (private mode); the in-memory language still works.
+    }
+  }, []);
+
+  const t = useCallback<Translate>((key, vars) => translate(lang, key, vars), [lang]);
+
+  const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t]);
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nValue {
+  const ctx = useContext(I18nContext);
+  if (!ctx) throw new Error('useI18n must be used inside I18nProvider');
+  return ctx;
+}
+
+/** Translate function bound to the current language. */
+export function useT(): Translate {
+  return useI18n().t;
+}
+
+/** Dictionary key for an element type label (`element.text`, …). */
+export function elementTypeKey(type: ElementType): string {
+  return `element.${type}`;
+}

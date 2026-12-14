@@ -11,6 +11,7 @@ import { Group, Layer, Line, Rect, Stage, Text, Transformer } from 'react-konva'
 import type { LabelDocument } from '../types';
 import { BASE_PX_PER_MM } from '../constants';
 import { MM_PER_INCH } from '../document';
+import { useT } from '../i18n';
 import { ElementNode } from './ElementNode';
 import type { ElementPatch } from './ElementNode';
 
@@ -38,6 +39,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const gridLayerRef = useRef<Konva.Layer>(null);
   const overlayLayerRef = useRef<Konva.Layer>(null);
   const trRef = useRef<Konva.Transformer>(null);
+  const t = useT();
 
   const [size, setSize] = useState({ w: 900, h: 600 });
   const [zoom, setZoom] = useState(1);
@@ -255,14 +257,14 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
       </Stage>
 
       {doc.elements.length === 0 && (
-        <div className="canvas-hint">Add an element from the palette to start</div>
+        <div className="canvas-hint">{t('canvas.empty')}</div>
       )}
 
       <div className="zoom-bar">
         <button
           type="button"
           className="icon-btn"
-          title="Zoom out"
+          title={t('canvas.zoomOut')}
           onClick={() => setZoom((z) => Math.max(0.25, Math.round((z / 1.25) * 100) / 100))}
         >
           −
@@ -273,19 +275,24 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
           max={4}
           step={0.05}
           value={zoom}
-          aria-label="Zoom"
+          aria-label={t('canvas.zoom')}
           onChange={(e) => setZoom(Number(e.target.value))}
         />
         <button
           type="button"
           className="icon-btn"
-          title="Zoom in"
+          title={t('canvas.zoomIn')}
           onClick={() => setZoom((z) => Math.min(4, Math.round(z * 1.25 * 100) / 100))}
         >
           +
         </button>
-        <button type="button" className="zoom-fit" onClick={() => setZoom(1)} title="Fit label to view">
-          Fit
+        <button
+          type="button"
+          className="zoom-fit"
+          onClick={() => setZoom(1)}
+          title={t('canvas.fit')}
+        >
+          {t('canvas.fit')}
         </button>
         <span className="zoom-readout">
           {Math.round(zoom * 100)}% · {pxPerMm.toFixed(1)} px/mm
