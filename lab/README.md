@@ -45,7 +45,7 @@ The protocol has per-model payload variants. Flags:
 |---|---|---|
 | `--start-variant` | 1, 2, 7, 9 | PrintStart payload; 1 byte on old D11, 7/9 on newer models (default 7) |
 | `--page-size-variant` | 2, 4, 6 | SetPageSize payload; 4 = rows + cols (default) |
-| `--width` | dots | Printhead width; D11-class is 384 |
+| `--width` | dots | Printhead width; D11-class 384, **D11 Pro 142** (12 mm @ 300 dpi) |
 | `--count-mode` | zero, total, split | 3-byte black-pixel segment; `zero` is known to work (default) |
 | `--dither` | flag | Floyd–Steinberg instead of a 128 threshold |
 
