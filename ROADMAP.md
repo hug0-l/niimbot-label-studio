@@ -25,7 +25,21 @@ Updated: 2026-12-14
 - Print settings: copies, density, speed, print mode, half cut, test page.
 - Device settings: calibration, paper info, auto-shutdown, key functions, usage.
 
-### 2. UI/UX audit
+### 2. Project file (save / open full editor state)
+- Format `.niimbotproj` (JSON): `{ version, document, editorState, ui, meta }`
+  - `document`: the label JSON exactly as printed/exported
+  - `editorState`: per-element `name` / `hidden` / `locked` (editor-only, keyed by element id)
+  - `ui`: selected element, active tab, zoom
+  - `meta`: name, created/modified timestamps
+- Toolbar: **Save project** / **Open project**, kept separate from **Save JSON**
+  (document export) and **Open JSON** (template import).
+- Tauri: use the dialog + fs plugins for native file dialogs; in browser dev mode
+  fall back to download / file input.
+- Autosave the project to localStorage and offer restore on startup.
+- Round-trip test: save -> reload -> identical document, layer names and
+  visibility/lock state.
+
+### 3. UI/UX audit
 - Visual hierarchy, spacing, alignment, component states (hover/focus/disabled/
   loading/empty), feedback (toasts, errors, connection status), accessibility
   (contrast, keyboard, focus ring, target size), i18n overflow with zh-TW, dark
