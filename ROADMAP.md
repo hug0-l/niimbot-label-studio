@@ -19,6 +19,8 @@ Updated: 2026-12-14
 ## Queued
 
 ### 1. GUI local features
+- Rename layers: inline edit in the Layers panel (double-click the name, Enter
+  commits, Escape cancels), persisted in the project file's `editorState`.
 - Date, serial, table, graph, material and bind-value elements.
 - Batch printing inside the app (Excel/CSV -> labels).
 - Local font manager (bundled + user fonts).
