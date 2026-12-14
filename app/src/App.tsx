@@ -290,6 +290,9 @@ export default function App() {
       restoreUi(project.ui);
       setProjectMeta(project.meta);
       setDirty(false);
+      // The draft is now the live document; clear it so the next launch does
+      // not ask again. The next real edit re-creates it through autosave.
+      clearDraft();
     } catch {
       // Older drafts stored only the label document; keep restoring those.
       const legacy =
@@ -305,6 +308,7 @@ export default function App() {
         setSelectedId(null);
         setEditorState({});
         setDirty(false);
+        clearDraft();
       } catch {
         clearDraft();
       }
