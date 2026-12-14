@@ -37,6 +37,31 @@ python niimbot_lab.py print --address <BLE-ADDR> --image label.png
 python niimbot_lab.py raw --address <BLE-ADDR> --cmd 0xa5 --data 01
 ```
 
+## Batch generation / printing
+
+`batch_print.py` turns an Excel column, a text list or inline values into
+labels (QR / 1D barcode / Data Matrix) from a mm-based layout JSON, or prints a
+folder of images. Dry run is the default; `--print` sends over BLE.
+
+```powershell
+python -m pip install -r requirements.txt openpyxl ppf-datamatrix
+python batch_print.py --excel demo.xlsx --column A --layout layout.example.json --dry-run
+python batch_print.py --values "DM-001" --layout layout.codes.json --dpi 203 --dry-run
+python batch_print.py --images imgs --dry-run
+python batch_print.py --excel demo.xlsx --column A --print --address <BLE-ADDR>
+```
+
+Image export spec for direct printing (mode `--images`):
+
+| Item | Spec |
+|---|---|
+| Format | PNG (preferred), JPG/BMP accepted |
+| Color | grayscale, white background, black content, no alpha |
+| Resolution | same as printer: D11 Pro 300 dpi, D11/D110 203 dpi |
+| Width | <= printhead dots: D11 Pro 142 px (12 mm), D11 384 px (48 mm) |
+| Pixel scale | 1 px = 1 dot, no resampling |
+| Barcode modules | >= 2 dots per module for reliable scanning |
+
 ## Model-specific variants
 
 The protocol has per-model payload variants. Flags:

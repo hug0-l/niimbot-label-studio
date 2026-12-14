@@ -1,0 +1,9 @@
+{
+  "width_mm": 12,
+  "height_mm": 10,
+  "fields": [
+    {"kind": "text", "x": 0.4, "y": 0.2, "w": 11.2, "h": 2.6,
+     "font_size_mm": 2.0, "align": "center"},
+    {"kind": "qr", "x": 1.2, "y": 3.2, "w": 9.6, "h": 6.4}
+  ]
+}

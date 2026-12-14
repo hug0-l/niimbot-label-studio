@@ -101,8 +101,8 @@ def load_rows(path: str | None, width: int, dither: bool) -> list[bytes]:
     else:
         img = make_test_image(width)
     img = img.convert("L")
-    # pad width to a multiple of 8 the printer can address
-    w = width - (width % 8)
+    # keep the requested width; PIL pads each packed row to a whole byte
+    w = max(8, width)
     if img.width != w:
         h = max(1, round(img.height * w / img.width))
         img = img.resize((w, h), Image.LANCZOS)
@@ -343,6 +343,57 @@ async def cmd_raw(args) -> None:
     await with_printer(args, run)
 
 
+async def open_session(p: Printer, mtu: int) -> dict:
+    """Connect + read printer status. Returns the parsed status."""
+    print("connect:", hexs((await p.connect_printer()).data))
+    st = p.parse_status(await p.status())
+    if "max_send_size" in st:
+        p.mtu = max(20, min(mtu, st["max_send_size"]))
+        print("mtu:", p.mtu, "protocol_version:", st.get("protocol_version"))
+    return st
+
+
+async def print_job(p: Printer, rows: list[bytes], width: int, *,
+                    start_variant: int = 7, page_size_variant: int = 4,
+                    count_mode: str = "zero", density: int = 0,
+                    speed: int = 0, poll: int = 30) -> None:
+    """Send one complete label over an already-open session."""
+    if density:
+        await p.request(CMD_SET_DENSITY, bytes([density]))
+    await p.request(CMD_PRINT_START,
+                    print_start_payload(start_variant, pages=1, color=0, speed=speed))
+    await p.request(CMD_PAGE_START)
+    await p.request(CMD_SET_PAGE_SIZE,
+                    page_size_payload(page_size_variant, len(rows), width, 1))
+    i = 0
+    while i < len(rows):
+        row = rows[i]
+        if not any(row):
+            # merge consecutive blank rows into 0x84
+            n = 1
+            while i + n < len(rows) and not any(rows[i + n]) and n < 255:
+                n += 1
+            await p.one_way(CMD_PRINT_EMPTY_ROW, i.to_bytes(2, "big") + bytes([n]))
+            i += n
+        else:
+            await p.one_way(CMD_PRINT_ROW, row_payload(i, row, 1, count_mode))
+            i += 1
+        if i % 32 == 0:
+            await asyncio.sleep(0.02)
+    await p.request(CMD_PAGE_END)
+    for _ in range(poll):
+        f = await p.request(CMD_PRINT_END)
+        if f.data and f.data[0] == 0x01:
+            print("print finished")
+            return
+        s = await p.request(CMD_PRINT_STATUS)
+        d = s.data
+        if len(d) >= 4:
+            print(f"  page={int.from_bytes(d[0:2], 'big')} print={d[2]}% feed={d[3]}%")
+        await asyncio.sleep(0.5)
+    print("still printing after polling limit; check the printer")
+
+
 async def cmd_print(args) -> None:
     if not args.dry_run and not args.address:
         raise SystemExit("--address is required unless --dry-run is used")
@@ -364,47 +415,11 @@ async def cmd_print(args) -> None:
         return
 
     async def run(p: Printer) -> None:
-        print("connect:", hexs((await p.connect_printer()).data))
-        st = p.parse_status(await p.status())
-        if "max_send_size" in st:
-            p.mtu = max(20, min(args.mtu, st["max_send_size"]))
-            print("mtu:", p.mtu, "protocol_version:", st.get("protocol_version"))
-        if args.density:
-            await p.request(CMD_SET_DENSITY, bytes([args.density]))
-        await p.request(CMD_PRINT_START, start)
-        await p.request(CMD_PAGE_START)
-        await p.request(CMD_SET_PAGE_SIZE, sizes)
-
-        i = 0
-        while i < len(rows):
-            row = rows[i]
-            if not any(row):
-                # merge consecutive blank rows into 0x84
-                n = 1
-                while i + n < len(rows) and not any(rows[i + n]) and n < 255:
-                    n += 1
-                await p.one_way(CMD_PRINT_EMPTY_ROW, i.to_bytes(2, "big") + bytes([n]))
-                i += n
-            else:
-                await p.one_way(CMD_PRINT_ROW, row_payload(i, row, 1, args.count_mode))
-                i += 1
-            if i % 32 == 0:
-                await asyncio.sleep(0.02)
-
-        await p.request(CMD_PAGE_END)
-        for _ in range(args.poll):
-            f = await p.request(CMD_PRINT_END)
-            if f.data and f.data[0] == 0x01:
-                print("print finished")
-                break
-            s = await p.request(CMD_PRINT_STATUS)
-            d = s.data
-            if len(d) >= 4:
-                print(f"  page={int.from_bytes(d[0:2], 'big')} "
-                      f"print={d[2]}% feed={d[3]}%")
-            await asyncio.sleep(0.5)
-        else:
-            print("still printing after polling limit; check the printer")
+        await open_session(p, args.mtu)
+        await print_job(p, rows, args.width, start_variant=args.start_variant,
+                        page_size_variant=args.page_size_variant,
+                        count_mode=args.count_mode, density=args.density,
+                        speed=args.speed, poll=args.poll)
 
     await with_printer(args, run)
 
