@@ -18,6 +18,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import re
 import sys
@@ -95,6 +96,64 @@ def iter_templates(width: float, height: float, total: int,
         time.sleep(0.3)
 
 
+def pull(out: Path) -> None:
+    """One-off pull of the public metadata NIIMBOT serves (no telemetry)."""
+    out.mkdir(parents=True, exist_ok=True)
+
+    def save(name: str, payload) -> None:
+        path = out / name
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"saved {path}")
+
+    def fetch_json(url: str):
+        req = urllib.request.Request(url, headers={"niimbot-user-agent": HEADERS["niimbot-user-agent"]})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            raw = resp.read()
+        if raw[:2] == b"\x1f\x8b":  # some OSS objects are gzip even without Accept-Encoding
+            raw = gzip.decompress(raw)
+        return json.loads(raw.decode("utf-8"))
+
+    save("template-sizes.json", get("/industryTemplate/sizes"))
+    save("template-categories.json", post("/industryTemplate/categories", {
+        "languageCode": "en", "width": 50, "height": 30, "limit": 10, "page": 1,
+    }))
+
+    for name, url in [
+        ("hardware-list.json", BASE + "/hardware/list"),
+        ("devices.json", "https://oss-print.niimbot.com/public_resources/static_resources/devices.json"),
+    ]:
+        try:
+            save(name, fetch_json(url))
+        except Exception as err:  # noqa: BLE001 - best effort pull
+            print(f"skip {name}: {err}")
+
+    for code in ("en", "zh_Hant", "zh-tw", "zh-Hant", "zh_TW"):
+        url = ("https://oss-print.niimbot.com/public_resources/static_resources/"
+               f"languagePack/{code}.json")
+        try:
+            save(f"lang-{code}.json", fetch_json(url))
+        except Exception as err:  # noqa: BLE001
+            print(f"skip lang {code}: {err}")
+
+    try:
+        categories = get("/labels/tube/categories")
+        save("tube-categories.json", categories)
+        materials = []
+        for group in categories.get("data") or []:
+            for item in (group.get("children") or []) if isinstance(group, dict) else []:
+                code = item.get("consumableMaterial") or item.get("code")
+                if code is not None:
+                    materials.append(str(code))
+        for code in dict.fromkeys(materials):
+            try:
+                save(f"tube-spec-{code}.json",
+                     get(f"/labels/tube/spec-list?consumableCode={code}"))
+            except Exception as err:  # noqa: BLE001
+                print(f"skip tube {code}: {err}")
+    except Exception as err:  # noqa: BLE001
+        print(f"skip tube categories: {err}")
+
+
 def safe_name(template: dict) -> str:
     raw = f"{template.get('id')}_{template.get('name') or 'template'}"
     return re.sub(r"[^A-Za-z0-9._-]+", "_", raw)[:80].strip("_")
@@ -115,6 +174,9 @@ def main() -> None:
 
     sub.add_parser("sizes", help="list printer series and label sizes")
     sub.add_parser("categories", help="list template categories")
+    pull_cmd = sub.add_parser("pull", help="one-off pull of public metadata")
+    pull_cmd.add_argument("--out", type=Path,
+                          default=Path(__file__).resolve().parent.parent / "local" / "cloud")
 
     for name in ("list", "download"):
         p = sub.add_parser(name, help=f"{name} templates")
@@ -133,6 +195,10 @@ def main() -> None:
             sizes = ", ".join(f"{s['width']}x{s['height']}"
                               for s in series.get("sizes") or [])
             print(f"{series.get('seriesName')}: {sizes}")
+        return
+
+    if args.cmd == "pull":
+        pull(args.out)
         return
 
     if args.cmd == "categories":
