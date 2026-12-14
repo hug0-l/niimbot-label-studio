@@ -24,6 +24,7 @@
 
 pub mod frame;
 pub mod opcodes;
+pub mod firmware;
 pub mod payload;
 pub mod reassembler;
 
