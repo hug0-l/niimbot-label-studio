@@ -15,10 +15,14 @@ Updated: 2026-12-14
   calibration, mail merge (CSV/TSV/XLSX), BLE printer panel, real print path
 - UI/UX audit and fixes; product/competitor research (`docs/product_plan.md`)
 - Repo housekeeping, CHANGELOG, tags `v0.1.0` and `v0.2.0`
+- Printer-aware editor: model profile, paper presets/forms, design validation,
+  consumable panel, print settings, template fit filter
+- Device catalog for all 81 models, Playwright E2E suite
 
 ## In progress (subagents)
 
-- Playwright E2E regression suite (`app/e2e`)
+- Rust: 16-level grayscale render path + CLI `--gray`
+- App: local font manager + device settings page
 
 ## Queued
 
@@ -77,6 +81,16 @@ Updated: 2026-12-14
 - Risks: PDF rasterization dependency, driverless IPP compatibility matrices,
   label length from page size, and no hardware for end-to-end validation yet
   (mock transport tests only).
+
+### 6. UI polish: context menu + motion
+- Canvas right-click context menu: duplicate, delete, copy/paste, bring to
+  front / send to back, lock, hide; on empty canvas: paste, select all.
+  Keyboard-accessible (Shift+F10 or the context-menu key), closes on Escape or
+  outside click.
+- Subtle motion system: 120-200 ms ease-out for panel/tab switches, modal and
+  toast enter/exit, drop indicator, hover/active feedback. Every animation must
+  respect `prefers-reduced-motion: reduce` with an instant fallback.
+- i18n (en + zh-TW), Playwright coverage for the menu and a reduced-motion check.
 
 ## Cloud policy
 
