@@ -1,7 +1,19 @@
 import type { ComponentType } from 'react';
 import type { ElementType, LabelDocument } from '../types';
 import type { IconProps } from './icons';
-import { IconBarcode, IconDataMatrix, IconImage, IconQr, IconText } from './icons';
+import {
+  IconBarcode,
+  IconBind,
+  IconDataMatrix,
+  IconDate,
+  IconGraph,
+  IconImage,
+  IconMaterial,
+  IconQr,
+  IconSerial,
+  IconTable,
+  IconText,
+} from './icons';
 
 const TYPE_ICON: Record<ElementType, ComponentType<IconProps>> = {
   text: IconText,
@@ -9,6 +21,12 @@ const TYPE_ICON: Record<ElementType, ComponentType<IconProps>> = {
   barcode: IconBarcode,
   datamatrix: IconDataMatrix,
   image: IconImage,
+  date: IconDate,
+  serial: IconSerial,
+  table: IconTable,
+  graph: IconGraph,
+  material: IconMaterial,
+  bind: IconBind,
 };
 
 function pct(value: number, total: number): string {

@@ -36,6 +36,9 @@ import {
   serializeProjectFile,
 } from './project';
 import type { ProjectFile, ProjectMeta, ProjectUiState } from './project';
+import { readRoll, writeRoll } from './lib/roll';
+import type { RollSnapshot } from './lib/roll';
+import { resolveValues } from './lib/expression';
 import {
   applyModelDefaults,
   profileForModel,
@@ -46,6 +49,8 @@ import {
 import { CanvasStage } from './components/CanvasStage';
 import type { CanvasStageHandle } from './components/CanvasStage';
 import type { ElementPatch } from './components/ElementNode';
+import { ContextMenu } from './components/ContextMenu';
+import type { ContextMenuItem } from './components/ContextMenu';
 import { Toolbar } from './components/Toolbar';
 import { Palette } from './components/Palette';
 import { PropertiesPanel } from './components/PropertiesPanel';
@@ -168,6 +173,15 @@ export default function App() {
   const printer = usePrinter();
   const [doc, setDoc] = useState<LabelDocument>(() => createStarterDocument());
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Additional selection for multi-select actions (context menu, Ctrl+click).
+  const [extraSelected, setExtraSelected] = useState<string[]>([]);
+  // Open canvas context menu, positioned at the cursor.
+  const [menu, setMenu] = useState<{ x: number; y: number; targetId: string | null } | null>(null);
+  // Internal clipboard for element copy/paste (never touches the OS clipboard).
+  const clipboardRef = useRef<LabelElement[]>([]);
+  const [clipboardCount, setClipboardCount] = useState(0);
+  // Last RFID roll snapshot, so the Data tab can estimate the batch.
+  const [roll, setRoll] = useState<RollSnapshot | null>(readRoll);
   const [tab, setTab] = useState<Tab>('element');
   const [zoom, setZoom] = useState(1);
   // Actual-size (1:1) zoom model and its display calibration factor.
@@ -175,6 +189,8 @@ export default function App() {
   const [calibration, setCalibration] = useState(readCalibration);
   const [projectMeta, setProjectMeta] = useState<ProjectMeta>(newProjectMeta);
   const [toast, setToast] = useState<Toast | null>(null);
+  // True while the toast plays its exit animation, just before removal.
+  const [toastClosing, setToastClosing] = useState(false);
   const [backendBusy, setBackendBusy] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   // True when the document has edits that were not saved/opened yet.
@@ -189,15 +205,31 @@ export default function App() {
   const draftAskedRef = useRef(false);
 
   const selected = doc.elements.find((e) => e.id === selectedId) ?? null;
+  const selectedIds = selectedId
+    ? [
+        selectedId,
+        ...extraSelected.filter(
+          (id) => id !== selectedId && doc.elements.some((e) => e.id === id),
+        ),
+      ]
+    : [];
   const model = profileForModel(modelId);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 3600);
-    return () => window.clearTimeout(timer);
+    // Hold the toast, then mark it closing for the 160 ms exit animation.
+    const close = window.setTimeout(() => setToastClosing(true), 3400);
+    const remove = window.setTimeout(() => setToast(null), 3560);
+    return () => {
+      window.clearTimeout(close);
+      window.clearTimeout(remove);
+    };
   }, [toast]);
 
-  const notify = (text: string, kind: ToastKind = 'info') => setToast({ text, kind });
+  const notify = (text: string, kind: ToastKind = 'info') => {
+    setToastClosing(false);
+    setToast({ text, kind });
+  };
 
   /** Apply an edit and mark the document as unsaved. */
   const editDoc = useCallback((updater: (d: LabelDocument) => LabelDocument) => {
@@ -280,13 +312,39 @@ export default function App() {
     // `doc` is the initial document on mount; the ref guard keeps this once-only.
   }, [t, restoreUi]);
 
-  const selectElement = (id: string | null) => {
-    setSelectedId(id);
-    if (id) setTab('element');
-  };
+  /** Select an element; `additive` toggles it in the multi-selection. */
+  const selectElement = useCallback(
+    (id: string | null, additive = false) => {
+      if (!id) {
+        setSelectedId(null);
+        setExtraSelected([]);
+        return;
+      }
+      if (!additive) {
+        setSelectedId(id);
+        setExtraSelected([]);
+        setTab('element');
+        return;
+      }
+      const current = selectedId ? [selectedId, ...extraSelected] : [];
+      if (current.includes(id)) {
+        const rest = current.filter((item) => item !== id);
+        setSelectedId(rest[rest.length - 1] ?? null);
+        setExtraSelected(rest.slice(0, -1));
+      } else {
+        if (!selectedId) setSelectedId(id);
+        else setExtraSelected((extra) => [...extra, id]);
+        setTab('element');
+      }
+    },
+    [selectedId, extraSelected],
+  );
 
   /** Layers-list selection: keep the layers tab open. */
-  const selectLayer = (id: string | null) => setSelectedId(id);
+  const selectLayer = (id: string | null) => {
+    setSelectedId(id);
+    setExtraSelected([]);
+  };
 
   const updateElement = useCallback((id: string, patch: ElementPatch) => {
     editDoc((d) => ({
@@ -295,11 +353,37 @@ export default function App() {
     }));
   }, [editDoc]);
 
-  const deleteElement = useCallback((id: string) => {
-    editDoc((d) => ({ ...d, elements: d.elements.filter((e) => e.id !== id) }));
-    setSelectedId((current) => (current === id ? null : current));
-    setEditorState((state) => removeElementEditorState(state, id));
-  }, [editDoc]);
+  /** Delete every element in `ids` (the selection is cleared accordingly). */
+  const deleteIds = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      editDoc((d) => ({ ...d, elements: d.elements.filter((e) => !ids.includes(e.id)) }));
+      setSelectedId((current) => (current && ids.includes(current) ? null : current));
+      setExtraSelected((extra) => extra.filter((id) => !ids.includes(id)));
+      setEditorState((state) =>
+        ids.reduce((acc, id) => removeElementEditorState(acc, id), state),
+      );
+    },
+    [editDoc],
+  );
+
+  const deleteElement = useCallback((id: string) => deleteIds([id]), [deleteIds]);
+
+  const setHiddenFor = useCallback((ids: string[], hidden: boolean) => {
+    if (ids.length === 0) return;
+    setEditorState((state) =>
+      ids.reduce((acc, id) => patchElementEditorState(acc, id, { hidden }), state),
+    );
+    setDirty(true);
+  }, []);
+
+  const setLockedFor = useCallback((ids: string[], locked: boolean) => {
+    if (ids.length === 0) return;
+    setEditorState((state) =>
+      ids.reduce((acc, id) => patchElementEditorState(acc, id, { locked }), state),
+    );
+    setDirty(true);
+  }, []);
 
   const toggleHidden = useCallback((id: string) => {
     setEditorState((state) =>
@@ -363,18 +447,30 @@ export default function App() {
     });
   }, [editDoc]);
 
-  const duplicate = (id: string) => {
-    const index = doc.elements.findIndex((e) => e.id === id);
-    if (index < 0) return;
-    const copy = duplicateElement(doc.elements[index]);
-    editDoc((d) => {
-      const elements = [...d.elements];
-      const at = d.elements.findIndex((e) => e.id === id);
-      elements.splice(at + 1, 0, copy);
-      return { ...d, elements };
-    });
-    setSelectedId(copy.id);
-  };
+  /** Duplicate every element in `ids`, keeping each copy right above its original. */
+  const duplicateIds = useCallback(
+    (ids: string[]) => {
+      const originals = doc.elements.filter((e) => ids.includes(e.id));
+      if (originals.length === 0) return;
+      const copies = originals.map((el) => duplicateElement(el));
+      const byId = new Map(originals.map((el, i) => [el.id, copies[i]]));
+      editDoc((d) => {
+        const elements: LabelElement[] = [];
+        for (const el of d.elements) {
+          elements.push(el);
+          const copy = byId.get(el.id);
+          if (copy) elements.push(copy);
+        }
+        return { ...d, elements };
+      });
+      setSelectedId(copies[copies.length - 1].id);
+      setExtraSelected(copies.slice(0, -1).map((copy) => copy.id));
+      setTab('element');
+    },
+    [doc.elements, editDoc],
+  );
+
+  const duplicate = (id: string) => duplicateIds([id]);
 
   const zOrder = (id: string, dir: 'up' | 'down' | 'front' | 'back') => {
     editDoc((d) => {
@@ -394,6 +490,159 @@ export default function App() {
       return { ...d, elements };
     });
   };
+
+  /** Bring the whole selection to the front or send it to the back. */
+  const zOrderIds = useCallback(
+    (ids: string[], dir: 'front' | 'back') => {
+      editDoc((d) => {
+        const chosen = d.elements.filter((e) => ids.includes(e.id));
+        if (chosen.length === 0) return d;
+        const rest = d.elements.filter((e) => !ids.includes(e.id));
+        return { ...d, elements: dir === 'front' ? [...rest, ...chosen] : [...chosen, ...rest] };
+      });
+    },
+    [editDoc],
+  );
+
+  /** Copy elements to the internal clipboard. */
+  const copyIds = useCallback(
+    (ids: string[]) => {
+      clipboardRef.current = doc.elements
+        .filter((e) => ids.includes(e.id))
+        .map((element) => ({ ...element }));
+      setClipboardCount(clipboardRef.current.length);
+    },
+    [doc.elements],
+  );
+
+  /** Paste the clipboard, offset by 1 mm like Duplicate. */
+  const pasteClipboard = useCallback(() => {
+    if (clipboardRef.current.length === 0) return;
+    const copies = clipboardRef.current.map((element) => duplicateElement(element));
+    editDoc((d) => ({ ...d, elements: [...d.elements, ...copies] }));
+    setSelectedId(copies[copies.length - 1].id);
+    setExtraSelected(copies.slice(0, -1).map((copy) => copy.id));
+    setTab('element');
+  }, [editDoc]);
+
+  const selectAll = useCallback(() => {
+    if (doc.elements.length === 0) return;
+    const last = doc.elements[doc.elements.length - 1];
+    setSelectedId(last.id);
+    setExtraSelected(doc.elements.slice(0, -1).map((element) => element.id));
+  }, [doc.elements]);
+
+  const openMenu = useCallback((x: number, y: number, targetId: string | null) => {
+    setMenu({ x, y, targetId });
+  }, []);
+
+  /** Elements a context menu action applies to. */
+  const menuIds = menu?.targetId
+    ? selectedIds.includes(menu.targetId)
+      ? selectedIds
+      : [menu.targetId]
+    : [];
+  const menuAllLocked =
+    menuIds.length > 0 && menuIds.every((id) => isElementLocked(editorState, id));
+  const menuAllHidden =
+    menuIds.length > 0 && menuIds.every((id) => isElementHidden(editorState, id));
+
+  const menuItems: ContextMenuItem[] = !menu
+    ? []
+    : menu.targetId
+      ? [
+          { id: 'duplicate', label: t('menu.duplicate'), shortcut: 'Ctrl+D' },
+          { id: 'delete', label: t('menu.delete'), shortcut: 'Del', danger: true },
+          { id: 'copy', label: t('menu.copy'), shortcut: 'Ctrl+C', separatorBefore: true },
+          {
+            id: 'paste',
+            label: t('menu.paste'),
+            shortcut: 'Ctrl+V',
+            disabled: clipboardCount === 0,
+          },
+          { id: 'front', label: t('menu.bringToFront'), separatorBefore: true },
+          { id: 'back', label: t('menu.sendToBack') },
+          {
+            id: menuAllLocked ? 'unlock' : 'lock',
+            label: menuAllLocked ? t('menu.unlock') : t('menu.lock'),
+            separatorBefore: true,
+          },
+          {
+            id: menuAllHidden ? 'show' : 'hide',
+            label: menuAllHidden ? t('menu.show') : t('menu.hide'),
+          },
+        ]
+      : [
+          {
+            id: 'paste',
+            label: t('menu.paste'),
+            shortcut: 'Ctrl+V',
+            disabled: clipboardCount === 0,
+          },
+          {
+            id: 'selectAll',
+            label: t('menu.selectAll'),
+            shortcut: 'Ctrl+A',
+            disabled: doc.elements.length === 0,
+          },
+          { id: 'fit', label: t('menu.fit'), separatorBefore: true },
+          { id: 'actualSize', label: t('menu.actualSize') },
+        ];
+
+  const onMenuAction = (action: string) => {
+    const ids = menuIds;
+    setMenu(null);
+    switch (action) {
+      case 'duplicate':
+        duplicateIds(ids);
+        break;
+      case 'delete':
+        deleteIds(ids);
+        break;
+      case 'copy':
+        copyIds(ids);
+        break;
+      case 'paste':
+        pasteClipboard();
+        break;
+      case 'front':
+        zOrderIds(ids, 'front');
+        break;
+      case 'back':
+        zOrderIds(ids, 'back');
+        break;
+      case 'lock':
+        setLockedFor(ids, true);
+        break;
+      case 'unlock':
+        setLockedFor(ids, false);
+        break;
+      case 'hide':
+        setHiddenFor(ids, true);
+        break;
+      case 'show':
+        setHiddenFor(ids, false);
+        break;
+      case 'selectAll':
+        selectAll();
+        break;
+      case 'fit':
+        setActualSize(false);
+        setZoom(1);
+        break;
+      case 'actualSize':
+        setActualSize(true);
+        setZoom(1);
+        break;
+      default:
+    }
+  };
+
+  /** Persist the roll snapshot shared with the Data tab. */
+  const applyRoll = useCallback((next: RollSnapshot | null) => {
+    setRoll(next);
+    writeRoll(next);
+  }, []);
 
   const addElement = (type: ElementType) => {
     const el = createElement(type, doc);
@@ -578,8 +827,12 @@ export default function App() {
   const printRows = useCallback(
     async (rows: Array<Record<string, string>>, copies: number) => {
       try {
+        // The Rust renderer substitutes values literally, so evaluate value
+        // expressions here: the printed label matches the canvas preview.
         const labels = rows.map((values) =>
-          JSON.stringify(serializeDocument({ ...doc, values })),
+          JSON.stringify(
+            serializeDocument({ ...doc, values: resolveValues(values).resolved }),
+          ),
         );
         const results = await printBatch(labels, copies);
         notify(t('data.printed', { count: results.length }), 'success');
@@ -641,33 +894,64 @@ export default function App() {
         void openDocument();
         return;
       }
-      if (!selectedId) return;
+      // Shift+F10 / the context-menu key opens the menu for the selection.
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        event.preventDefault();
+        const anchor = selectedId ? stageRef.current?.contextAnchor(selectedId) : null;
+        setMenu({
+          x: anchor?.x ?? window.innerWidth / 2,
+          y: anchor?.y ?? window.innerHeight / 2,
+          targetId: selectedId,
+        });
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'c' && selectedIds.length > 0) {
+        event.preventDefault();
+        copyIds(selectedIds);
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'v' && clipboardRef.current.length > 0) {
+        event.preventDefault();
+        pasteClipboard();
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'd' && selectedIds.length > 0) {
+        event.preventDefault();
+        duplicateIds(selectedIds);
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        selectAll();
+        return;
+      }
+      if (selectedIds.length === 0) return;
       if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
         event.preventDefault();
-        moveLayer(selectedId, event.key === 'ArrowUp' ? 'up' : 'down');
+        moveLayer(selectedIds[selectedIds.length - 1], event.key === 'ArrowUp' ? 'up' : 'down');
         return;
       }
       if (event.key === 'Delete' || event.key === 'Backspace') {
         event.preventDefault();
-        deleteElement(selectedId);
+        deleteIds(selectedIds);
         return;
       }
-      const el = doc.elements.find((e) => e.id === selectedId);
+      const el = selected;
       if (!el) return;
       const step = event.shiftKey ? 1 : 0.1;
       const round = (n: number) => Math.max(0, Math.round(n * 10) / 10);
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        updateElement(selectedId, { x_mm: round(el.x_mm - step) });
+        updateElement(el.id, { x_mm: round(el.x_mm - step) });
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        updateElement(selectedId, { x_mm: round(el.x_mm + step) });
+        updateElement(el.id, { x_mm: round(el.x_mm + step) });
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        updateElement(selectedId, { y_mm: round(el.y_mm - step) });
+        updateElement(el.id, { y_mm: round(el.y_mm - step) });
       } else if (event.key === 'ArrowDown') {
         event.preventDefault();
-        updateElement(selectedId, { y_mm: round(el.y_mm + step) });
+        updateElement(el.id, { y_mm: round(el.y_mm + step) });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -708,7 +992,7 @@ export default function App() {
         <CanvasStage
           ref={stageRef}
           doc={doc}
-          selectedId={selectedId}
+          selectedIds={selectedIds}
           editorState={editorState}
           zoom={zoom}
           actualSize={actualSize}
@@ -718,6 +1002,7 @@ export default function App() {
           onCalibrationChange={updateCalibration}
           onSelect={selectElement}
           onChangeElement={updateElement}
+          onContextMenu={openMenu}
         />
 
         <aside className="sidebar">
@@ -752,6 +1037,7 @@ export default function App() {
               <PropertiesPanel
                 doc={doc}
                 element={selected}
+                selectedCount={selectedIds.length}
                 onChange={updateElement}
                 onDelete={deleteElement}
                 onDuplicate={duplicate}
@@ -805,6 +1091,7 @@ export default function App() {
                 onTestBackend={() => void testBackend()}
                 backendBusy={backendBusy}
                 printer={printer}
+                onRollChange={applyRoll}
               />
             </div>
             <div
@@ -815,6 +1102,7 @@ export default function App() {
             >
               <DataPanel
                 values={doc.values}
+                roll={roll}
                 onApplyValues={applyValues}
                 onExportRows={exportRows}
                 onPrintRows={printRows}
@@ -854,12 +1142,23 @@ export default function App() {
 
       {toast && (
         <div
-          className={`toast ${toast.kind}`}
+          className={`toast ${toast.kind}${toastClosing ? ' closing' : ''}`}
           role={toast.kind === 'error' ? 'alert' : 'status'}
           aria-live={toast.kind === 'error' ? undefined : 'polite'}
         >
           {toast.text}
         </div>
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label={menu.targetId ? t('menu.elementAria') : t('menu.canvasAria')}
+          items={menuItems}
+          onSelect={onMenuAction}
+          onClose={() => setMenu(null)}
+        />
       )}
 
       <TemplatesGallery

@@ -10,13 +10,19 @@ import type { EditorStateMap } from '../editorState';
 import { useT } from '../i18n';
 import {
   IconBarcode,
+  IconBind,
   IconDataMatrix,
+  IconDate,
   IconEye,
   IconEyeOff,
+  IconGraph,
   IconGrip,
   IconImage,
   IconLock,
+  IconMaterial,
   IconQr,
+  IconSerial,
+  IconTable,
   IconText,
   IconTrash,
   IconUnlock,
@@ -42,6 +48,12 @@ const TYPE_ICON: Record<ElementType, ReactNode> = {
   barcode: <IconBarcode size={13} />,
   datamatrix: <IconDataMatrix size={13} />,
   image: <IconImage size={13} />,
+  date: <IconDate size={13} />,
+  serial: <IconSerial size={13} />,
+  table: <IconTable size={13} />,
+  graph: <IconGraph size={13} />,
+  material: <IconMaterial size={13} />,
+  bind: <IconBind size={13} />,
 };
 
 const TYPE_NAME: Record<ElementType, string> = {
@@ -50,6 +62,12 @@ const TYPE_NAME: Record<ElementType, string> = {
   barcode: 'layers.short.barcode',
   datamatrix: 'layers.short.datamatrix',
   image: 'layers.short.image',
+  date: 'layers.short.date',
+  serial: 'layers.short.serial',
+  table: 'layers.short.table',
+  graph: 'layers.short.graph',
+  material: 'layers.short.material',
+  bind: 'layers.short.bind',
 };
 
 interface DragState {

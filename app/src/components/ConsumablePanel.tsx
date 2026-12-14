@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
 import { consumableKey, remainingLabels } from '../lib/consumable';
+import type { RollSnapshot } from '../lib/roll';
 import {
   deleteLabelSize,
   getLabelSize,
@@ -16,6 +17,8 @@ interface Props {
   printer: PrinterController;
   /** Apply a catalog size to the label document. */
   onApplySize: (widthMm: number, heightMm: number) => void;
+  /** Publish the current roll (bounds + catalog state) to the app. */
+  onRollChange: (roll: RollSnapshot | null) => void;
 }
 
 interface Notice {
@@ -52,7 +55,7 @@ function formFromEntry(entry: LabelSizeEntry): FormState {
 }
 
 /** RFID tag reader and local consumable catalog, shown in the Label tab. */
-export function ConsumablePanel({ printer, onApplySize }: Props) {
+export function ConsumablePanel({ printer, onApplySize, onRollChange }: Props) {
   const t = useT();
   const desktop = printer.desktop;
   const connected = printer.connected !== null;
@@ -198,6 +201,22 @@ export function ConsumablePanel({ printer, onApplySize }: Props) {
   };
 
   const remaining = tag ? remainingLabels(tag) : null;
+
+  // Share the current roll with the Data tab. `entry` tracks the local catalog
+  // state of this roll, so the batch estimate only shows once it is known.
+  useEffect(() => {
+    if (!tag || !tag.tag_present) return;
+    const tagKey = consumableKey(tag);
+    if (!tagKey) return;
+    onRollChange({
+      key: tagKey,
+      barcode: tag.barcode,
+      capacity: tag.capacity,
+      used: tag.used,
+      catalog: entry !== null,
+      updated: new Date().toISOString(),
+    });
+  }, [tag, entry, onRollChange]);
 
   return (
     <div className="printer-panel">

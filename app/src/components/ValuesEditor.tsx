@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useT } from '../i18n';
+import { resolveValues } from '../lib/expression';
 import { IconTrash } from './icons';
 
 interface Props {
@@ -53,6 +54,7 @@ function KeyInput({
 export function ValuesEditor({ values, onChange }: Props) {
   const t = useT();
   const entries = Object.entries(values);
+  const { errors } = resolveValues(values);
 
   const renameKey = (oldKey: string, newKey: string) => {
     const next: Record<string, string> = {};
@@ -75,6 +77,7 @@ export function ValuesEditor({ values, onChange }: Props) {
       <p className="hint" style={{ marginTop: 0 }}>
         {t('values.hint')}
       </p>
+      <p className="hint">{t('values.expressionHint')}</p>
 
       <div className="values-head">
         <span>{t('values.key')}</span>
@@ -108,6 +111,11 @@ export function ValuesEditor({ values, onChange }: Props) {
           >
             <IconTrash size={13} />
           </button>
+          {errors[key] && (
+            <p className="value-error" role="alert">
+              {t('values.expressionError', { error: errors[key] })}
+            </p>
+          )}
         </div>
       ))}
 

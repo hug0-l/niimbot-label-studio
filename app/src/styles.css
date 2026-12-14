@@ -1761,3 +1761,235 @@ input[type="range"] {
   border-color: rgba(248, 113, 113, 0.4);
   color: var(--danger);
 }
+
+/* ------------------------------------------------------------ context menu */
+
+.context-menu {
+  position: fixed;
+  z-index: 120;
+  min-width: 190px;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+}
+
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.context-menu-item:hover:not(:disabled),
+.context-menu-item:focus-visible {
+  background: rgba(255, 197, 61, 0.12);
+  outline: none;
+}
+
+.context-menu-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.context-menu-item.danger {
+  color: var(--danger);
+}
+
+.context-menu-label {
+  flex: 1;
+}
+
+.context-menu-shortcut {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.context-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+/* ------------------------------------------------------ table / value edits */
+
+.table-cells {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 8px;
+}
+
+.table-cells input {
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.value-error {
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* ----------------------------------------------------------------- motion */
+
+:root {
+  --motion-fast: 120ms;
+  --motion: 160ms;
+  --motion-slow: 200ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.btn,
+.small-btn,
+.tbtn,
+.pal-btn,
+.tab,
+.layer-row,
+.template-card,
+.template-chip,
+.template-tab,
+.paper-chip,
+.zoom-fit,
+.icon-btn,
+.printer-chip,
+.lang-switch button,
+.seg button,
+.context-menu-item,
+.template-search,
+input,
+select,
+textarea {
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
+}
+
+.pal-btn:active,
+.btn:active:not(:disabled),
+.small-btn:active:not(:disabled),
+.template-card:active {
+  transform: scale(0.98);
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes modal-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes modal-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(6px) scale(0.99); }
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes toast-out {
+  from { opacity: 1; transform: translate(-50%, 0); }
+  to { opacity: 0; transform: translate(-50%, 8px); }
+}
+
+@keyframes menu-in {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes drop-line-in {
+  from { opacity: 0; transform: scaleX(0.5); }
+  to { opacity: 1; transform: none; }
+}
+
+.modal-backdrop {
+  animation: fade-in var(--motion-fast) var(--ease-out);
+}
+
+.modal {
+  animation: modal-in var(--motion) var(--ease-out);
+}
+
+.modal-backdrop.closing {
+  pointer-events: none;
+  animation: fade-out var(--motion-fast) var(--ease-out) forwards;
+}
+
+.modal-backdrop.closing .modal {
+  animation: modal-out var(--motion-fast) var(--ease-out) forwards;
+}
+
+.toast {
+  animation: toast-in var(--motion) var(--ease-out);
+}
+
+.toast.closing {
+  animation: toast-out var(--motion-fast) var(--ease-out) forwards;
+}
+
+.context-menu {
+  animation: menu-in var(--motion-fast) var(--ease-out);
+}
+
+[role="tabpanel"]:not([hidden]) {
+  animation: panel-in var(--motion) var(--ease-out);
+}
+
+.layer-row.drop-before::before,
+.layer-row.drop-after::after {
+  animation: drop-line-in var(--motion-fast) var(--ease-out);
+}
+
+/* Reduced motion: every animation and transition becomes instant. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Generated element thumbnails share one neutral preview tone. */
+.tp-date,
+.tp-serial,
+.tp-table,
+.tp-graph,
+.tp-material,
+.tp-bind {
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.4);
+  color: #64748b;
+}

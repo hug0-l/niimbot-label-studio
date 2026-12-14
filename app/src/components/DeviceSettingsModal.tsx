@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
 import type { Translate } from '../i18n';
+import { usePresence } from '../hooks/usePresence';
 import { deviceSettings } from '../lib/tauri';
 import type { DeviceAction, DeviceResult } from '../lib/tauri';
 import { NumberInput } from './NumberInput';
@@ -50,6 +51,7 @@ function describeResult(t: Translate, result: DeviceResult): string {
 /** Device maintenance and status dialog, opened from the printer panel. */
 export function DeviceSettingsModal({ open, printer, onClose }: Props) {
   const t = useT();
+  const { mounted, closing } = usePresence(open);
   const desktop = printer.desktop;
   const address = printer.connected?.address ?? null;
   const connectedName = printer.connected?.name ?? address;
@@ -136,7 +138,7 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
     }
   };
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const ready = desktop && address !== null && busy === null;
 
@@ -153,7 +155,7 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
 
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${closing ? ' closing' : ''}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

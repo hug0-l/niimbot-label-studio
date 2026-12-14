@@ -1,16 +1,24 @@
 import type {
   BarcodeElement,
+  BindElement,
   DataMatrixElement,
+  DateElement,
   ElementType,
+  GraphElement,
   ImageElement,
   LabelDocument,
   LabelDocumentJson,
   LabelElement,
+  MaterialElement,
   QrEc,
   QrElement,
+  SerialElement,
+  TableElement,
   TextAlign,
   TextElement,
 } from './types';
+import { resolveValues } from './lib/expression';
+import { parseGraphPoints, serialText, tableDimensions } from './lib/elementText';
 
 export const MM_PER_INCH = 25.4;
 
@@ -52,11 +60,30 @@ export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-/** Resolve `{key}` placeholders against the document values. Unknown keys stay visible. */
+/**
+ * Resolve `{key}` placeholders against the document values.
+ *
+ * Values may themselves be expressions (`{price} * 1.05`, `upper({name})`),
+ * so they are resolved first (see `resolveValues`); a value that fails to
+ * evaluate falls back to its literal text. Unknown keys stay visible.
+ */
 export function resolveTemplate(template: string, values: Record<string, string>): string {
+  const { resolved } = resolveValues(values);
   return template.replace(/\{([A-Za-z0-9_.-]+)\}/g, (match, key: string) =>
-    Object.prototype.hasOwnProperty.call(values, key) ? values[key] : match,
+    Object.prototype.hasOwnProperty.call(resolved, key) ? resolved[key] : match,
   );
+}
+
+/**
+ * One value after expression resolution, or undefined for a missing key.
+ * Used by elements that read a value directly (bind, date).
+ */
+export function resolvedValue(
+  values: Record<string, string>,
+  key: string,
+): string | undefined {
+  if (!Object.prototype.hasOwnProperty.call(values, key)) return undefined;
+  return resolveValues(values).resolved[key];
 }
 
 export function createStarterDocument(): LabelDocument {
@@ -138,7 +165,82 @@ export function createElement(type: ElementType, doc: LabelDocument): LabelEleme
       return { ...base, type, w_mm: 7, h_mm: 7, data: '{value}' };
     case 'image':
       return { ...base, type, w_mm: 8, h_mm: 8, path: '' };
+    case 'date':
+      return {
+        ...base,
+        type,
+        w_mm: Math.min(w, 22),
+        h_mm: 4,
+        format: 'yyyy-MM-dd',
+        font_size_mm: 2.5,
+        align: 'left',
+      };
+    case 'serial':
+      return {
+        ...base,
+        type,
+        w_mm: Math.min(w, 18),
+        h_mm: 4,
+        start: 1,
+        step: 1,
+        pad: 3,
+        prefix: 'SN-',
+        suffix: '',
+        font_size_mm: 2.5,
+        align: 'left',
+      };
+    case 'table':
+      return {
+        ...base,
+        type,
+        w_mm: Math.min(w, 24),
+        h_mm: 10,
+        cells: [
+          ['Header', 'Value'],
+          ['', ''],
+        ],
+        border: true,
+        font_size_mm: 2,
+      };
+    case 'graph':
+      return {
+        ...base,
+        type,
+        w_mm: Math.min(w, 20),
+        h_mm: 10,
+        kind: 'bar',
+        points: '2, 5, 3, 6',
+      };
+    case 'material':
+      return {
+        ...base,
+        type,
+        w_mm: Math.min(w, 16),
+        h_mm: 6,
+        material: 'PET',
+        fill: false,
+        radius_mm: 1,
+        font_size_mm: 2.5,
+      };
+    case 'bind':
+      return {
+        ...base,
+        type,
+        w_mm: Math.min(w, 20),
+        h_mm: 4,
+        key: 'value',
+        font_size_mm: 2.5,
+        align: 'left',
+      };
   }
+}
+
+function stringCells(raw: unknown): string[][] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 100)
+    .filter((row): row is unknown[] => Array.isArray(row))
+    .map((row) => row.slice(0, 50).map((cell) => String(cell ?? '')));
 }
 
 function parseElement(raw: unknown): LabelElement | null {
@@ -153,6 +255,10 @@ function parseElement(raw: unknown): LabelElement | null {
   const w = Math.max(1, num(o.w_mm, 10));
   const h = Math.max(1, num(o.h_mm, 5));
   const common = { id: newId(), x_mm: x, y_mm: y, w_mm: w, h_mm: h };
+  const fontSize = Math.max(0.5, num(o.font_size_mm, 2.5));
+  const align: TextAlign = TEXT_ALIGNS.includes(o.align as TextAlign)
+    ? (o.align as TextAlign)
+    : 'left';
   switch (type) {
     case 'text': {
       const fontFamily = typeof o.font_family === 'string' ? o.font_family.trim() : '';
@@ -161,8 +267,8 @@ function parseElement(raw: unknown): LabelElement | null {
         ...common,
         type,
         text: String(o.text ?? ''),
-        font_size_mm: Math.max(0.5, num(o.font_size_mm, 2.5)),
-        align: TEXT_ALIGNS.includes(o.align as TextAlign) ? (o.align as TextAlign) : 'left',
+        font_size_mm: fontSize,
+        align,
         ...(fontFamily ? { font_family: fontFamily } : {}),
         ...(fontPath ? { font_path: fontPath } : {}),
       };
@@ -185,6 +291,62 @@ function parseElement(raw: unknown): LabelElement | null {
       return { ...common, type, data: String(o.data ?? '') };
     case 'image':
       return { ...common, type, path: String(o.path ?? '') };
+    case 'date': {
+      const format = typeof o.format === 'string' && o.format.trim() ? o.format : 'yyyy-MM-dd';
+      const valueKey = typeof o.value_key === 'string' ? o.value_key.trim() : '';
+      return {
+        ...common,
+        type,
+        format,
+        font_size_mm: fontSize,
+        align,
+        ...(valueKey ? { value_key: valueKey } : {}),
+      };
+    }
+    case 'serial':
+      return {
+        ...common,
+        type,
+        start: num(o.start, 1),
+        step: num(o.step, 1),
+        pad: clamp(Math.round(num(o.pad, 3)), 0, 20),
+        prefix: String(o.prefix ?? ''),
+        suffix: String(o.suffix ?? ''),
+        font_size_mm: fontSize,
+        align,
+      };
+    case 'table':
+      return {
+        ...common,
+        type,
+        cells: stringCells(o.cells),
+        border: o.border !== false,
+        font_size_mm: fontSize,
+      };
+    case 'graph':
+      return {
+        ...common,
+        type,
+        kind: o.kind === 'line' ? 'line' : 'bar',
+        points: String(o.points ?? ''),
+      };
+    case 'material':
+      return {
+        ...common,
+        type,
+        material: String(o.material ?? ''),
+        fill: o.fill === true,
+        radius_mm: Math.max(0, num(o.radius_mm, 1)),
+        font_size_mm: fontSize,
+      };
+    case 'bind':
+      return {
+        ...common,
+        type,
+        key: String(o.key ?? ''),
+        font_size_mm: fontSize,
+        align,
+      };
   }
 }
 
@@ -194,6 +356,12 @@ const TYPE_SET: Record<string, true> = {
   barcode: true,
   datamatrix: true,
   image: true,
+  date: true,
+  serial: true,
+  table: true,
+  graph: true,
+  material: true,
+  bind: true,
 };
 
 /** Parse and validate a document coming from a JSON file. Throws on unusable input. */
@@ -268,6 +436,61 @@ export function serializeDocument(doc: LabelDocument): LabelDocumentJson {
           const i = el as ImageElement;
           return { ...base, path: i.path };
         }
+        case 'date': {
+          const d = el as DateElement;
+          return {
+            ...base,
+            format: d.format,
+            font_size_mm: round2(d.font_size_mm),
+            align: d.align,
+            ...(d.value_key ? { value_key: d.value_key } : {}),
+          };
+        }
+        case 'serial': {
+          const s = el as SerialElement;
+          return {
+            ...base,
+            start: s.start,
+            step: s.step,
+            pad: s.pad,
+            prefix: s.prefix,
+            suffix: s.suffix,
+            font_size_mm: round2(s.font_size_mm),
+            align: s.align,
+          };
+        }
+        case 'table': {
+          const tb = el as TableElement;
+          return {
+            ...base,
+            cells: tb.cells.map((row) => [...row]),
+            border: tb.border,
+            font_size_mm: round2(tb.font_size_mm),
+          };
+        }
+        case 'graph': {
+          const g = el as GraphElement;
+          return { ...base, kind: g.kind, points: g.points };
+        }
+        case 'material': {
+          const m = el as MaterialElement;
+          return {
+            ...base,
+            material: m.material,
+            fill: m.fill,
+            radius_mm: round2(m.radius_mm),
+            font_size_mm: round2(m.font_size_mm),
+          };
+        }
+        case 'bind': {
+          const b = el as BindElement;
+          return {
+            ...base,
+            key: b.key,
+            font_size_mm: round2(b.font_size_mm),
+            align: b.align,
+          };
+        }
       }
     }),
   };
@@ -293,5 +516,21 @@ export function elementSummary(el: LabelElement): string {
       return el.data || 'No data';
     case 'image':
       return el.path ? 'Embedded image' : 'No image';
+    case 'date':
+      return el.format || 'Today';
+    case 'serial':
+      return serialText(el);
+    case 'table': {
+      const { rows, cols } = tableDimensions(el.cells);
+      return `${rows} × ${cols} table`;
+    }
+    case 'graph': {
+      const { values, error } = parseGraphPoints(el.points);
+      return error ? 'Invalid data' : `${values.length} points`;
+    }
+    case 'material':
+      return el.material || 'Material';
+    case 'bind':
+      return el.key ? `{${el.key}}` : 'No key';
   }
 }

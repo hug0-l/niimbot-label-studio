@@ -205,3 +205,46 @@ export const IconGrip = ({ size }: IconProps) => (
     <circle cx="10" cy="12" r=".9" fill="currentColor" stroke="none" />
   </Svg>
 );
+
+export const IconDate = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="2" y="3.5" width="12" height="10.5" rx="1" />
+    <path d="M2 6.5h12M5.5 2v3M10.5 2v3" />
+    <path d="M5 9h1.5M9.5 9H11M5 11.5h1.5M9.5 11.5H11" />
+  </Svg>
+);
+
+export const IconSerial = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M5.5 2.5 4 13.5M12 2.5 10.5 13.5M2 6h12M1.5 10h12" />
+  </Svg>
+);
+
+export const IconTable = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
+    <path d="M1.5 6h13M1.5 9.5h13M6 2.5v11M10.5 2.5v11" />
+  </Svg>
+);
+
+export const IconGraph = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M2 13.5h12" />
+    <path d="M3.5 11V7M7 11V4M10.5 11V8.5M14 11V2.5" />
+  </Svg>
+);
+
+export const IconMaterial = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="2" y="2" width="12" height="12" rx="2" />
+    <path d="M2 6h12M6 2v12" />
+  </Svg>
+);
+
+export const IconBind = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M6.5 9.5 9.5 6.5" />
+    <path d="M7.5 4.5 9 3a2.8 2.8 0 0 1 4 4l-1.5 1.5" />
+    <path d="M8.5 11.5 7 13a2.8 2.8 0 0 1-4-4l1.5-1.5" />
+  </Svg>
+);

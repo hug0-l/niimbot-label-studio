@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { LabelDocument } from '../types';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
+import type { RollSnapshot } from '../lib/roll';
 import {
   modelDisplayName,
   profileForModel,
@@ -34,6 +35,8 @@ interface Props {
   onTestBackend: () => void;
   backendBusy: boolean;
   printer: PrinterController;
+  /** Last RFID roll read, shared with the Data tab's batch estimate. */
+  onRollChange: (roll: RollSnapshot | null) => void;
 }
 
 export function LabelSettings({
@@ -47,6 +50,7 @@ export function LabelSettings({
   onTestBackend,
   backendBusy,
   printer,
+  onRollChange,
 }: Props) {
   const t = useT();
   const valueCount = Object.keys(doc.values).length;
@@ -259,6 +263,7 @@ export function LabelSettings({
         <ConsumablePanel
           printer={printer}
           onApplySize={(width_mm, height_mm) => onChange({ width_mm, height_mm })}
+          onRollChange={onRollChange}
         />
       </section>
 

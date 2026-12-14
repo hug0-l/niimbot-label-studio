@@ -47,6 +47,19 @@ Coordinates are millimetres with a top-left origin. `{key}` placeholders in
 | `barcode` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `sym`, `data` |
 | `datamatrix` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `data` |
 | `image` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `path` (PNG) |
+| `date` | `x_mm`, `y_mm`, `w_mm`/`h_mm` (default 0), `format` (default `yyyy-MM-dd`; tokens `yyyy` `yy` `MM` `dd` `HH` `mm` `ss`), `value_key` (optional date source), `font_size_mm`, `align` |
+| `serial` | `x_mm`, `y_mm`, `w_mm`/`h_mm`, `start` (default 1), `step` (default 1), `pad` (default 3), `prefix`, `suffix`, `font_size_mm`, `align` |
+| `table` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `cells` (row-major text), `border` (default true), `font_size_mm` |
+| `graph` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `kind` (`bar` default / `line`), `points` (comma-separated numbers) |
+| `material` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `material`, `fill` (default false), `radius_mm` (default 1), `font_size_mm` |
+| `bind` | `x_mm`, `y_mm`, `w_mm`/`h_mm`, `key` (values entry), `font_size_mm`, `align` |
+
+The generated element fields are all optional with defaults, so documents
+written for the older schema keep parsing unchanged. A `date` element uses
+today (UTC) unless `value_key` points at a values entry such as
+`"2026-12-14"`; set it for deterministic printed output. `serial` renders
+the first number of the series (`start`), `table` scales the grid to the
+box, and `graph` scales the values to the box height.
 
 Barcode symbologies: `code128`, `gs1_128` (alias `gs1-128`), `ean13`,
 `ean8`, `upce` (alias `upc-e`), `code39`, `code93` (alias `code-93`), `itf`,

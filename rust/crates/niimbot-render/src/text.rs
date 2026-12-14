@@ -132,6 +132,18 @@ pub(crate) fn draw_text(
     dpi: u32,
 ) -> Result<(), RenderError> {
     let text = resolve_placeholders(&element.text, values);
+    draw_text_str(canvas, fonts, index, element, &text, dpi)
+}
+
+/// Draw already-resolved text with a text element's geometry and font.
+pub(crate) fn draw_text_str(
+    canvas: &mut Canvas,
+    fonts: &mut FontCache,
+    index: usize,
+    element: &TextElement,
+    text: &str,
+    dpi: u32,
+) -> Result<(), RenderError> {
     if text.is_empty() {
         return Ok(());
     }

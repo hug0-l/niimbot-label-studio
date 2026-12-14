@@ -37,6 +37,12 @@
 //!   itf14, codabar (pdf417 is declared but not encoded yet).
 //! * `datamatrix` - Data Matrix ECC 200.
 //! * `image` - PNG, fit into the box preserving aspect and thresholded.
+//! * `date` - formatted date, today unless a `value_key` overrides it.
+//! * `serial` - zero-padded serial number with prefix/suffix.
+//! * `table` - cell grid with optional borders.
+//! * `graph` - line or bar chart from comma-separated numbers.
+//! * `material` - material swatch box with its name.
+//! * `bind` - text bound to one entry of `values`.
 //!
 //! `{key}` placeholders in `text`/`data` come from the document's `values`
 //! map; unknown keys are left literal.
@@ -51,6 +57,7 @@
 #![forbid(unsafe_code)]
 
 mod codes;
+mod elements;
 mod error;
 mod image_element;
 mod text;
@@ -62,8 +69,10 @@ pub mod raster;
 pub mod render;
 
 pub use document::{
-    resolve_placeholders, BarcodeElement, DataMatrixElement, Document, EcLevel, Element,
-    ImageElement, QrElement, Symbology, TextAlign, TextElement, DEFAULT_DPI, SCHEMA_VERSION,
+    number_text, pad_number, resolve_placeholders, BarcodeElement, BindElement, DataMatrixElement,
+    DateElement, Document, EcLevel, Element, GraphElement, GraphKind, ImageElement,
+    MaterialElement, QrElement, SerialElement, Symbology, TableElement, TextAlign, TextElement,
+    DEFAULT_DPI, SCHEMA_VERSION,
 };
 pub use error::RenderError;
 pub use geometry::{mm_to_px, px_to_mm, row_stride, MM_PER_INCH};

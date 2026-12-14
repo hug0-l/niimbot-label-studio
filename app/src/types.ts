@@ -1,8 +1,20 @@
 /** Label document model. All geometry is in millimetres, top-left origin. */
 
-export type ElementType = 'text' | 'qr' | 'barcode' | 'datamatrix' | 'image';
+export type ElementType =
+  | 'text'
+  | 'qr'
+  | 'barcode'
+  | 'datamatrix'
+  | 'image'
+  | 'date'
+  | 'serial'
+  | 'table'
+  | 'graph'
+  | 'material'
+  | 'bind';
 export type TextAlign = 'left' | 'center' | 'right';
 export type QrEc = 'L' | 'M' | 'Q' | 'H';
+export type GraphKind = 'line' | 'bar';
 
 export interface BaseElement {
   /** Editor-only identity; stripped when the document is serialized. */
@@ -48,12 +60,78 @@ export interface ImageElement extends BaseElement {
   path: string;
 }
 
+export interface DateElement extends BaseElement {
+  type: 'date';
+  /** Format with yyyy / yy / MM / dd / HH / mm / ss tokens, e.g. `yyyy-MM-dd`. */
+  format: string;
+  /** Values key holding the date (ISO 8601); today when absent or missing. */
+  value_key?: string;
+  font_size_mm: number;
+  align: TextAlign;
+}
+
+export interface SerialElement extends BaseElement {
+  type: 'serial';
+  /** First number of the series. */
+  start: number;
+  /** Increment between labels of a batch. */
+  step: number;
+  /** Zero-pad the number to this width (0 = no padding). */
+  pad: number;
+  prefix: string;
+  suffix: string;
+  font_size_mm: number;
+  align: TextAlign;
+}
+
+export interface TableElement extends BaseElement {
+  type: 'table';
+  /** Row-major cell text; rows may be shorter than the widest one. */
+  cells: string[][];
+  /** Draw cell borders. */
+  border: boolean;
+  font_size_mm: number;
+}
+
+export interface GraphElement extends BaseElement {
+  type: 'graph';
+  /** Line or filled bars. */
+  kind: GraphKind;
+  /** Comma-separated numbers, e.g. `3, 5, 8, 2`. */
+  points: string;
+}
+
+export interface MaterialElement extends BaseElement {
+  type: 'material';
+  /** Material name, may contain {key} placeholders. */
+  material: string;
+  /** Fill the swatch instead of drawing only its outline. */
+  fill: boolean;
+  /** Corner radius in millimetres. */
+  radius_mm: number;
+  font_size_mm: number;
+}
+
+export interface BindElement extends BaseElement {
+  type: 'bind';
+  /** Values key displayed by this element. */
+  key: string;
+  font_size_mm: number;
+  align: TextAlign;
+}
+
 export type LabelElement =
   | TextElement
   | QrElement
   | BarcodeElement
   | DataMatrixElement
-  | ImageElement;
+  | ImageElement
+  | DateElement
+  | SerialElement
+  | TableElement
+  | GraphElement
+  | MaterialElement
+  | BindElement;
 
 export interface LabelDocument {
   version: 1;
@@ -75,4 +153,10 @@ export const ELEMENT_TYPE_LABEL: Record<ElementType, string> = {
   barcode: 'Barcode',
   datamatrix: 'Data Matrix',
   image: 'Image',
+  date: 'Date',
+  serial: 'Serial',
+  table: 'Table',
+  graph: 'Graph',
+  material: 'Material',
+  bind: 'Bound value',
 };

@@ -6,6 +6,7 @@ import type { TemplateEntry } from '../lib/tauri';
 import { niimbotTemplateMeta, parseNiimbotTemplate } from '../templates';
 import type { NiimbotTemplateMeta } from '../templates';
 import { useI18n } from '../i18n';
+import { usePresence } from '../hooks/usePresence';
 import { profileForModel } from '../printerProfile';
 import { IconTemplate } from './icons';
 import { TemplatePreview } from './TemplatePreview';
@@ -59,6 +60,7 @@ function formatSize(bytes: number): string {
  */
 export function TemplatesGallery({ open, onClose, onLoad, modelId }: Props) {
   const { t, lang } = useI18n();
+  const { mounted, closing } = usePresence(open);
   const desktop = isTauri();
   const profile = profileForModel(modelId);
   const maxWidthMm = profile.maxWidthMm;
@@ -167,7 +169,7 @@ export function TemplatesGallery({ open, onClose, onLoad, modelId }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const selectSource = (next: Source) => {
     setSource(next);
@@ -223,7 +225,7 @@ export function TemplatesGallery({ open, onClose, onLoad, modelId }: Props) {
 
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${closing ? ' closing' : ''}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

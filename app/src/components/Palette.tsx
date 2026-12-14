@@ -3,9 +3,15 @@ import type { ElementType } from '../types';
 import { useT } from '../i18n';
 import {
   IconBarcode,
+  IconBind,
   IconDataMatrix,
+  IconDate,
+  IconGraph,
   IconImage,
+  IconMaterial,
   IconQr,
+  IconSerial,
+  IconTable,
   IconText,
 } from './icons';
 
@@ -39,6 +45,42 @@ const ITEMS: Array<{
     labelKey: 'palette.image',
     icon: <IconImage size={18} />,
     tipKey: 'palette.imageTip',
+  },
+  {
+    type: 'date',
+    labelKey: 'palette.date',
+    icon: <IconDate size={18} />,
+    tipKey: 'palette.dateTip',
+  },
+  {
+    type: 'serial',
+    labelKey: 'palette.serial',
+    icon: <IconSerial size={18} />,
+    tipKey: 'palette.serialTip',
+  },
+  {
+    type: 'table',
+    labelKey: 'palette.table',
+    icon: <IconTable size={18} />,
+    tipKey: 'palette.tableTip',
+  },
+  {
+    type: 'graph',
+    labelKey: 'palette.graph',
+    icon: <IconGraph size={18} />,
+    tipKey: 'palette.graphTip',
+  },
+  {
+    type: 'material',
+    labelKey: 'palette.material',
+    icon: <IconMaterial size={18} />,
+    tipKey: 'palette.materialTip',
+  },
+  {
+    type: 'bind',
+    labelKey: 'palette.bind',
+    icon: <IconBind size={18} />,
+    tipKey: 'palette.bindTip',
   },
 ];
 

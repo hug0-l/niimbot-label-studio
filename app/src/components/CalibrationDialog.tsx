@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { CSS_PX_PER_MM } from '../constants';
 import { useT } from '../i18n';
+import { usePresence } from '../hooks/usePresence';
 
 interface Props {
   open: boolean;
@@ -22,6 +23,7 @@ const MAX_FACTOR = 2;
  */
 export function CalibrationDialog({ open, factor, onChange, onClose }: Props) {
   const t = useT();
+  const { mounted, closing } = usePresence(open);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -37,13 +39,13 @@ export function CalibrationDialog({ open, factor, onChange, onClose }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const lineWidth = REFERENCE_MM * CSS_PX_PER_MM * factor;
 
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${closing ? ' closing' : ''}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}

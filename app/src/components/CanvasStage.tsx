@@ -20,11 +20,14 @@ import { CalibrationDialog } from './CalibrationDialog';
 
 export interface CanvasStageHandle {
   exportPng: (dpi: number) => string | null;
+  /** Viewport coordinates of an element's box, for keyboard-opened menus. */
+  contextAnchor: (id: string) => { x: number; y: number } | null;
 }
 
 interface Props {
   doc: LabelDocument;
-  selectedId: string | null;
+  /** Every selected element, primary last. */
+  selectedIds: string[];
   editorState: EditorStateMap;
   zoom: number;
   /** Absolute 1:1 zoom model instead of fit-relative. */
@@ -34,8 +37,10 @@ interface Props {
   onZoomChange: (zoom: number) => void;
   onActualSizeChange: (actualSize: boolean) => void;
   onCalibrationChange: (factor: number) => void;
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string | null, additive?: boolean) => void;
   onChangeElement: (id: string, patch: ElementPatch) => void;
+  /** Right click: viewport position and the element under it (null = canvas). */
+  onContextMenu: (x: number, y: number, id: string | null) => void;
 }
 
 const PAD = 64;
@@ -44,7 +49,7 @@ const MAX_FIT = 40;
 export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasStage(
   {
     doc,
-    selectedId,
+    selectedIds,
     editorState,
     zoom,
     actualSize,
@@ -54,6 +59,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
     onCalibrationChange,
     onSelect,
     onChangeElement,
+    onContextMenu,
   },
   ref,
 ) {
@@ -97,27 +103,33 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const ox = (size.w - labelW) / 2;
   const oy = (size.h - labelH) / 2;
 
-  const selected = doc.elements.find((e) => e.id === selectedId) ?? null;
-  const selectedHidden = selected ? isElementHidden(editorState, selected.id) : false;
-  const selectedLocked = selected ? isElementLocked(editorState, selected.id) : false;
+  const selected = doc.elements.find((e) => e.id === selectedIds[selectedIds.length - 1]) ?? null;
 
   useEffect(() => {
     const tr = trRef.current;
     const stage = stageRef.current;
     if (!tr || !stage) return;
-    if (!selectedId || selectedHidden || selectedLocked) {
-      tr.nodes([]);
-      tr.getLayer()?.batchDraw();
-      return;
-    }
-    const node = stage.find('.label-element').find((n) => n.id() === selectedId) ?? null;
-    tr.nodes(node ? [node] : []);
+    const nodes = selectedIds.flatMap((id) => {
+      if (isElementHidden(editorState, id) || isElementLocked(editorState, id)) return [];
+      const node = stage.find('.label-element').find((n) => n.id() === id);
+      return node ? [node] : [];
+    });
+    tr.nodes(nodes);
     tr.getLayer()?.batchDraw();
-  }, [selectedId, doc.elements, pxPerMm, selectedHidden, selectedLocked]);
+  }, [selectedIds, doc.elements, pxPerMm, editorState]);
 
   useImperativeHandle(
     ref,
     () => ({
+      contextAnchor: (id: string): { x: number; y: number } | null => {
+        const stage = stageRef.current;
+        const container = containerRef.current;
+        const node = stage?.find('.label-element').find((n) => n.id() === id);
+        if (!stage || !container || !node) return null;
+        const rect = container.getBoundingClientRect();
+        const box = node.getClientRect();
+        return { x: rect.left + box.x + box.width / 2, y: rect.top + box.y };
+      },
       exportPng: (dpi: number): string | null => {
         const stage = stageRef.current;
         const group = groupRef.current;
@@ -194,6 +206,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         onTouchStart={(e) => {
           if (e.target === e.target.getStage()) onSelect(null);
         }}
+        onContextMenu={(e) => {
+          e.evt.preventDefault();
+          // Elements cancel bubbling and open their own menu.
+          if (e.target === e.target.getStage()) {
+            onContextMenu(e.evt.clientX, e.evt.clientY, null);
+          }
+        }}
       >
         <Layer ref={gridLayerRef} listening={false}>
           <Rect
@@ -262,6 +281,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
                   locked={isElementLocked(editorState, el.id)}
                   onSelect={onSelect}
                   onChange={onChangeElement}
+                  onContextMenu={onContextMenu}
                 />
               ),
             )}

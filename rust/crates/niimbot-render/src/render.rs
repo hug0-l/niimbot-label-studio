@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::codes;
 use crate::document::{Document, Element, DEFAULT_DPI};
+use crate::elements;
 use crate::error::RenderError;
 use crate::geometry::mm_to_px;
 use crate::gray::{self, GrayRendered};
@@ -93,6 +94,20 @@ fn prepare_canvas(doc: &Document, dpi: u32, gray: bool) -> Result<Canvas, Render
                 } else {
                     image_element::draw_image(&mut canvas, index, el, dpi)?
                 }
+            }
+            Element::Date(el) => {
+                elements::draw_date(&mut canvas, &mut fonts, index, el, &doc.values, dpi)?
+            }
+            Element::Serial(el) => elements::draw_serial(&mut canvas, &mut fonts, index, el, dpi)?,
+            Element::Table(el) => {
+                elements::draw_table(&mut canvas, &mut fonts, index, el, &doc.values, dpi)?
+            }
+            Element::Graph(el) => elements::draw_graph(&mut canvas, index, el, dpi)?,
+            Element::Material(el) => {
+                elements::draw_material(&mut canvas, &mut fonts, index, el, &doc.values, dpi)?
+            }
+            Element::Bind(el) => {
+                elements::draw_bind(&mut canvas, &mut fonts, index, el, &doc.values, dpi)?
             }
         }
     }

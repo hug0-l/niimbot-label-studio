@@ -86,6 +86,18 @@ pub enum Element {
     Datamatrix(DataMatrixElement),
     /// Raster image, thresholded to 1 bit.
     Image(ImageElement),
+    /// Formatted date (today unless a value overrides it).
+    Date(DateElement),
+    /// Auto-incrementing serial number.
+    Serial(SerialElement),
+    /// Grid of text cells with optional borders.
+    Table(TableElement),
+    /// Line or bar chart from comma-separated numbers.
+    Graph(GraphElement),
+    /// Material swatch box with its name.
+    Material(MaterialElement),
+    /// Text bound to one entry of the document values.
+    Bind(BindElement),
 }
 
 /// Horizontal text alignment inside the element box.
@@ -272,10 +284,411 @@ pub struct ImageElement {
     pub path: PathBuf,
 }
 
-/// Resolve `{key}` placeholders from `values`.
+fn default_font_size_mm() -> f64 {
+    2.5
+}
+
+fn default_date_format() -> String {
+    "yyyy-MM-dd".to_string()
+}
+
+fn default_serial_start() -> f64 {
+    1.0
+}
+
+fn default_serial_step() -> f64 {
+    1.0
+}
+
+fn default_serial_pad() -> u8 {
+    3
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_radius_mm() -> f64 {
+    1.0
+}
+
+/// Date element: a formatted date, today by default.
 ///
-/// Unknown keys are left literal (`{other}` stays `{other}`), an unclosed
-/// brace is left untouched, and every occurrence is replaced.
+/// `format` uses the `yyyy`, `yy`, `MM`, `dd`, `HH`, `mm` and `ss` tokens;
+/// `value_key` names a values entry holding the date (`YYYY-MM-DD` or
+/// `YYYY-MM-DD HH:MM[:SS]`) so printed output is deterministic.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DateElement {
+    /// Left edge in mm.
+    pub x_mm: f64,
+    /// Top edge in mm.
+    pub y_mm: f64,
+    /// Alignment box width in mm (0 = no box).
+    #[serde(default)]
+    pub w_mm: f64,
+    /// Alignment box height in mm (reserved).
+    #[serde(default)]
+    pub h_mm: f64,
+    /// Format string, default `yyyy-MM-dd`.
+    #[serde(default = "default_date_format")]
+    pub format: String,
+    /// Values key with the date; today (UTC) when absent.
+    #[serde(default)]
+    pub value_key: Option<String>,
+    /// Font size in millimetres.
+    #[serde(default = "default_font_size_mm")]
+    pub font_size_mm: f64,
+    /// Horizontal alignment.
+    #[serde(default)]
+    pub align: TextAlign,
+}
+
+/// One broken-down date, local calendar fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DateParts {
+    year: i32,
+    month: u32,
+    day: u32,
+    hours: u32,
+    minutes: u32,
+    seconds: u32,
+}
+
+/// Parse `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS]` (a `T` separator works too).
+fn parse_date_parts(source: &str) -> Option<DateParts> {
+    let source = source.trim();
+    let date = source.get(..10)?;
+    let mut fields = date.split('-');
+    let year: i32 = fields.next()?.parse().ok()?;
+    let month: u32 = fields.next()?.parse().ok()?;
+    let day: u32 = fields.next()?.parse().ok()?;
+    if fields.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut parts = DateParts {
+        year,
+        month,
+        day,
+        hours: 0,
+        minutes: 0,
+        seconds: 0,
+    };
+    let time = source[10..].trim_start_matches(['T', ' ']);
+    if !time.is_empty() {
+        let mut fields = time.split(':');
+        parts.hours = fields.next()?.parse().ok()?;
+        parts.minutes = fields.next().unwrap_or("0").parse().ok()?;
+        parts.seconds = fields.next().unwrap_or("0").parse().ok()?;
+        if fields.next().is_some() || parts.hours > 23 || parts.minutes > 59 || parts.seconds > 59 {
+            return None;
+        }
+    }
+    Some(parts)
+}
+
+/// Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (
+        (year + i64::from(month <= 2)) as i32,
+        month as u32,
+        day as u32,
+    )
+}
+
+/// Today's date in UTC (the renderer has no timezone database).
+fn today_parts() -> DateParts {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
+    DateParts {
+        year,
+        month,
+        day,
+        hours: 0,
+        minutes: 0,
+        seconds: 0,
+    }
+}
+
+/// Replace the date tokens left to right; other characters are copied.
+fn format_date(format: &str, parts: DateParts) -> String {
+    let tokens: [(&str, String); 7] = [
+        ("yyyy", parts.year.to_string()),
+        ("yy", format!("{:02}", parts.year.rem_euclid(100))),
+        ("MM", format!("{:02}", parts.month)),
+        ("dd", format!("{:02}", parts.day)),
+        ("HH", format!("{:02}", parts.hours)),
+        ("mm", format!("{:02}", parts.minutes)),
+        ("ss", format!("{:02}", parts.seconds)),
+    ];
+    let mut out = String::with_capacity(format.len());
+    let mut rest = format;
+    while !rest.is_empty() {
+        match tokens.iter().find(|(name, _)| rest.starts_with(name)) {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &rest[name.len()..];
+            }
+            None => {
+                let ch = rest.chars().next().expect("rest is not empty");
+                out.push(ch);
+                rest = &rest[ch.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
+impl DateElement {
+    /// The formatted date: `value_key` when it resolves, today (UTC) otherwise.
+    pub fn text(&self, values: &BTreeMap<String, String>) -> String {
+        let parts = self
+            .value_key
+            .as_ref()
+            .and_then(|key| values.get(key))
+            .and_then(|source| parse_date_parts(source))
+            .unwrap_or_else(today_parts);
+        format_date(&self.format, parts)
+    }
+}
+
+/// Serial number element: `prefix` + padded number + `suffix`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SerialElement {
+    /// Left edge in mm.
+    pub x_mm: f64,
+    /// Top edge in mm.
+    pub y_mm: f64,
+    /// Alignment box width in mm (0 = no box).
+    #[serde(default)]
+    pub w_mm: f64,
+    /// Alignment box height in mm (reserved).
+    #[serde(default)]
+    pub h_mm: f64,
+    /// First number of the series.
+    #[serde(default = "default_serial_start")]
+    pub start: f64,
+    /// Increment between labels of a batch.
+    #[serde(default = "default_serial_step")]
+    pub step: f64,
+    /// Zero-pad width (0 = no padding).
+    #[serde(default = "default_serial_pad")]
+    pub pad: u8,
+    /// Text before the number.
+    #[serde(default)]
+    pub prefix: String,
+    /// Text after the number.
+    #[serde(default)]
+    pub suffix: String,
+    /// Font size in millimetres.
+    #[serde(default = "default_font_size_mm")]
+    pub font_size_mm: f64,
+    /// Horizontal alignment.
+    #[serde(default)]
+    pub align: TextAlign,
+}
+
+/// Plain number text: integers without a decimal part, others trimmed.
+pub fn number_text(value: f64) -> String {
+    if !value.is_finite() {
+        return String::new();
+    }
+    if value.fract() == 0.0 {
+        return format!("{}", value as i64);
+    }
+    let text = format!("{value:.6}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Zero-pad a number to `pad` digits (the sign stays in front).
+pub fn pad_number(value: f64, pad: u8) -> String {
+    let text = number_text(value);
+    let pad = pad as usize;
+    if pad == 0 || text.len() >= pad {
+        return text;
+    }
+    match text.strip_prefix('-') {
+        Some(rest) => format!("-{rest:0>pad$}"),
+        None => format!("{text:0>pad$}"),
+    }
+}
+
+impl SerialElement {
+    /// The serial text for one label of the series (`index` starts at 0).
+    pub fn text(&self, index: usize) -> String {
+        let value = self.start + self.step * index as f64;
+        format!(
+            "{}{}{}",
+            self.prefix,
+            pad_number(value, self.pad),
+            self.suffix
+        )
+    }
+}
+
+/// Table element: a grid of text cells with optional borders.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TableElement {
+    /// Left edge in mm.
+    pub x_mm: f64,
+    /// Top edge in mm.
+    pub y_mm: f64,
+    /// Box width in mm (must be > 0).
+    #[serde(default)]
+    pub w_mm: f64,
+    /// Box height in mm (must be > 0).
+    #[serde(default)]
+    pub h_mm: f64,
+    /// Row-major cell text; rows may have different lengths.
+    #[serde(default)]
+    pub cells: Vec<Vec<String>>,
+    /// Draw the cell borders.
+    #[serde(default = "default_true")]
+    pub border: bool,
+    /// Font size in millimetres.
+    #[serde(default = "default_font_size_mm")]
+    pub font_size_mm: f64,
+}
+
+impl TableElement {
+    /// (rows, widest row) of the cell matrix.
+    pub fn dimensions(&self) -> (usize, usize) {
+        (
+            self.cells.len(),
+            self.cells.iter().map(Vec::len).max().unwrap_or(0),
+        )
+    }
+}
+
+/// Graph style: connected line or filled bars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphKind {
+    /// Polyline through the points.
+    Line,
+    /// One bar per point.
+    #[default]
+    Bar,
+}
+
+/// Graph element: a line or bar chart from comma-separated numbers.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GraphElement {
+    /// Left edge in mm.
+    pub x_mm: f64,
+    /// Top edge in mm.
+    pub y_mm: f64,
+    /// Box width in mm (must be > 0).
+    #[serde(default)]
+    pub w_mm: f64,
+    /// Box height in mm (must be > 0).
+    #[serde(default)]
+    pub h_mm: f64,
+    /// Chart style, default bar.
+    #[serde(default)]
+    pub kind: GraphKind,
+    /// Comma-separated numbers.
+    #[serde(default)]
+    pub points: String,
+}
+
+impl GraphElement {
+    /// Parse `points`; the first bad token is reported.
+    pub fn numbers(&self) -> Result<Vec<f64>, String> {
+        let mut out = Vec::new();
+        for token in self.points.split(',') {
+            let text = token.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let value: f64 = text
+                .parse()
+                .map_err(|_| format!("{text:?} is not a number"))?;
+            if !value.is_finite() {
+                return Err(format!("{text:?} is not a finite number"));
+            }
+            out.push(value);
+        }
+        Ok(out)
+    }
+}
+
+/// Material element: a swatch box labelled with a material name.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialElement {
+    /// Left edge in mm.
+    pub x_mm: f64,
+    /// Top edge in mm.
+    pub y_mm: f64,
+    /// Box width in mm (must be > 0).
+    #[serde(default)]
+    pub w_mm: f64,
+    /// Box height in mm (must be > 0).
+    #[serde(default)]
+    pub h_mm: f64,
+    /// Material name, may contain `{key}` placeholders.
+    #[serde(default)]
+    pub material: String,
+    /// Fill the box instead of drawing only its outline.
+    #[serde(default)]
+    pub fill: bool,
+    /// Corner radius in millimetres.
+    #[serde(default = "default_radius_mm")]
+    pub radius_mm: f64,
+    /// Font size of the label in millimetres.
+    #[serde(default = "default_font_size_mm")]
+    pub font_size_mm: f64,
+}
+
+/// Value-bound text element: draws one entry of the document values.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BindElement {
+    /// Left edge in mm.
+    pub x_mm: f64,
+    /// Top edge in mm.
+    pub y_mm: f64,
+    /// Alignment box width in mm (0 = no box).
+    #[serde(default)]
+    pub w_mm: f64,
+    /// Alignment box height in mm (reserved).
+    #[serde(default)]
+    pub h_mm: f64,
+    /// Values key to display.
+    #[serde(default)]
+    pub key: String,
+    /// Font size in millimetres.
+    #[serde(default = "default_font_size_mm")]
+    pub font_size_mm: f64,
+    /// Horizontal alignment.
+    #[serde(default)]
+    pub align: TextAlign,
+}
+
+impl BindElement {
+    /// The bound value, or an empty string for a missing key.
+    pub fn text(&self, values: &BTreeMap<String, String>) -> String {
+        values.get(&self.key).cloned().unwrap_or_default()
+    }
+}
+
+/// Resolve `{key}` placeholders from `values`.
 ///
 /// ```
 /// use std::collections::BTreeMap;
@@ -312,4 +725,130 @@ pub fn resolve_placeholders(template: &str, values: &BTreeMap<String, String>) -
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_dates_roundtrip_from_epoch_days() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(10_957), (2000, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        // 2024 is a leap year: 2024-02-29 is day 19782.
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+    }
+
+    #[test]
+    fn date_parts_parse_iso_forms() {
+        let parts = parse_date_parts("2026-12-14").unwrap();
+        assert_eq!((parts.year, parts.month, parts.day), (2026, 12, 14));
+        assert_eq!((parts.hours, parts.minutes, parts.seconds), (0, 0, 0));
+        let with_time = parse_date_parts("2026-01-02 03:04:05").unwrap();
+        assert_eq!(
+            (with_time.hours, with_time.minutes, with_time.seconds),
+            (3, 4, 5)
+        );
+        assert_eq!(parse_date_parts("2026-01-02T03:04").unwrap().minutes, 4);
+        // Malformed input falls back to today at the call site.
+        assert!(parse_date_parts("14/12/2026").is_none());
+        assert!(parse_date_parts("2026-13-01").is_none());
+        assert!(parse_date_parts("2026-01-01 25:00").is_none());
+        assert!(parse_date_parts("short").is_none());
+    }
+
+    #[test]
+    fn date_tokens_replace_left_to_right() {
+        let parts = DateParts {
+            year: 2026,
+            month: 3,
+            day: 7,
+            hours: 9,
+            minutes: 5,
+            seconds: 2,
+        };
+        assert_eq!(format_date("yyyy-MM-dd", parts), "2026-03-07");
+        assert_eq!(format_date("dd.MM.yy", parts), "07.03.26");
+        assert_eq!(format_date("HH:mm:ss", parts), "09:05:02");
+        // Unknown characters (and longer words) are copied verbatim.
+        assert_eq!(format_date("yyyy/MM/dd ?", parts), "2026/03/07 ?");
+    }
+
+    #[test]
+    fn date_element_uses_value_override_or_today() {
+        let values = BTreeMap::from([("d".to_string(), "2020-05-06".to_string())]);
+        let element = DateElement {
+            x_mm: 0.0,
+            y_mm: 0.0,
+            w_mm: 0.0,
+            h_mm: 0.0,
+            format: "yyyy-MM-dd".to_string(),
+            value_key: Some("d".to_string()),
+            font_size_mm: 2.5,
+            align: TextAlign::Left,
+        };
+        assert_eq!(element.text(&values), "2020-05-06");
+        let without_key = DateElement {
+            value_key: None,
+            ..element.clone()
+        };
+        assert_eq!(without_key.text(&values).len(), 10, "today is yyyy-MM-dd");
+    }
+
+    #[test]
+    fn serial_numbers_pad_and_step() {
+        assert_eq!(number_text(3.0), "3");
+        assert_eq!(number_text(1.5), "1.5");
+        assert_eq!(number_text(1.0 / 3.0), "0.333333");
+        assert_eq!(pad_number(7.0, 3), "007");
+        assert_eq!(pad_number(-7.0, 3), "-007");
+        assert_eq!(pad_number(1234.0, 3), "1234");
+        assert_eq!(pad_number(7.0, 0), "7");
+
+        let serial = SerialElement {
+            x_mm: 0.0,
+            y_mm: 0.0,
+            w_mm: 0.0,
+            h_mm: 0.0,
+            start: 10.0,
+            step: 2.0,
+            pad: 4,
+            prefix: "SN-".to_string(),
+            suffix: "A".to_string(),
+            font_size_mm: 2.5,
+            align: TextAlign::Left,
+        };
+        assert_eq!(serial.text(0), "SN-0010A");
+        assert_eq!(serial.text(3), "SN-0016A");
+    }
+
+    #[test]
+    fn graph_numbers_skip_empty_tokens_and_report_bad_ones() {
+        let graph = |points: &str| GraphElement {
+            x_mm: 0.0,
+            y_mm: 0.0,
+            w_mm: 10.0,
+            h_mm: 10.0,
+            kind: GraphKind::Bar,
+            points: points.to_string(),
+        };
+        assert_eq!(graph("1, 2,, 3").numbers().unwrap(), vec![1.0, 2.0, 3.0]);
+        assert!(graph("1, x").numbers().unwrap_err().contains("\"x\""));
+        assert!(graph("1, NaN").numbers().is_err());
+    }
+
+    #[test]
+    fn table_dimensions_tolerate_ragged_rows() {
+        let table = TableElement {
+            x_mm: 0.0,
+            y_mm: 0.0,
+            w_mm: 10.0,
+            h_mm: 10.0,
+            cells: vec![vec!["a".into(), "b".into()], vec!["c".into()]],
+            border: true,
+            font_size_mm: 2.0,
+        };
+        assert_eq!(table.dimensions(), (2, 2));
+    }
 }

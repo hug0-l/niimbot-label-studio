@@ -12,10 +12,15 @@ import {
   tableFromRows,
 } from '../lib/table';
 import type { TableData } from '../lib/table';
+import { estimateBatch } from '../lib/batchEstimate';
+import { remainingOnRoll } from '../lib/roll';
+import type { RollSnapshot } from '../lib/roll';
 
 interface Props {
   /** Current document values (also updated by the row preview). */
   values: Record<string, string>;
+  /** Last RFID roll read, for the batch estimate. */
+  roll: RollSnapshot | null;
   /** Apply a full values map to the document. */
   onApplyValues: (values: Record<string, string>) => void;
   /** Export one PNG per merged row; `names` are the file names. */
@@ -34,7 +39,7 @@ function baseName(path: string): string {
  * Mail merge: import a table, map its columns to the document value keys,
  * preview one label per row on the canvas, then export PNGs or print them.
  */
-export function DataPanel({ values, onApplyValues, onExportRows, onPrintRows }: Props) {
+export function DataPanel({ values, roll, onApplyValues, onExportRows, onPrintRows }: Props) {
   const t = useT();
   const desktop = isTauri();
   const [table, setTable] = useState<TableData | null>(null);
@@ -160,6 +165,9 @@ export function DataPanel({ values, onApplyValues, onExportRows, onPrintRows }: 
   };
 
   const canNavigate = rowCount > 1 && busy === null;
+  // Remaining labels come from the last RFID read; the estimate from the table.
+  const remaining = roll ? remainingOnRoll(roll) : null;
+  const estimate = estimateBatch(rowCount, copies, remaining);
 
   return (
     <div className="data-panel">
@@ -299,6 +307,39 @@ export function DataPanel({ values, onApplyValues, onExportRows, onPrintRows }: 
               )}
             </div>
             {!desktop && <p className="hint">{t('data.desktopPrintOnly')}</p>}
+
+            {roll?.catalog && (
+              <section className="section">
+                <h3>{t('estimate.title')}</h3>
+                <dl className="printer-meta">
+                  <div>
+                    <dt>{t('estimate.roll')}</dt>
+                    <dd>{roll.key}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('estimate.remaining')}</dt>
+                    <dd>{remaining ?? t('estimate.unknown')}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('estimate.exportBatch')}</dt>
+                    <dd>{t('estimate.labels', { count: rowCount })}</dd>
+                  </div>
+                  <div>
+                    <dt>{t('estimate.printBatch')}</dt>
+                    <dd>{t('estimate.labels', { count: estimate.labels })}</dd>
+                  </div>
+                </dl>
+                {estimate.exceeds && (
+                  <div className="model-warning warn" role="alert">
+                    {t('estimate.exceeds', {
+                      labels: estimate.labels,
+                      remaining: remaining ?? 0,
+                    })}
+                  </div>
+                )}
+                <p className="hint">{t('estimate.hint')}</p>
+              </section>
+            )}
           </section>
         </>
       )}
