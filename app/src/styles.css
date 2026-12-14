@@ -1357,6 +1357,7 @@ button.printer-chip:hover {
 
 .template-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -1637,4 +1638,91 @@ button.printer-chip:hover {
 
 .model-warning .small-btn {
   flex: none;
+}
+
+/* --------------------------------------------- paper presets / print settings */
+
+.paper-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.paper-chip {
+  padding: 3px 9px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.paper-chip:hover:not(:disabled) {
+  border-color: var(--muted);
+  color: var(--text);
+}
+
+.paper-chip[aria-pressed="true"] {
+  background: rgba(255, 197, 61, 0.14);
+  border-color: rgba(255, 197, 61, 0.5);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.paper-chip:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.print-settings-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.print-settings-fields[disabled] {
+  opacity: 0.55;
+}
+
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  width: auto;
+  accent-color: var(--accent);
+}
+
+.settings-message {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.settings-message.ok {
+  color: var(--success);
+}
+
+.settings-message.error {
+  color: var(--danger);
+}
+
+.template-badge.warn {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: var(--danger);
 }

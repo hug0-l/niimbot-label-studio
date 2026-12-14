@@ -87,6 +87,18 @@ export interface TemplateFilter {
   query: string;
   /** Category id, or `all`. */
   category: string;
+  /** When set, keep only templates that fit a printer of this max width (mm). */
+  fitsWidthMm?: number;
+}
+
+/** Width the template needs: the parsed document's, else the index metadata. */
+export function templateWidthMm(template: BuiltinTemplate): number {
+  return template.doc?.width_mm ?? template.width_mm;
+}
+
+/** Whether a template fits a printer whose widest settable label is `maxWidthMm`. */
+export function templateFitsPrinter(template: BuiltinTemplate, maxWidthMm: number): boolean {
+  return templateWidthMm(template) <= maxWidthMm + 0.01;
 }
 
 export function filterTemplates(
@@ -96,6 +108,12 @@ export function filterTemplates(
   const query = filter.query.trim().toLowerCase();
   return templates.filter((template) => {
     if (filter.category !== ALL_CATEGORIES && template.category !== filter.category) return false;
+    if (
+      filter.fitsWidthMm !== undefined &&
+      !templateFitsPrinter(template, filter.fitsWidthMm)
+    ) {
+      return false;
+    }
     if (!query) return true;
     return [template.id, template.usecase, ...template.tags].some((value) =>
       value.toLowerCase().includes(query),

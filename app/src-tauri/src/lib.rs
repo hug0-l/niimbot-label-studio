@@ -484,9 +484,129 @@ async fn print_batch(
     Ok(messages)
 }
 
+// ---------------------------------------------------------------------------
+// Print settings
+// ---------------------------------------------------------------------------
+
+/// SetDensity request.
+const SET_DENSITY: u8 = 0x21;
+/// SetPrintSpeed request.
+const SET_SPEED: u8 = 0x22;
+/// SetLabelType request.
+const SET_LABEL_TYPE: u8 = 0x23;
+/// SetPrintMode request.
+const SET_PRINT_MODE: u8 = 0x2C;
+/// PrintQuantity request.
+const PRINT_QUANTITY: u8 = 0x15;
+/// HalfCut request (`operation, value`; operation 1 = set).
+const HALF_CUT: u8 = 0x5C;
+/// PrintTestPage request.
+const PRINT_TEST_PAGE: u8 = 0x5A;
+
+/// Print settings requested by the Label tab.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ConfigureSettings {
+    /// Print density (SetDensity `0x21`).
+    pub density: Option<u8>,
+    /// Print speed (SetPrintSpeed `0x22`).
+    pub speed: Option<u8>,
+    /// Paper form label-type code (SetLabelType `0x23`).
+    pub label_type: Option<u8>,
+    /// `1` thermal, `2` heat transfer (SetPrintMode `0x2c`).
+    pub print_mode: Option<u8>,
+    /// Half-cut value 0/1; only sent for models with a cutter (HalfCut `0x5c`).
+    pub half_cut: Option<u8>,
+    /// Copies for the test page (PrintQuantity `0x15`); 1 is the printer default.
+    pub copies: Option<u16>,
+    /// Print the printer's self-test page after applying the settings.
+    #[serde(default)]
+    pub test_page: bool,
+}
+
+/// One command in a settings plan: opcode plus payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PrinterCommand {
+    opcode: u8,
+    payload: Vec<u8>,
+}
+
+fn printer_command(opcode: u8, payload: Vec<u8>) -> PrinterCommand {
+    PrinterCommand { opcode, payload }
+}
+
+/// Map print settings to the commands to send, in order. Pure for tests.
+fn configure_plan(settings: &ConfigureSettings) -> Vec<PrinterCommand> {
+    let mut plan = Vec::new();
+    if let Some(density) = settings.density {
+        plan.push(printer_command(SET_DENSITY, vec![density]));
+    }
+    if let Some(speed) = settings.speed {
+        plan.push(printer_command(SET_SPEED, vec![speed]));
+    }
+    if let Some(label_type) = settings.label_type {
+        plan.push(printer_command(SET_LABEL_TYPE, vec![label_type]));
+    }
+    if let Some(print_mode) = settings.print_mode {
+        plan.push(printer_command(SET_PRINT_MODE, vec![print_mode]));
+    }
+    if let Some(half_cut) = settings.half_cut {
+        // Operation 1 = set, followed by the requested value.
+        plan.push(printer_command(HALF_CUT, vec![0x01, half_cut]));
+    }
+    if let Some(copies) = settings.copies.filter(|copies| *copies > 1) {
+        plan.push(printer_command(
+            PRINT_QUANTITY,
+            copies.to_be_bytes().to_vec(),
+        ));
+    }
+    if settings.test_page {
+        plan.push(printer_command(PRINT_TEST_PAGE, vec![0x01]));
+    }
+    plan
+}
+
+/// Send one planned command.
+///
+/// Commands whose response opcode is mapped go through the request API. The
+/// protocol crate does not map responses for SetPrintMode, HalfCut or
+/// PrintTestPage, so those are sent one-way (the failed request wrote nothing).
+async fn send_printer_command(
+    connected: &mut ConnectedPrinter,
+    command: &PrinterCommand,
+) -> Result<(), String> {
+    let opcode = command.opcode;
+    match connected.session.request(opcode, &command.payload).await {
+        Ok(_) => Ok(()),
+        Err(SessionError::NoResponseMapping(_)) => connected
+            .session
+            .send(opcode, &command.payload)
+            .await
+            .map_err(|err| format!("0x{opcode:02x}: {err}")),
+        Err(err) => Err(format!("0x{opcode:02x}: {err}")),
+    }
+}
+
+/// Apply print settings on the connected printer and optionally print a test page.
+///
+/// Errors with `not connected` when no printer is connected.
+#[tauri::command]
+async fn configure_printer(
+    settings: ConfigureSettings,
+    state: State<'_, PrinterState>,
+) -> Result<String, String> {
+    let plan = configure_plan(&settings);
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    for command in &plan {
+        send_printer_command(connected, command).await?;
+    }
+    Ok(format!("sent {} setting command(s)", plan.len()))
+}
+
 /// Upper bound on data rows returned by [`read_table`].
 const MAX_TABLE_ROWS: usize = 5000;
-
 /// A table read from a CSV, TSV or spreadsheet file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TableData {
@@ -1202,6 +1322,60 @@ mod tests {
     }
 
     #[test]
+    fn configure_plan_maps_settings_to_protocol_commands() {
+        let settings = ConfigureSettings {
+            density: Some(3),
+            speed: Some(2),
+            label_type: Some(5),
+            print_mode: Some(2),
+            half_cut: Some(1),
+            copies: Some(2),
+            test_page: true,
+        };
+        let plan = configure_plan(&settings);
+        let opcodes: Vec<u8> = plan.iter().map(|command| command.opcode).collect();
+        assert_eq!(
+            opcodes,
+            [
+                SET_DENSITY,
+                SET_SPEED,
+                SET_LABEL_TYPE,
+                SET_PRINT_MODE,
+                HALF_CUT,
+                PRINT_QUANTITY,
+                PRINT_TEST_PAGE,
+            ]
+        );
+        assert_eq!(plan[0].payload, [3]);
+        assert_eq!(plan[1].payload, [2]);
+        assert_eq!(plan[2].payload, [5]);
+        assert_eq!(plan[3].payload, [2]);
+        // HalfCut is [operation = set, value].
+        assert_eq!(plan[4].payload, [1, 1]);
+        // Copies are big-endian, like every other multi-byte field.
+        assert_eq!(plan[5].payload, [0, 2]);
+        assert_eq!(plan[6].payload, [1]);
+    }
+
+    #[test]
+    fn configure_plan_skips_unset_settings_and_single_copy() {
+        assert!(configure_plan(&ConfigureSettings::default()).is_empty());
+        let plan = configure_plan(&ConfigureSettings {
+            copies: Some(1),
+            half_cut: Some(0),
+            ..ConfigureSettings::default()
+        });
+        // One copy is the printer default and is not sent; half cut off is explicit.
+        assert_eq!(
+            plan,
+            [PrinterCommand {
+                opcode: HALF_CUT,
+                payload: vec![1, 0],
+            }]
+        );
+    }
+
+    #[test]
     fn iso_timestamps_cover_known_dates() {
         assert_eq!(iso_from_unix(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_from_unix(1_700_000_000), "2023-11-14T22:13:20Z");
@@ -1271,6 +1445,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             print_label,
             print_batch,
+            configure_printer,
             read_table,
             scan_printers,
             connect_printer,

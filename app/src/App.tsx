@@ -19,6 +19,8 @@ import { openProjectFile, saveProjectFile } from './lib/projectFiles';
 import { printBatch, printLabel } from './lib/tauri';
 import { elementTypeKey, useI18n } from './i18n';
 import { usePrinter } from './hooks/usePrinter';
+import { DEFAULT_PAPER_FORM } from './paper';
+import type { PaperForm } from './paper';
 import {
   isElementHidden,
   isElementLocked,
@@ -181,6 +183,8 @@ export default function App() {
   const [editorState, setEditorState] = useState<EditorStateMap>({});
   // Selected printer model profile; persisted in localStorage and the project file.
   const [modelId, setModelId] = useState(readModelId);
+  // Paper form of the loaded roll; persisted in the project file (default gap).
+  const [paperType, setPaperType] = useState<PaperForm>(DEFAULT_PAPER_FORM);
   const stageRef = useRef<CanvasStageHandle>(null);
   const draftAskedRef = useRef(false);
 
@@ -209,6 +213,7 @@ export default function App() {
     const id = sanitizeModelId(ui.modelId);
     setModelId(id);
     writeModelId(id);
+    setPaperType(ui.paperType ?? DEFAULT_PAPER_FORM);
   }, []);
 
   // Autosave the full project (document + editor state + ui) so a reload can
@@ -221,13 +226,13 @@ export default function App() {
         buildProjectFile(
           doc,
           editorState,
-          { selectedId, activeTab: tab, zoom, modelId },
+          { selectedId, activeTab: tab, zoom, modelId, paperType },
           { ...projectMeta, modified },
         ),
       );
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [doc, editorState, selectedId, tab, zoom, modelId, projectMeta, dirty]);
+  }, [doc, editorState, selectedId, tab, zoom, modelId, paperType, projectMeta, dirty]);
 
   // Offer to restore a draft from a previous session, once.
   useEffect(() => {
@@ -420,6 +425,7 @@ export default function App() {
     setEditorState({});
     setTab('element');
     setZoom(1);
+    setPaperType(DEFAULT_PAPER_FORM);
     setProjectMeta(newProjectMeta());
     setDirty(false);
     clearDraft();
@@ -485,7 +491,7 @@ export default function App() {
     const project = buildProjectFile(
       doc,
       editorState,
-      { selectedId, activeTab: tab, zoom, modelId },
+      { selectedId, activeTab: tab, zoom, modelId, paperType },
       meta,
     );
     try {
@@ -793,6 +799,8 @@ export default function App() {
                 onChange={(patch) => editDoc((d) => ({ ...d, ...patch }))}
                 modelId={modelId}
                 onModelChange={changeModel}
+                paperType={paperType}
+                onPaperTypeChange={setPaperType}
                 onApplyModelDefaults={applyDefaults}
                 onTestBackend={() => void testBackend()}
                 backendBusy={backendBusy}
@@ -858,6 +866,7 @@ export default function App() {
         open={templatesOpen}
         onClose={() => setTemplatesOpen(false)}
         onLoad={loadTemplate}
+        modelId={modelId}
       />
     </div>
   );

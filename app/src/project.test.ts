@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createStarterDocument, serializeDocument } from './document';
 import type { EditorStateMap } from './editorState';
+import { sanitizePaperForm } from './paper';
 import {
   buildProjectFile,
   parseProjectFile,
@@ -101,6 +102,32 @@ describe('project file', () => {
       zoom: 4,
       modelId: '10039',
     });
+  });
+
+  it('round-trips the paper form and ignores unknown values', () => {
+    const { project, doc, editorState } = sampleProject();
+    const built = buildProjectFile(
+      doc,
+      editorState,
+      { ...project.ui, paperType: 'black' },
+      project.meta,
+    );
+    expect(built.ui.paperType).toBe('black');
+    expect(parseProjectFile(JSON.parse(JSON.stringify(built))).ui.paperType).toBe('black');
+
+    // Gap is the default but is still written when explicitly selected.
+    const gap = buildProjectFile(
+      doc,
+      editorState,
+      { ...project.ui, paperType: 'gap' },
+      project.meta,
+    );
+    expect(parseProjectFile(gap).ui.paperType).toBe('gap');
+
+    // Unknown values are dropped; consumers default to gap.
+    const invalid = parseProjectFile({ ...project, ui: { ...project.ui, paperType: 'bogus' } });
+    expect(invalid.ui.paperType).toBeUndefined();
+    expect(sanitizePaperForm(invalid.ui.paperType)).toBe('gap');
   });
 
   it('derives project file names', () => {

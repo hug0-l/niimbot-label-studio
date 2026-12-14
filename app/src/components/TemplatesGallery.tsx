@@ -6,6 +6,7 @@ import type { TemplateEntry } from '../lib/tauri';
 import { niimbotTemplateMeta, parseNiimbotTemplate } from '../templates';
 import type { NiimbotTemplateMeta } from '../templates';
 import { useI18n } from '../i18n';
+import { profileForModel } from '../printerProfile';
 import { IconTemplate } from './icons';
 import { TemplatePreview } from './TemplatePreview';
 import {
@@ -17,6 +18,7 @@ import {
   filterTemplates,
   readStoredFilter,
   sortTemplates,
+  templateFitsPrinter,
   writeStoredFilter,
 } from '../templateLibrary';
 import type { BuiltinTemplate, TemplateSort } from '../templateLibrary';
@@ -25,6 +27,8 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onLoad: (doc: LabelDocument, name: string) => void;
+  /** Selected printer model id; used to flag templates that do not fit. */
+  modelId: string;
 }
 
 interface GalleryItem {
@@ -53,13 +57,16 @@ function formatSize(bytes: number): string {
  * `app/examples/templates/`, and the NIIMBOT templates found under
  * `app/templates/` through the Tauri backend.
  */
-export function TemplatesGallery({ open, onClose, onLoad }: Props) {
+export function TemplatesGallery({ open, onClose, onLoad, modelId }: Props) {
   const { t, lang } = useI18n();
   const desktop = isTauri();
+  const profile = profileForModel(modelId);
+  const maxWidthMm = profile.maxWidthMm;
   const [source, setSource] = useState<Source>('builtin');
   const [storedFilter] = useState(readStoredFilter);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState(storedFilter.category);
+  const [fitsOnly, setFitsOnly] = useState(false);
   const [sort, setSort] = useState<TemplateSort>(storedFilter.sort);
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<GalleryItem[]>([]);
@@ -206,7 +213,11 @@ export function TemplatesGallery({ open, onClose, onLoad }: Props) {
   };
 
   const builtin = sortTemplates(
-    filterTemplates(BUILTIN_TEMPLATES, { query, category }),
+    filterTemplates(BUILTIN_TEMPLATES, {
+      query,
+      category,
+      ...(fitsOnly ? { fitsWidthMm: maxWidthMm } : {}),
+    }),
     sort,
   );
 
@@ -337,6 +348,17 @@ export function TemplatesGallery({ open, onClose, onLoad }: Props) {
                 ))}
               </div>
 
+              <div className="template-chips">
+                <button
+                  type="button"
+                  className="template-chip"
+                  aria-pressed={fitsOnly}
+                  onClick={() => setFitsOnly((value) => !value)}
+                >
+                  {t('templates.fitsPrinter')}
+                </button>
+              </div>
+
               <p className="template-results" aria-live="polite">
                 {t('templates.results', { count: builtin.length })}
               </p>
@@ -353,48 +375,56 @@ export function TemplatesGallery({ open, onClose, onLoad }: Props) {
                 </div>
               ) : (
                 <div className="template-grid">
-                  {builtin.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="template-card template-card-builtin"
-                      onClick={() => loadBuiltin(item)}
-                    >
-                      {item.doc ? (
-                        <TemplatePreview doc={item.doc} />
-                      ) : (
-                        <span className="template-preview template-preview-empty">
-                          <IconTemplate size={16} />
-                        </span>
-                      )}
-                      <span className="template-card-head">
-                        <span className="template-name" title={item.usecase}>
-                          {item.usecase}
-                        </span>
-                        <span className="template-badge">
-                          {categoryName(item.category, lang)}
-                        </span>
-                      </span>
-                      <span className="template-id">{item.id}</span>
-                      <span className="template-meta">
-                        {t('templates.sizeMeta', {
-                          width: item.width_mm,
-                          height: item.height_mm,
-                        })}{' '}
-                        · {t('templates.dpi', { dpi: item.dpi })}
-                      </span>
-                      <span className="template-meta">
-                        {t('templates.elements', { count: item.elementCount })}
-                      </span>
-                      <span className="template-tags">
-                        {item.tags.map((tag) => (
-                          <span key={tag} className="template-tag">
-                            {tag}
+                  {builtin.map((item) => {
+                    const fits = templateFitsPrinter(item, maxWidthMm);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="template-card template-card-builtin"
+                        onClick={() => loadBuiltin(item)}
+                      >
+                        {item.doc ? (
+                          <TemplatePreview doc={item.doc} />
+                        ) : (
+                          <span className="template-preview template-preview-empty">
+                            <IconTemplate size={16} />
                           </span>
-                        ))}
-                      </span>
-                    </button>
-                  ))}
+                        )}
+                        <span className="template-card-head">
+                          <span className="template-name" title={item.usecase}>
+                            {item.usecase}
+                          </span>
+                          {!fits && (
+                            <span className="template-badge warn">
+                              {t('templates.tooWideFor', { model: profile.displayName })}
+                            </span>
+                          )}
+                          <span className="template-badge">
+                            {categoryName(item.category, lang)}
+                          </span>
+                        </span>
+                        <span className="template-id">{item.id}</span>
+                        <span className="template-meta">
+                          {t('templates.sizeMeta', {
+                            width: item.width_mm,
+                            height: item.height_mm,
+                          })}{' '}
+                          · {t('templates.dpi', { dpi: item.dpi })}
+                        </span>
+                        <span className="template-meta">
+                          {t('templates.elements', { count: item.elementCount })}
+                        </span>
+                        <span className="template-tags">
+                          {item.tags.map((tag) => (
+                            <span key={tag} className="template-tag">
+                              {tag}
+                            </span>
+                          ))}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

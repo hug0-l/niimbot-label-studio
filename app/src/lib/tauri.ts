@@ -138,6 +138,29 @@ export async function printerStatus(): Promise<PrinterInfo | null> {
   return normalizePrinter(raw);
 }
 
+/** Print settings sent to the printer by `configure_printer`. */
+export interface PrinterSettings {
+  /** Print density (SetDensity 0x21). */
+  density?: number;
+  /** Print speed (SetPrintSpeed 0x22). */
+  speed?: number;
+  /** Paper form label-type code (SetLabelType 0x23). */
+  label_type?: number;
+  /** 1 = thermal, 2 = heat transfer (SetPrintMode 0x2c). */
+  print_mode?: number;
+  /** Half-cut value, 0/1 (HalfCut 0x5c). */
+  half_cut?: number;
+  /** Copies for the test page (PrintQuantity 0x15). */
+  copies?: number;
+  /** Print the printer's self-test page (PrintTestPage 0x5a). */
+  test_page?: boolean;
+}
+
+/** Apply print settings on the connected printer; resolves with a summary. */
+export async function configurePrinter(settings: PrinterSettings): Promise<string> {
+  return invokeCommand<string>('configure_printer', { settings });
+}
+
 /** A template file from `list_templates` (Rust `TemplateEntry`). */
 export interface TemplateEntry {
   name: string;

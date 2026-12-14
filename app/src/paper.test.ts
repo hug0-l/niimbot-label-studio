@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { DEVICE_BY_ID } from './deviceCatalog';
+import {
+  DEFAULT_PAPER_FORM,
+  PAPER_FORMS,
+  PAPER_FORM_CODES,
+  PAPER_PRESET_HEIGHTS_MM,
+  isPaperForm,
+  matchesPreset,
+  paperPresets,
+  presetFitsModel,
+  sanitizePaperForm,
+} from './paper';
+
+const d11Pro = DEVICE_BY_ID['10039'];
+const b3 = DEVICE_BY_ID['1'];
+
+describe('paper helpers', () => {
+  it('offers presets at the widest settable roll and the common heights', () => {
+    expect(paperPresets(d11Pro)).toEqual(
+      PAPER_PRESET_HEIGHTS_MM.map((height_mm) => ({ width_mm: 12, height_mm })),
+    );
+    // Width follows widthSet end, not the printhead width.
+    expect(paperPresets(b3).map((preset) => preset.width_mm)).toEqual(
+      PAPER_PRESET_HEIGHTS_MM.map(() => 75),
+    );
+  });
+
+  it('matches preset sizes with a small tolerance', () => {
+    const preset = { width_mm: 12, height_mm: 30 };
+    expect(matchesPreset({ width_mm: 12, height_mm: 30 }, preset)).toBe(true);
+    expect(matchesPreset({ width_mm: 12.005, height_mm: 29.995 }, preset)).toBe(true);
+    expect(matchesPreset({ width_mm: 12, height_mm: 22 }, preset)).toBe(false);
+  });
+
+  it('knows which presets the model can print', () => {
+    const c1 = DEVICE_BY_ID['10035']; // 50 mm maximum print length
+    const presets = paperPresets(c1);
+    expect(presets.filter((preset) => presetFitsModel(c1, preset))).toHaveLength(4);
+    expect(presetFitsModel(d11Pro, { width_mm: 12, height_mm: 75 })).toBe(true);
+  });
+
+  it('sanitizes the paper form to gap by default', () => {
+    expect(DEFAULT_PAPER_FORM).toBe('gap');
+    for (const form of PAPER_FORMS) {
+      expect(isPaperForm(form)).toBe(true);
+      expect(sanitizePaperForm(form)).toBe(form);
+    }
+    expect(isPaperForm(undefined)).toBe(false);
+    expect(isPaperForm('ribbon')).toBe(false);
+    expect(sanitizePaperForm(undefined)).toBe('gap');
+    expect(sanitizePaperForm('ribbon')).toBe('gap');
+  });
+
+  it('maps every paper form to its protocol label type', () => {
+    expect(PAPER_FORM_CODES).toEqual({
+      gap: 1,
+      black: 2,
+      continuous: 3,
+      transparent: 5,
+    });
+  });
+});

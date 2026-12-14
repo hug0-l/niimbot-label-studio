@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { LabelDocument } from '../types';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
@@ -7,9 +8,17 @@ import {
   sortedDevices,
   validateDocument,
 } from '../printerProfile';
+import {
+  PAPER_FORMS,
+  matchesPreset,
+  paperPresets,
+  presetFitsModel,
+} from '../paper';
+import type { PaperForm } from '../paper';
 import { NumberInput } from './NumberInput';
 import { PrinterPanel } from './PrinterPanel';
 import { ConsumablePanel } from './ConsumablePanel';
+import { PrintSettings } from './PrintSettings';
 
 interface Props {
   doc: LabelDocument;
@@ -17,6 +26,9 @@ interface Props {
   /** Selected printer model id (catalog DeviceSpec id). */
   modelId: string;
   onModelChange: (modelId: string) => void;
+  /** Paper form of the loaded roll (gap, black mark, continuous, transparent). */
+  paperType: PaperForm;
+  onPaperTypeChange: (paperType: PaperForm) => void;
   /** Apply the model's dpi and width limit to the document. */
   onApplyModelDefaults: () => void;
   onTestBackend: () => void;
@@ -29,6 +41,8 @@ export function LabelSettings({
   onChange,
   modelId,
   onModelChange,
+  paperType,
+  onPaperTypeChange,
   onApplyModelDefaults,
   onTestBackend,
   backendBusy,
@@ -39,29 +53,17 @@ export function LabelSettings({
   const profile = profileForModel(modelId);
   const warnings = validateDocument(doc, profile.spec);
   const [minWidth, maxWidth] = profile.widthRange;
+  const presets = paperPresets(profile.spec);
+  const activePreset = presets.find((preset) => matchesPreset(doc, preset)) ?? null;
+  const [customOpen, setCustomOpen] = useState(false);
+  const [calibrationHint, setCalibrationHint] = useState(false);
+  // Any size that is not a preset is custom; the chip also opens the fields.
+  const showCustom = customOpen || activePreset === null;
 
   return (
     <div>
       <section className="section">
         <h3>{t('label.title')}</h3>
-        <div className="grid-2">
-          <NumberInput
-            label={t('common.width')}
-            value={doc.width_mm}
-            min={1}
-            max={500}
-            suffix="mm"
-            onChange={(v) => onChange({ width_mm: v })}
-          />
-          <NumberInput
-            label={t('common.height')}
-            value={doc.height_mm}
-            min={1}
-            max={500}
-            suffix="mm"
-            onChange={(v) => onChange({ height_mm: v })}
-          />
-        </div>
         <NumberInput
           label={t('label.printResolution')}
           value={doc.dpi}
@@ -152,12 +154,104 @@ export function LabelSettings({
       </section>
 
       <section className="section">
+        <h3>{t('paper.title')}</h3>
+        <div className="paper-chips" role="group" aria-label={t('paper.presetsAria')}>
+          {presets.map((preset) => {
+            const fits = presetFitsModel(profile.spec, preset);
+            const pressed = activePreset !== null && matchesPreset(activePreset, preset);
+            return (
+              <button
+                key={preset.height_mm}
+                type="button"
+                className="paper-chip"
+                aria-pressed={pressed}
+                disabled={!fits}
+                title={fits ? undefined : t('paper.presetTooLong')}
+                onClick={() => {
+                  setCustomOpen(false);
+                  onChange({ width_mm: preset.width_mm, height_mm: preset.height_mm });
+                }}
+              >
+                {preset.width_mm} × {preset.height_mm} mm
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className="paper-chip"
+            aria-pressed={showCustom}
+            onClick={() => setCustomOpen(true)}
+          >
+            {t('paper.custom')}
+          </button>
+        </div>
+        {showCustom && (
+          <div className="grid-2">
+            <NumberInput
+              label={t('common.width')}
+              value={doc.width_mm}
+              min={1}
+              max={500}
+              suffix="mm"
+              onChange={(v) => onChange({ width_mm: v })}
+            />
+            <NumberInput
+              label={t('common.height')}
+              value={doc.height_mm}
+              min={1}
+              max={500}
+              suffix="mm"
+              onChange={(v) => onChange({ height_mm: v })}
+            />
+          </div>
+        )}
+        <label className="field">
+          <span className="label">{t('paper.form')}</span>
+          <select
+            value={paperType}
+            onChange={(event) => {
+              onPaperTypeChange(event.target.value as PaperForm);
+              setCalibrationHint(true);
+            }}
+          >
+            {PAPER_FORMS.map((form) => (
+              <option key={form} value={form}>
+                {t(`paper.form.${form}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {calibrationHint && profile.spec.features.calibration && (
+          <div className="model-warning info">
+            <span>{t('paper.calibrationHint')}</span>
+            <button
+              type="button"
+              className="small-btn"
+              onClick={() => setCalibrationHint(false)}
+            >
+              {t('paper.dismiss')}
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="section">
         <h3>{t('printer.title')}</h3>
         <PrinterPanel printer={printer} />
         {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
         <button type="button" className="btn" disabled={backendBusy} onClick={onTestBackend}>
           {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
         </button>
+      </section>
+
+      <section className="section">
+        <h3>{t('printSettings.title')}</h3>
+        <PrintSettings
+          key={modelId}
+          spec={profile.spec}
+          paperType={paperType}
+          printer={printer}
+        />
       </section>
 
       <section className="section">

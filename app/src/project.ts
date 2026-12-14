@@ -1,5 +1,7 @@
 import { parseDocument, serializeDocument } from './document';
 import type { ElementEditorState, EditorStateMap } from './editorState';
+import { isPaperForm } from './paper';
+import type { PaperForm } from './paper';
 import { sanitizeModelId } from './printerProfile';
 import type { LabelDocument, LabelDocumentJson } from './types';
 
@@ -27,6 +29,8 @@ export interface ProjectUiState {
   zoom: number;
   /** Selected printer model id; absent in projects saved before it existed. */
   modelId?: string;
+  /** Paper form of the loaded roll; absent means gap (the default). */
+  paperType?: PaperForm;
 }
 
 export interface ProjectMeta {
@@ -81,7 +85,9 @@ function parseUi(raw: unknown, document: LabelDocument): ProjectUiState {
   const zoom = Number.isFinite(zoomRaw) ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomRaw)) : 1;
   // Older projects have no modelId; unknown ids fall back to the default model.
   const modelId = sanitizeModelId(o.modelId);
-  return { selectedId, activeTab, zoom, modelId };
+  // The paper form is optional: absent (or unknown) means gap, the default.
+  const paperType = isPaperForm(o.paperType) ? o.paperType : undefined;
+  return { selectedId, activeTab, zoom, modelId, ...(paperType ? { paperType } : {}) };
 }
 
 function parseMeta(raw: unknown): ProjectMeta {
@@ -164,6 +170,7 @@ export function buildProjectFile(
       activeTab: PROJECT_TABS.includes(ui.activeTab) ? ui.activeTab : 'element',
       zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, ui.zoom)),
       modelId: sanitizeModelId(ui.modelId),
+      ...(isPaperForm(ui.paperType) ? { paperType: ui.paperType } : {}),
     },
     meta: { name: meta.name, created: meta.created, modified: meta.modified },
   };

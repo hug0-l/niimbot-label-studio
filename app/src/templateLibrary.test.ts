@@ -5,6 +5,8 @@ import {
   categoryName,
   filterTemplates,
   sortTemplates,
+  templateFitsPrinter,
+  templateWidthMm,
 } from './templateLibrary';
 
 const area = (template: (typeof BUILTIN_TEMPLATES)[number]): number =>
@@ -48,6 +50,31 @@ describe('built-in template library', () => {
     expect(
       filterTemplates(BUILTIN_TEMPLATES, { query: 'no-such-template', category: 'all' }),
     ).toEqual([]);
+  });
+
+  it('filters by the printer width', () => {
+    const all = filterTemplates(BUILTIN_TEMPLATES, { query: '', category: 'all' });
+    expect(all).toHaveLength(BUILTIN_TEMPLATES.length);
+
+    const narrow = filterTemplates(BUILTIN_TEMPLATES, {
+      query: '',
+      category: 'all',
+      fitsWidthMm: 12,
+    });
+    expect(narrow).toHaveLength(
+      BUILTIN_TEMPLATES.filter((template) => template.width_mm <= 12).length,
+    );
+    expect(narrow.length).toBeGreaterThan(0);
+    expect(narrow.length).toBeLessThan(all.length);
+    expect(narrow.every((template) => template.width_mm <= 12)).toBe(true);
+  });
+
+  it('checks template widths against a printer', () => {
+    const wide = BUILTIN_TEMPLATES.find((template) => template.width_mm > 12);
+    expect(wide).toBeDefined();
+    expect(templateWidthMm(wide!)).toBe(wide!.width_mm);
+    expect(templateFitsPrinter(wide!, 12)).toBe(false);
+    expect(templateFitsPrinter(wide!, wide!.width_mm)).toBe(true);
   });
 
   it('sorts by size, element count, category and name', () => {
