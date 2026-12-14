@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 12,
+  "dpi": 203,
+  "values": {
+    "item": "巧克力蛋糕",
+    "allergens": "含牛奶、蛋、小麥、大豆"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 0.8,
+      "w_mm": 28,
+      "h_mm": 3.2,
+      "text": "{item}",
+      "font_size_mm": 2.8,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 4.6,
+      "w_mm": 28,
+      "h_mm": 5,
+      "text": "{allergens}",
+      "font_size_mm": 2.2,
+      "align": "center"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 203,
+  "values": {
+    "name": "王小明",
+    "line1": "台北市大安區復興南路一段 100 號 5 樓",
+    "line2": "02-2700-0000",
+    "city": "106 Taipei",
+    "url": "https://maps.example.com/25.03,121.54"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 1,
+      "w_mm": 20,
+      "h_mm": 4,
+      "text": "{name}",
+      "font_size_mm": 3.2,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 5.5,
+      "w_mm": 20,
+      "h_mm": 8,
+      "text": "{line1}\n{line2}\n{city}",
+      "font_size_mm": 2.2,
+      "align": "left"
+    },
+    {
+      "type": "qr",
+      "x_mm": 22,
+      "y_mm": 10,
+      "w_mm": 7,
+      "h_mm": 7,
+      "data": "{url}",
+      "ec": "L"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 10,
+  "dpi": 203,
+  "values": {
+    "code": "NIIM-0001"
+  },
+  "elements": [
+    {
+      "type": "barcode",
+      "x_mm": 2,
+      "y_mm": 2,
+      "w_mm": 26,
+      "h_mm": 6,
+      "sym": "code128",
+      "data": "{code}"
+    }
+  ]
+}

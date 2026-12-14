@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "width_mm": 12,
+  "height_mm": 10,
+  "dpi": 300,
+  "values": {
+    "name": "咖啡豆 250g",
+    "price": "$350",
+    "sku": "NIIM-0001"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 0.3,
+      "y_mm": 0.2,
+      "w_mm": 11.4,
+      "h_mm": 2.0,
+      "text": "{name}",
+      "font_size_mm": 1.6,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 0.3,
+      "y_mm": 2.3,
+      "w_mm": 11.4,
+      "h_mm": 3.4,
+      "text": "{price}",
+      "font_size_mm": 3.2,
+      "align": "center"
+    },
+    {
+      "type": "barcode",
+      "x_mm": 0.6,
+      "y_mm": 6.2,
+      "w_mm": 10.8,
+      "h_mm": 3.4,
+      "sym": "code128",
+      "data": "{sku}"
+    }
+  ]
+}

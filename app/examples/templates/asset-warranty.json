@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 12,
+  "dpi": 203,
+  "values": {
+    "product": "無線吸塵器",
+    "date": "2026-12-14",
+    "serial": "VC-7781"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 0.8,
+      "w_mm": 20,
+      "h_mm": 3,
+      "text": "{product}",
+      "font_size_mm": 2.6,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 4.2,
+      "w_mm": 20,
+      "h_mm": 3,
+      "text": "購買日 {date}",
+      "font_size_mm": 2.0,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 7.6,
+      "w_mm": 20,
+      "h_mm": 3,
+      "text": "{serial}",
+      "font_size_mm": 2.0,
+      "align": "left"
+    },
+    {
+      "type": "qr",
+      "x_mm": 22,
+      "y_mm": 2,
+      "w_mm": 7,
+      "h_mm": 8,
+      "data": "{serial}",
+      "ec": "L"
+    }
+  ]
+}

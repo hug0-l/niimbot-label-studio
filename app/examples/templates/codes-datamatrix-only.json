@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "width_mm": 12,
+  "height_mm": 10,
+  "dpi": 300,
+  "values": {
+    "code": "DM-0042"
+  },
+  "elements": [
+    {
+      "type": "datamatrix",
+      "x_mm": 2,
+      "y_mm": 2,
+      "w_mm": 8,
+      "h_mm": 6,
+      "data": "{code}"
+    }
+  ]
+}

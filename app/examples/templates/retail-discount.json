@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 203,
+  "values": {
+    "title": "限時特價",
+    "price": "$199",
+    "was": "原價 $299",
+    "sku": "4712345678901"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 0.8,
+      "w_mm": 28,
+      "h_mm": 4,
+      "text": "{title}",
+      "font_size_mm": 3.0,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 5.2,
+      "w_mm": 28,
+      "h_mm": 7,
+      "text": "{price}",
+      "font_size_mm": 6.5,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 12.4,
+      "w_mm": 28,
+      "h_mm": 2.4,
+      "text": "{was}",
+      "font_size_mm": 2.0,
+      "align": "center"
+    },
+    {
+      "type": "barcode",
+      "x_mm": 3,
+      "y_mm": 15.2,
+      "w_mm": 24,
+      "h_mm": 3.8,
+      "sym": "code128",
+      "data": "{sku}"
+    }
+  ]
+}

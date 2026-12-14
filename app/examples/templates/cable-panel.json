@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 10,
+  "dpi": 203,
+  "values": {
+    "port": "Gi1/0/12",
+    "peer": "PC-042"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 0.8,
+      "w_mm": 28,
+      "h_mm": 4,
+      "text": "{port}",
+      "font_size_mm": 3.6,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 5,
+      "w_mm": 28,
+      "h_mm": 2.6,
+      "text": "{peer}",
+      "font_size_mm": 2.0,
+      "align": "center"
+    },
+    {
+      "type": "barcode",
+      "x_mm": 6,
+      "y_mm": 7.4,
+      "w_mm": 18,
+      "h_mm": 2.2,
+      "sym": "code128",
+      "data": "{port}"
+    }
+  ]
+}

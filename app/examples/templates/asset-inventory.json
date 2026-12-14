@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 203,
+  "values": {
+    "item": "M4x12 螺絲",
+    "bin": "B-07",
+    "qty": "500",
+    "code": "SKU-M4-12"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 1,
+      "w_mm": 20,
+      "h_mm": 4,
+      "text": "{item}",
+      "font_size_mm": 3.0,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 5.5,
+      "w_mm": 20,
+      "h_mm": 3,
+      "text": "庫位 {bin}",
+      "font_size_mm": 2.4,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 9,
+      "w_mm": 20,
+      "h_mm": 3,
+      "text": "數量 {qty}",
+      "font_size_mm": 2.4,
+      "align": "left"
+    },
+    {
+      "type": "datamatrix",
+      "x_mm": 22,
+      "y_mm": 6,
+      "w_mm": 7,
+      "h_mm": 7,
+      "data": "{code}"
+    }
+  ]
+}

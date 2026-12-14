@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 203,
+  "values": {
+    "asset": "ASSET-0042",
+    "serial": "SN-2026-0042",
+    "owner": "MIS",
+    "url": "https://assets.example.com/42"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 0.8,
+      "w_mm": 28,
+      "h_mm": 4,
+      "text": "{asset}",
+      "font_size_mm": 3.4,
+      "align": "center"
+    },
+    {
+      "type": "qr",
+      "x_mm": 2,
+      "y_mm": 6,
+      "w_mm": 9,
+      "h_mm": 9,
+      "data": "{url}",
+      "ec": "M"
+    },
+    {
+      "type": "datamatrix",
+      "x_mm": 12.5,
+      "y_mm": 6,
+      "w_mm": 9,
+      "h_mm": 9,
+      "data": "{serial}"
+    },
+    {
+      "type": "text",
+      "x_mm": 22.5,
+      "y_mm": 6,
+      "w_mm": 7,
+      "h_mm": 3,
+      "text": "{serial}",
+      "font_size_mm": 2.0,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 22.5,
+      "y_mm": 10,
+      "w_mm": 7,
+      "h_mm": 3,
+      "text": "{owner}",
+      "font_size_mm": 2.0,
+      "align": "left"
+    }
+  ]
+}

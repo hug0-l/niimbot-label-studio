@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "width_mm": 12,
+  "height_mm": 10,
+  "dpi": 300,
+  "values": {
+    "serial": "SN-000123",
+    "date": "2026-12-14"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 0.3,
+      "y_mm": 0.4,
+      "w_mm": 11.4,
+      "h_mm": 3.2,
+      "text": "{serial}",
+      "font_size_mm": 2.4,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 0.3,
+      "y_mm": 3.8,
+      "w_mm": 11.4,
+      "h_mm": 2.2,
+      "text": "{date}",
+      "font_size_mm": 1.6,
+      "align": "center"
+    },
+    {
+      "type": "qr",
+      "x_mm": 3.2,
+      "y_mm": 6.0,
+      "w_mm": 5.6,
+      "h_mm": 3.6,
+      "data": "{serial}",
+      "ec": "M"
+    }
+  ]
+}

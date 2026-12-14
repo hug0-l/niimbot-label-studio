@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 10,
+  "dpi": 203,
+  "values": {
+    "company": "Example 公司",
+    "addr": "台北市信義區 5 段 7 號",
+    "code": "RMA-0042"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 0.8,
+      "w_mm": 19,
+      "h_mm": 3,
+      "text": "{company}",
+      "font_size_mm": 2.6,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 4,
+      "w_mm": 19,
+      "h_mm": 5,
+      "text": "{addr}",
+      "font_size_mm": 2.0,
+      "align": "left"
+    },
+    {
+      "type": "qr",
+      "x_mm": 22,
+      "y_mm": 1.5,
+      "w_mm": 7,
+      "h_mm": 7,
+      "data": "{code}",
+      "ec": "L"
+    }
+  ]
+}

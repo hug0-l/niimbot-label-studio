@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 203,
+  "values": {
+    "name": "空壓機 A1",
+    "model": "GA-75",
+    "code": "EQ-A1-001"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 1,
+      "w_mm": 28,
+      "h_mm": 4,
+      "text": "{name}",
+      "font_size_mm": 3.2,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 5.5,
+      "w_mm": 28,
+      "h_mm": 3,
+      "text": "{model}",
+      "font_size_mm": 2.4,
+      "align": "center"
+    },
+    {
+      "type": "barcode",
+      "x_mm": 3,
+      "y_mm": 10,
+      "w_mm": 24,
+      "h_mm": 8,
+      "sym": "code128",
+      "data": "{code}"
+    }
+  ]
+}

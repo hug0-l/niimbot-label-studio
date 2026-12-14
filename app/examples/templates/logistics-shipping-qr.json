@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 203,
+  "values": {
+    "order": "TW-20261214-0042",
+    "carrier": "黑貓宅急便",
+    "url": "https://t.example.com/t/TW0042"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 1,
+      "w_mm": 28,
+      "h_mm": 3,
+      "text": "{order}",
+      "font_size_mm": 2.6,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 4.4,
+      "w_mm": 28,
+      "h_mm": 2.6,
+      "text": "{carrier}",
+      "font_size_mm": 2.2,
+      "align": "center"
+    },
+    {
+      "type": "qr",
+      "x_mm": 7.5,
+      "y_mm": 8,
+      "w_mm": 15,
+      "h_mm": 10,
+      "data": "{url}",
+      "ec": "M"
+    }
+  ]
+}

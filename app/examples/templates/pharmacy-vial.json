@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "width_mm": 12,
+  "height_mm": 10,
+  "dpi": 300,
+  "values": {
+    "drug": "Amlodipine",
+    "dose": "5mg",
+    "date": "2026-12-14",
+    "code": "AM5-001"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 0.3,
+      "y_mm": 0.2,
+      "w_mm": 11.4,
+      "h_mm": 2,
+      "text": "{drug}",
+      "font_size_mm": 1.7,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 0.3,
+      "y_mm": 2.2,
+      "w_mm": 11.4,
+      "h_mm": 2,
+      "text": "{dose}",
+      "font_size_mm": 1.8,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 0.3,
+      "y_mm": 4.2,
+      "w_mm": 11.4,
+      "h_mm": 1.8,
+      "text": "{date}",
+      "font_size_mm": 1.5,
+      "align": "center"
+    },
+    {
+      "type": "qr",
+      "x_mm": 3.6,
+      "y_mm": 6.2,
+      "w_mm": 4.8,
+      "h_mm": 3.6,
+      "data": "{code}",
+      "ec": "L"
+    }
+  ]
+}

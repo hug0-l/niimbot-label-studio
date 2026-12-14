@@ -1,0 +1,459 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "retail",
+      "name": {
+        "en": "Retail",
+        "zh-TW": "零售"
+      }
+    },
+    {
+      "id": "logistics",
+      "name": {
+        "en": "Logistics",
+        "zh-TW": "物流"
+      }
+    },
+    {
+      "id": "asset",
+      "name": {
+        "en": "Assets & inventory",
+        "zh-TW": "資產與庫存"
+      }
+    },
+    {
+      "id": "cable",
+      "name": {
+        "en": "Cables & network",
+        "zh-TW": "線材與網路"
+      }
+    },
+    {
+      "id": "pharmacy",
+      "name": {
+        "en": "Pharmacy & medical",
+        "zh-TW": "醫藥"
+      }
+    },
+    {
+      "id": "food",
+      "name": {
+        "en": "Food",
+        "zh-TW": "食品"
+      }
+    },
+    {
+      "id": "office",
+      "name": {
+        "en": "Office & events",
+        "zh-TW": "辦公與活動"
+      }
+    },
+    {
+      "id": "codes",
+      "name": {
+        "en": "Codes only",
+        "zh-TW": "純條碼"
+      }
+    }
+  ],
+  "templates": [
+    {
+      "id": "retail-price-simple",
+      "category": "retail",
+      "usecase": "price tag",
+      "tags": [
+        "text",
+        "qr",
+        "price"
+      ],
+      "file": "retail-price-simple.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 3
+    },
+    {
+      "id": "retail-price-barcode",
+      "category": "retail",
+      "usecase": "price tag",
+      "tags": [
+        "text",
+        "barcode"
+      ],
+      "file": "retail-price-barcode.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 3
+    },
+    {
+      "id": "retail-product-qr",
+      "category": "retail",
+      "usecase": "product",
+      "tags": [
+        "text",
+        "qr"
+      ],
+      "file": "retail-product-qr.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 2
+    },
+    {
+      "id": "retail-jewelry",
+      "category": "retail",
+      "usecase": "jewelry tag",
+      "tags": [
+        "text",
+        "qr",
+        "price"
+      ],
+      "file": "retail-jewelry.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 3
+    },
+    {
+      "id": "retail-discount",
+      "category": "retail",
+      "usecase": "discount tag",
+      "tags": [
+        "text",
+        "barcode",
+        "price"
+      ],
+      "file": "retail-discount.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 4
+    },
+    {
+      "id": "retail-shelf-bin",
+      "category": "retail",
+      "usecase": "shelf label",
+      "tags": [
+        "text",
+        "barcode"
+      ],
+      "file": "retail-shelf-bin.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 2
+    },
+    {
+      "id": "logistics-address",
+      "category": "logistics",
+      "usecase": "shipping address",
+      "tags": [
+        "text",
+        "qr"
+      ],
+      "file": "logistics-address.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 3
+    },
+    {
+      "id": "logistics-shipping-qr",
+      "category": "logistics",
+      "usecase": "parcel",
+      "tags": [
+        "text",
+        "qr"
+      ],
+      "file": "logistics-shipping-qr.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 3
+    },
+    {
+      "id": "logistics-parcel-dm",
+      "category": "logistics",
+      "usecase": "parcel",
+      "tags": [
+        "text",
+        "datamatrix",
+        "barcode"
+      ],
+      "file": "logistics-parcel-dm.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 4
+    },
+    {
+      "id": "logistics-return",
+      "category": "logistics",
+      "usecase": "return label",
+      "tags": [
+        "text",
+        "qr"
+      ],
+      "file": "logistics-return.json",
+      "width_mm": 30,
+      "height_mm": 10,
+      "dpi": 203,
+      "elementCount": 3
+    },
+    {
+      "id": "asset-qr-dm",
+      "category": "asset",
+      "usecase": "asset tag",
+      "tags": [
+        "text",
+        "qr",
+        "datamatrix"
+      ],
+      "file": "asset-qr-dm.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 5
+    },
+    {
+      "id": "asset-equipment",
+      "category": "asset",
+      "usecase": "equipment",
+      "tags": [
+        "text",
+        "barcode"
+      ],
+      "file": "asset-equipment.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 3
+    },
+    {
+      "id": "asset-warranty",
+      "category": "asset",
+      "usecase": "warranty",
+      "tags": [
+        "text",
+        "qr"
+      ],
+      "file": "asset-warranty.json",
+      "width_mm": 30,
+      "height_mm": 12,
+      "dpi": 203,
+      "elementCount": 4
+    },
+    {
+      "id": "asset-inventory",
+      "category": "asset",
+      "usecase": "inventory",
+      "tags": [
+        "text",
+        "datamatrix"
+      ],
+      "file": "asset-inventory.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 4
+    },
+    {
+      "id": "cable-patch",
+      "category": "cable",
+      "usecase": "cable label",
+      "tags": [
+        "text"
+      ],
+      "file": "cable-patch.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 2
+    },
+    {
+      "id": "cable-panel",
+      "category": "cable",
+      "usecase": "patch panel",
+      "tags": [
+        "text",
+        "barcode"
+      ],
+      "file": "cable-panel.json",
+      "width_mm": 30,
+      "height_mm": 10,
+      "dpi": 203,
+      "elementCount": 3
+    },
+    {
+      "id": "pharmacy-dose",
+      "category": "pharmacy",
+      "usecase": "medicine",
+      "tags": [
+        "text",
+        "qr"
+      ],
+      "file": "pharmacy-dose.json",
+      "width_mm": 30,
+      "height_mm": 12,
+      "dpi": 203,
+      "elementCount": 3
+    },
+    {
+      "id": "pharmacy-specimen",
+      "category": "pharmacy",
+      "usecase": "specimen",
+      "tags": [
+        "text",
+        "qr",
+        "datamatrix"
+      ],
+      "file": "pharmacy-specimen.json",
+      "width_mm": 30,
+      "height_mm": 12,
+      "dpi": 203,
+      "elementCount": 4
+    },
+    {
+      "id": "pharmacy-vial",
+      "category": "pharmacy",
+      "usecase": "vial",
+      "tags": [
+        "text",
+        "qr",
+        "date"
+      ],
+      "file": "pharmacy-vial.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "food-prep",
+      "category": "food",
+      "usecase": "prep label",
+      "tags": [
+        "text",
+        "qr",
+        "date"
+      ],
+      "file": "food-prep.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 4
+    },
+    {
+      "id": "food-allergen",
+      "category": "food",
+      "usecase": "allergen",
+      "tags": [
+        "text"
+      ],
+      "file": "food-allergen.json",
+      "width_mm": 30,
+      "height_mm": 12,
+      "dpi": 203,
+      "elementCount": 2
+    },
+    {
+      "id": "office-name-badge",
+      "category": "office",
+      "usecase": "name badge",
+      "tags": [
+        "text",
+        "qr"
+      ],
+      "file": "office-name-badge.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 4
+    },
+    {
+      "id": "office-meeting-tent",
+      "category": "office",
+      "usecase": "meeting tent",
+      "tags": [
+        "text"
+      ],
+      "file": "office-meeting-tent.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 2
+    },
+    {
+      "id": "codes-qr-only",
+      "category": "codes",
+      "usecase": "QR only",
+      "tags": [
+        "qr"
+      ],
+      "file": "codes-qr-only.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 1
+    },
+    {
+      "id": "codes-barcode-only",
+      "category": "codes",
+      "usecase": "barcode only",
+      "tags": [
+        "barcode"
+      ],
+      "file": "codes-barcode-only.json",
+      "width_mm": 30,
+      "height_mm": 10,
+      "dpi": 203,
+      "elementCount": 1
+    },
+    {
+      "id": "codes-datamatrix-only",
+      "category": "codes",
+      "usecase": "Data Matrix only",
+      "tags": [
+        "datamatrix"
+      ],
+      "file": "codes-datamatrix-only.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 1
+    },
+    {
+      "id": "codes-multi",
+      "category": "codes",
+      "usecase": "multi code",
+      "tags": [
+        "qr",
+        "barcode",
+        "datamatrix"
+      ],
+      "file": "codes-multi.json",
+      "width_mm": 30,
+      "height_mm": 20,
+      "dpi": 203,
+      "elementCount": 4
+    },
+    {
+      "id": "codes-serial-batch",
+      "category": "codes",
+      "usecase": "serial batch",
+      "tags": [
+        "text",
+        "qr",
+        "date"
+      ],
+      "file": "codes-serial-batch.json",
+      "width_mm": 12,
+      "height_mm": 10,
+      "dpi": 300,
+      "elementCount": 3
+    }
+  ]
+}

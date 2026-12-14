@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "width_mm": 12,
+  "height_mm": 10,
+  "dpi": 300,
+  "values": {
+    "code": "https://example.com/42"
+  },
+  "elements": [
+    {
+      "type": "qr",
+      "x_mm": 1.4,
+      "y_mm": 1.4,
+      "w_mm": 9.2,
+      "h_mm": 7.2,
+      "data": "{code}",
+      "ec": "M"
+    }
+  ]
+}

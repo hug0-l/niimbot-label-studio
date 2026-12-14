@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 203,
+  "values": {
+    "code": "NIIM-MULTI-001"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 0.8,
+      "w_mm": 28,
+      "h_mm": 3,
+      "text": "{code}",
+      "font_size_mm": 2.4,
+      "align": "center"
+    },
+    {
+      "type": "qr",
+      "x_mm": 2,
+      "y_mm": 5,
+      "w_mm": 8,
+      "h_mm": 8,
+      "data": "{code}",
+      "ec": "M"
+    },
+    {
+      "type": "barcode",
+      "x_mm": 12,
+      "y_mm": 6,
+      "w_mm": 16,
+      "h_mm": 5,
+      "sym": "code128",
+      "data": "{code}"
+    },
+    {
+      "type": "datamatrix",
+      "x_mm": 13,
+      "y_mm": 12,
+      "w_mm": 6,
+      "h_mm": 6,
+      "data": "{code}"
+    }
+  ]
+}
