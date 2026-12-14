@@ -25,10 +25,14 @@ Source: https://printers.niim.blue (repo https://github.com/MultiMote/niimbot-wi
 
 ## Not usable / out of scope
 
-- Cloud template library browsing (`industryTemplate/*`) - out of scope by decision.
-- `getRfid` (remaining prints) - response is encrypted and tied to the cloud.
-- Region-lock whitelisting - requires the seller.
-- Firmware *download* - cloud only; local files can still be flashed.
+- Cloud template *library browsing* is now covered by `lab/cloud_templates.py`
+  (read-only, personal use; downloaded templates stay in the git-ignored
+  `app/templates/`). The public endpoints need no account.
+- `getRfid` (remaining prints) - the response is encrypted and tied to the cloud;
+  without the key it cannot be decrypted.
+- Region-lock whitelisting - requires the seller, not software.
+- Firmware *download* - no public firmware file endpoint is evidenced; local
+  files can still be flashed (see the warning above).
 
 ## Safety notes
 
