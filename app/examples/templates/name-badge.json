@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 203,
+  "values": {
+    "name": "王小明",
+    "title": "軟體工程師",
+    "org": "Example Corp",
+    "vcard": "https://example.com/people/wang"
+  },
+  "elements": [
+    {"type": "text", "x_mm": 2, "y_mm": 2, "w_mm": 18, "h_mm": 5,
+     "text": "{name}", "font_size_mm": 4, "align": "left"},
+    {"type": "text", "x_mm": 2, "y_mm": 7.5, "w_mm": 18, "h_mm": 3,
+     "text": "{title}", "font_size_mm": 2.4, "align": "left"},
+    {"type": "text", "x_mm": 2, "y_mm": 11, "w_mm": 18, "h_mm": 3,
+     "text": "{org}", "font_size_mm": 2.4, "align": "left"},
+    {"type": "qr", "x_mm": 21, "y_mm": 6, "w_mm": 7, "h_mm": 7,
+     "data": "{vcard}", "ec": "L"}
+  ]
+}
