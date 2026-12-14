@@ -56,6 +56,8 @@ interface DragState {
   id: string;
   startY: number;
   active: boolean;
+  row: HTMLDivElement;
+  pointerId: number;
 }
 
 /**
@@ -105,6 +107,8 @@ export function LayersPanel({
     id: string,
   ) => {
     if (event.target !== event.currentTarget) return;
+    // Leave modified shortcuts (Alt+Arrow reorder, Ctrl+...) to the app handler.
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
@@ -139,12 +143,15 @@ export function LayersPanel({
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>, id: string) => {
     if (event.button !== 0) return;
     if ((event.target as HTMLElement).closest('button')) return;
-    dragRef.current = { id, startY: event.clientY, active: false };
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Synthetic events (tests) have no active pointer to capture.
-    }
+    // Do not capture the pointer here: capture retargets the second click of a
+    // double-click to the row and breaks inline rename. Capture on drag start.
+    dragRef.current = {
+      id,
+      startY: event.clientY,
+      active: false,
+      row: event.currentTarget,
+      pointerId: event.pointerId,
+    };
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -153,6 +160,11 @@ export function LayersPanel({
     if (!drag.active) {
       if (Math.abs(event.clientY - drag.startY) < 4) return;
       drag.active = true;
+      try {
+        drag.row.setPointerCapture(drag.pointerId);
+      } catch {
+        // Synthetic events (tests) have no active pointer to capture.
+      }
       setDragId(drag.id);
       onSelect(drag.id);
     }
