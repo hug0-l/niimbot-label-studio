@@ -163,6 +163,83 @@ pub fn empty_row_frame(row_idx: u16, repeat: u8) -> Frame {
     Frame::new(opcodes::PRINT_ROW_EMPTY, empty_row_payload(row_idx, repeat))
 }
 
+/// Maximum run descriptors emitted per grayscale row.
+pub const GRAY_MAX_RUNS: usize = 126;
+
+/// `0x8d` blank-row payload: `84 | row:u16 | repeat:u8 | 00`.
+pub fn gray_blank_row_payload(row_idx: u16, repeat: u8) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5);
+    out.push(0x84);
+    out.extend_from_slice(&row_idx.to_be_bytes());
+    out.push(repeat);
+    out.push(0);
+    out
+}
+
+/// `0x8d` grayscale data-row payload: `86 | row:u16 | repeat | rc | runs | data`.
+///
+/// `levels` holds one 4-bit dot level per column (0 = white, 15 = black), two
+/// dots per data byte (high nibble first). Runs of equal levels are replaced by
+/// a two-byte descriptor so the printer repeats the last referenced dot; the
+/// descriptor stores an even run length (8..=254) and a 9-bit data position.
+pub fn gray_row_payload(row_idx: u16, repeat: u8, levels: &[u8]) -> Vec<u8> {
+    let mut dots: Vec<u8> = levels.iter().map(|v| v & 0x0F).collect();
+    if dots.len() % 2 == 1 {
+        dots.push(0);
+    }
+    let mut data: Vec<u8> = Vec::new();
+    let mut runs: Vec<(u8, u16)> = Vec::new();
+    let mut i = 0;
+    while i < dots.len() {
+        let a = dots[i];
+        let b = dots[i + 1];
+        let data_pos = data.len();
+        data.push((a << 4) | b);
+        i += 2;
+        if a == b {
+            // Count following equal dots (cap 252, keep the total even).
+            let mut count = 0;
+            while i + count < dots.len() && dots[i + count] == a && count < 252 {
+                count += 1;
+            }
+            count -= count % 2;
+            if count >= 6 && runs.len() < GRAY_MAX_RUNS && data_pos < 512 {
+                runs.push(((count + 2) as u8, data_pos as u16));
+                i += count;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(6 + runs.len() * 2 + data.len());
+    out.push(0x86);
+    out.extend_from_slice(&row_idx.to_be_bytes());
+    out.push(repeat);
+    out.push((runs.len() * 2) as u8);
+    for (run_len, data_pos) in runs {
+        out.push(run_len | ((data_pos >> 8) as u8 & 1));
+        out.push((data_pos & 0xFF) as u8);
+    }
+    out.extend_from_slice(&data);
+    out
+}
+
+/// Frame for a `0x8d` grayscale data row (16-bit length).
+pub fn gray_row_frame(row_idx: u16, repeat: u8, levels: &[u8]) -> Frame {
+    Frame::new(
+        opcodes::PRINT_ROW_GRAY,
+        gray_row_payload(row_idx, repeat, levels),
+    )
+    .with_len16(true)
+}
+
+/// Frame for a `0x8d` blank-row run (16-bit length).
+pub fn gray_blank_row_frame(row_idx: u16, repeat: u8) -> Frame {
+    Frame::new(
+        opcodes::PRINT_ROW_GRAY,
+        gray_blank_row_payload(row_idx, repeat),
+    )
+    .with_len16(true)
+}
+
 /// Frame for PrintStart.
 pub fn print_start_frame(
     variant: u8,
@@ -257,5 +334,50 @@ mod tests {
             empty_row_payload(0x0102, 7),
             vec![0x01, 0x02, 0x07]
         );
+    }
+
+    #[test]
+    fn gray_row_vectors() {
+        // Data row without runs: 8 dots -> 4 packed bytes.
+        assert_eq!(
+            gray_row_payload(0x0102, 1, &[1, 2, 3, 4, 5, 6, 7, 8]),
+            vec![0x86, 0x01, 0x02, 0x01, 0x00, 0x12, 0x34, 0x56, 0x78]
+        );
+        // 32 dots of level 5 -> one run descriptor (length 32, position 0).
+        assert_eq!(
+            gray_row_payload(0, 1, &[5u8; 32]),
+            vec![0x86, 0x00, 0x00, 0x01, 0x02, 0x20, 0x00, 0x55]
+        );
+        // Blank rows 4 and 5.
+        assert_eq!(
+            gray_blank_row_payload(4, 2),
+            vec![0x84, 0x00, 0x04, 0x02, 0x00]
+        );
+        // 16-bit length framing.
+        assert_eq!(
+            gray_row_frame(0x0102, 1, &[1, 2, 3, 4, 5, 6, 7, 8]).to_bytes(),
+            vec![0x55, 0x55, 0x8d, 0x00, 0x09, 0x86, 0x01, 0x02, 0x01, 0x00,
+                 0x12, 0x34, 0x56, 0x78, 0x08, 0xaa, 0xaa]
+        );
+        assert_eq!(
+            gray_blank_row_frame(4, 2).to_bytes(),
+            vec![0x55, 0x55, 0x8d, 0x00, 0x05, 0x84, 0x00, 0x04, 0x02, 0x00,
+                 0x0a, 0xaa, 0xaa]
+        );
+    }
+
+    #[test]
+    fn gray_run_descriptor_carries_data_position_high_bit() {
+        // 300 alternating pairs fill DATA, then a 32-dot run starts at position
+        // 300 (0x12c): descriptor = length 32 | high bit 1 = 0x21, low = 0x2c.
+        let mut levels = Vec::new();
+        for _ in 0..300 {
+            levels.push(0);
+            levels.push(1);
+        }
+        levels.extend(std::iter::repeat_n(5, 32));
+        let payload = gray_row_payload(0, 1, &levels);
+        assert_eq!(payload[4], 0x02, "rc = one descriptor");
+        assert_eq!(&payload[5..7], &[0x21, 0x2c]);
     }
 }
