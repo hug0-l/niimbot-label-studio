@@ -1988,6 +1988,45 @@ textarea {
 }
 
 /* Reduced motion: every animation and transition becomes instant. */
+/* Control micro-interactions: colour fades plus a small press response. */
+button,
+.tbtn,
+.btn,
+.pal-btn,
+.icon-btn,
+.small-btn,
+.zoom-fit,
+.tab,
+.layer-row,
+.chip,
+input[type="range"] {
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out,
+    color 140ms ease-out,
+    opacity 140ms ease-out,
+    box-shadow 140ms ease-out,
+    transform 90ms ease-out;
+}
+
+button:active:not(:disabled),
+.tbtn:active:not(:disabled),
+.pal-btn:active,
+.icon-btn:active,
+.small-btn:active:not(:disabled),
+.zoom-fit:active,
+.chip:active {
+  transform: translateY(1px) scale(0.98);
+}
+
+.tbtn.primary:hover:not(:disabled) {
+  box-shadow: 0 2px 12px rgba(255, 197, 61, 0.28);
+}
+
+.pal-btn:hover {
+  transform: translateY(-1px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
