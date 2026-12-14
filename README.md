@@ -1,8 +1,13 @@
-# NIIMBOT reverse engineering & cross-platform client
+<p align="center">
+  <img src="docs/banner.png" alt="Label Studio - NIIMBOT label editor, protocol toolkit and printer bridge" width="100%">
+</p>
 
-Interoperability research on NIIMBOT thermal label printers, plus an open
-macOS/Windows client. Primary test device: **D11 Pro** (300 dpi, 12 mm / 142
-dots printhead); other models are supported best-effort.
+# Label Studio
+
+A cross-platform (macOS / Windows) label editor and printer toolkit for
+NIIMBOT thermal label printers, built from independent interoperability
+research. Primary test device: **D11 Pro** (300 dpi, 12 mm / 142 dots
+printhead); other models are supported best-effort.
 
 The XAPK itself and all extracted proprietary artifacts are **not** in this
 repository (see `.gitignore`). Only our own analysis, code and reports are.
