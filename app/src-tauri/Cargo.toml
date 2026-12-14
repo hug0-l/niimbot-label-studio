@@ -1,0 +1,21 @@
+[package]
+name = "niimbot-label-studio"
+version = "0.1.0"
+description = "Desktop label editor for NIIMBOT printers"
+edition = "2021"
+
+[lib]
+name = "niimbot_label_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+default = []
+custom-protocol = ["tauri/custom-protocol"]

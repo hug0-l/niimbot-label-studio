@@ -1,0 +1,135 @@
+import type { ReactNode } from 'react';
+
+function Svg({ children, size = 16 }: { children: ReactNode; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+export type IconProps = { size?: number };
+
+export const IconNew = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M9.5 1.5H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5z" />
+    <path d="M9.5 1.5V5H13" />
+    <path d="M8 7.5v4M6 9.5h4" />
+  </Svg>
+);
+
+export const IconOpen = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z" />
+  </Svg>
+);
+
+export const IconSave = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M2 12.5V3.5a1 1 0 0 1 1-1h8l3 3v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
+    <path d="M5 2.5v4h5v-4" />
+    <path d="M5 13.5v-4h6v4" />
+  </Svg>
+);
+
+export const IconExport = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="1.5" y="3.5" width="13" height="10" rx="1" />
+    <circle cx="5" cy="7" r="1" />
+    <path d="M2 12l4-4 3 3 2-2 3 3" />
+  </Svg>
+);
+
+export const IconPrint = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M4.5 6V2.5h7V6" />
+    <rect x="2.5" y="6" width="11" height="5" rx="1" />
+    <path d="M4.5 11v2.5h7V11" />
+    <circle cx="12" cy="8" r=".5" fill="currentColor" />
+  </Svg>
+);
+
+export const IconText = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M3 3h10M8 3v10M5.5 13h5" />
+  </Svg>
+);
+
+export const IconQr = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="2" y="2" width="4.5" height="4.5" />
+    <rect x="9.5" y="2" width="4.5" height="4.5" />
+    <rect x="2" y="9.5" width="4.5" height="4.5" />
+    <path d="M9.5 9.5h2v2h-2zM12 12h2v2h-2z" />
+  </Svg>
+);
+
+export const IconBarcode = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M2 2v12M4 2v12M6.5 2v12M9 2v12M11.5 2v12M14 2v12" />
+  </Svg>
+);
+
+export const IconDataMatrix = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="2" y="2" width="12" height="12" rx="1" />
+    <path d="M4.5 4.5h2v2h-2zM9.5 4.5h2v2h-2zM4.5 9.5h2v2h-2zM9.5 9.5h2v2h-2z" />
+  </Svg>
+);
+
+export const IconImage = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="1.5" y="2.5" width="13" height="11" rx="1" />
+    <circle cx="5" cy="6" r="1.2" />
+    <path d="M2 12l4-4 3 3 2-2 3 3" />
+  </Svg>
+);
+
+export const IconTrash = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M3 4.5h10M6 4.5V2.5h4v2M4.5 4.5l.5 9h6l.5-9M6.5 7v4M9.5 7v4" />
+  </Svg>
+);
+
+export const IconCopy = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="5" y="5" width="8.5" height="8.5" rx="1" />
+    <path d="M11 5V3.5a1 1 0 0 0-1-1H3.5a1 1 0 0 0-1 1V10a1 1 0 0 0 1 1H5" />
+  </Svg>
+);
+
+export const IconUp = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M8 13V3M4 7l4-4 4 4" />
+  </Svg>
+);
+
+export const IconDown = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M8 3v10M4 9l4 4 4-4" />
+  </Svg>
+);
+
+export const IconLayersUp = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M4 8.5L8 4.5l4 4" />
+    <path d="M4 13l4-4 4 4" />
+  </Svg>
+);
+
+export const IconLayersDown = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M4 3l4 4 4-4" />
+    <path d="M4 7.5l4 4 4-4" />
+  </Svg>
+);

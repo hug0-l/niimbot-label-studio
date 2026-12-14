@@ -69,8 +69,8 @@ npm run dev
 ## Status
 
 - Protocol codec, label renderer (Python), mock printer, batch generator: working.
-- Rust protocol/mock/render/transport crates: in progress.
-- Desktop editor: in progress.
+- Rust protocol/mock/render/transport crates: working, tests green.
+- Desktop label editor (`app/`, Tauri v2 + React/Konva): MVP working.
 - Real-hardware validation: pending (no printer connected yet).
 
 ## Legal

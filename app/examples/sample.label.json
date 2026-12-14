@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "width_mm": 30,
+  "height_mm": 20,
+  "dpi": 300,
+  "values": {
+    "title": "SAMPLE",
+    "value": "NIIM-001"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1,
+      "y_mm": 0.5,
+      "w_mm": 28,
+      "h_mm": 4,
+      "text": "{title}",
+      "font_size_mm": 3,
+      "align": "center"
+    },
+    {
+      "type": "barcode",
+      "x_mm": 2,
+      "y_mm": 5,
+      "w_mm": 18,
+      "h_mm": 8,
+      "sym": "code128",
+      "data": "{value}"
+    },
+    {
+      "type": "qr",
+      "x_mm": 21,
+      "y_mm": 5,
+      "w_mm": 8,
+      "h_mm": 8,
+      "data": "{value}",
+      "ec": "M"
+    },
+    {
+      "type": "datamatrix",
+      "x_mm": 2,
+      "y_mm": 14.5,
+      "w_mm": 5,
+      "h_mm": 5,
+      "data": "{value}"
+    },
+    {
+      "type": "text",
+      "x_mm": 9,
+      "y_mm": 15,
+      "w_mm": 20,
+      "h_mm": 4,
+      "text": "{value}",
+      "font_size_mm": 2.5,
+      "align": "left"
+    }
+  ]
+}
