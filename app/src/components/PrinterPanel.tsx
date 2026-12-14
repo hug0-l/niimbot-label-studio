@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
+import { DeviceSettingsModal } from './DeviceSettingsModal';
 
 interface Props {
   printer: PrinterController;
@@ -8,6 +10,7 @@ interface Props {
 /** BLE printer discovery / connection controls, shown in the Label tab. */
 export function PrinterPanel({ printer }: Props) {
   const t = useT();
+  const [deviceOpen, setDeviceOpen] = useState(false);
   const {
     desktop,
     devices,
@@ -58,6 +61,26 @@ export function PrinterPanel({ printer }: Props) {
       )}
 
       {connected?.message && <p className="hint">{connected.message}</p>}
+
+      {desktop && (
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={!connected}
+            title={connected ? undefined : t('device.notConnected')}
+            onClick={() => setDeviceOpen(true)}
+          >
+            {t('device.open')}
+          </button>
+        </div>
+      )}
+
+      <DeviceSettingsModal
+        open={deviceOpen}
+        printer={printer}
+        onClose={() => setDeviceOpen(false)}
+      />
 
       {!desktop && <p className="hint">{t('printer.desktopOnly')}</p>}
 

@@ -161,6 +161,90 @@ export async function configurePrinter(settings: PrinterSettings): Promise<strin
   return invokeCommand<string>('configure_printer', { settings });
 }
 
+/** A font file found by `list_fonts` (Rust `FontEntry`). */
+export interface LocalFont {
+  family: string;
+  path: string;
+  /** "system" for the OS font directory, "user" for fonts imported into the app. */
+  source: 'system' | 'user';
+}
+
+function normalizeFont(raw: unknown): LocalFont | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const family = String(o.family ?? '');
+  const path = String(o.path ?? '');
+  if (!family || !path) return null;
+  return { family, path, source: o.source === 'user' ? 'user' : 'system' };
+}
+
+/** Font files installed on this machine plus the ones imported into the app. */
+export async function listFonts(): Promise<LocalFont[]> {
+  const raw = await invokeCommand<unknown>('list_fonts');
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normalizeFont).filter((font): font is LocalFont => font !== null);
+}
+
+/** Copy a dialog-picked font file into the app's font directory. */
+export async function importFont(path: string): Promise<LocalFont> {
+  const raw = await invokeCommand<unknown>('import_font', { path });
+  const font = normalizeFont(raw);
+  if (!font) throw new Error('Unexpected response from import_font');
+  return font;
+}
+
+/** Remove an imported font. Only paths inside the app's font directory are accepted. */
+export async function deleteFont(path: string): Promise<void> {
+  await invokeCommand<void>('delete_font', { path });
+}
+
+/** Device actions understood by `device_settings` (Rust `DeviceAction`). */
+export type DeviceAction =
+  | { kind: 'calibrate' }
+  | { kind: 'paperInfo' }
+  | { kind: 'usage' }
+  | { kind: 'autoShutdown'; value: number }
+  | { kind: 'volume'; value: number }
+  | { kind: 'testPage' }
+  | { kind: 'firmware' }
+  | { kind: 'serial' };
+
+/** Parsed reply from `device_settings` (Rust `DeviceResult`). */
+export interface DeviceResult {
+  action: string;
+  /** Request opcode that was sent, e.g. 0x59. */
+  opcode: number;
+  /** Whether the printer answered at all. */
+  responded: boolean;
+  /** Response payload as spaced lowercase hex ("" when unanswered). */
+  raw: string;
+  /** Parsed fields keyed by stable names (firmware, serial, width_mm, inner, ...). */
+  values: Record<string, string>;
+}
+
+function normalizeDeviceResult(raw: unknown): DeviceResult {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const values: Record<string, string> = {};
+  if (o.values && typeof o.values === 'object') {
+    for (const [key, value] of Object.entries(o.values as Record<string, unknown>)) {
+      values[key] = String(value ?? '');
+    }
+  }
+  return {
+    action: String(o.action ?? ''),
+    opcode: Number(o.opcode) || 0,
+    responded: o.responded === true,
+    raw: String(o.raw ?? ''),
+    values,
+  };
+}
+
+/** Query or change a printer device setting (calibration, paper info, ...). */
+export async function deviceSettings(action: DeviceAction): Promise<DeviceResult> {
+  const raw = await invokeCommand<unknown>('device_settings', { action });
+  return normalizeDeviceResult(raw);
+}
+
 /** A template file from `list_templates` (Rust `TemplateEntry`). */
 export interface TemplateEntry {
   name: string;

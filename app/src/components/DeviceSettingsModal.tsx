@@ -1,0 +1,274 @@
+import { useEffect, useState } from 'react';
+import type { PrinterController } from '../hooks/usePrinter';
+import { useT } from '../i18n';
+import type { Translate } from '../i18n';
+import { deviceSettings } from '../lib/tauri';
+import type { DeviceAction, DeviceResult } from '../lib/tauri';
+import { NumberInput } from './NumberInput';
+
+interface Props {
+  open: boolean;
+  printer: PrinterController;
+  onClose: () => void;
+}
+
+interface ResultView {
+  text: string;
+  raw: string | null;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function hexOpcode(opcode: number): string {
+  return `0x${opcode.toString(16).padStart(2, '0')}`;
+}
+
+/** Localized one-liner for a parsed device reply. */
+function describeResult(t: Translate, result: DeviceResult): string {
+  if (!result.responded) return t('device.noResponse');
+  const v = result.values;
+  switch (result.action) {
+    case 'paper_info':
+      return t('device.paperInfoResult', {
+        width: v.width_mm ?? '–',
+        height: v.height_mm ?? '–',
+        gap: v.gap_mm ?? '–',
+      });
+    case 'usage':
+      return t('device.usageResult', { inner: v.inner ?? '–', outer: v.outer ?? '–' });
+    case 'firmware':
+      return t('device.firmwareResult', { version: v.firmware ?? '–' });
+    case 'serial':
+      return t('device.serialResult', { serial: v.serial ?? '–' });
+    default:
+      return v.accepted === 'false' ? t('device.rejected') : t('device.accepted');
+  }
+}
+
+/** Device maintenance and status dialog, opened from the printer panel. */
+export function DeviceSettingsModal({ open, printer, onClose }: Props) {
+  const t = useT();
+  const desktop = printer.desktop;
+  const address = printer.connected?.address ?? null;
+  const connectedName = printer.connected?.name ?? address;
+  const [firmware, setFirmware] = useState<string | null>(null);
+  const [serial, setSerial] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<ResultView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [shutdown, setShutdown] = useState(1);
+  const [volume, setVolume] = useState(1);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  // Read the read-only firmware/serial pair whenever the dialog opens on a
+  // (new) connection. Failures stay silent: the explicit buttons report them.
+  useEffect(() => {
+    setFirmware(null);
+    setSerial(null);
+    if (!open || !desktop || !address) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const fw = await deviceSettings({ kind: 'firmware' });
+        if (cancelled) return;
+        if (fw.responded) setFirmware(fw.values.firmware ?? null);
+        const sn = await deviceSettings({ kind: 'serial' });
+        if (!cancelled && sn.responded) setSerial(sn.values.serial ?? null);
+      } catch {
+        // Leave the dashes; the user can retry with "Read info".
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, desktop, address]);
+
+  const run = async (action: DeviceAction, key: string) => {
+    setBusy(key);
+    setError(null);
+    try {
+      const response = await deviceSettings(action);
+      setResult({
+        text: describeResult(t, response),
+        raw: response.responded && response.raw
+          ? `${hexOpcode(response.opcode)} · ${response.raw}`
+          : null,
+      });
+      if (response.action === 'firmware' && response.responded) {
+        setFirmware(response.values.firmware ?? null);
+      }
+      if (response.action === 'serial' && response.responded) {
+        setSerial(response.values.serial ?? null);
+      }
+    } catch (err) {
+      setResult(null);
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const refreshInfo = async () => {
+    setBusy('info');
+    setError(null);
+    try {
+      const fw = await deviceSettings({ kind: 'firmware' });
+      setFirmware(fw.responded ? (fw.values.firmware ?? null) : null);
+      const sn = await deviceSettings({ kind: 'serial' });
+      setSerial(sn.responded ? (sn.values.serial ?? null) : null);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!open) return null;
+
+  const ready = desktop && address !== null && busy === null;
+
+  const button = (key: string, label: string, action: DeviceAction) => (
+    <button
+      type="button"
+      className="small-btn"
+      disabled={!ready}
+      onClick={() => void run(action, key)}
+    >
+      {busy === key ? t('device.working') : label}
+    </button>
+  );
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="modal device-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('device.title')}
+      >
+        <div className="modal-head">
+          <div>
+            <div className="modal-title">{t('device.title')}</div>
+            <div className="modal-sub">
+              {address ? connectedName : t('device.subtitle')}
+            </div>
+          </div>
+          <button type="button" className="small-btn modal-close" onClick={onClose}>
+            {t('device.close')}
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {!desktop ? (
+            <p className="hint">{t('printer.desktopOnly')}</p>
+          ) : !address ? (
+            <p className="hint">{t('device.notConnected')}</p>
+          ) : (
+            <>
+              <dl className="printer-meta">
+                <div>
+                  <dt>{t('device.firmware')}</dt>
+                  <dd>{firmware ?? '–'}</dd>
+                </div>
+                <div>
+                  <dt>{t('device.serial')}</dt>
+                  <dd>{serial ?? '–'}</dd>
+                </div>
+              </dl>
+
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="small-btn"
+                  disabled={busy !== null}
+                  onClick={() => void refreshInfo()}
+                >
+                  {busy === 'info' ? t('device.reading') : t('device.readInfo')}
+                </button>
+                {button('calibrate', t('device.calibrate'), { kind: 'calibrate' })}
+                {button('paper', t('device.paperInfo'), { kind: 'paperInfo' })}
+                {button('usage', t('device.usage'), { kind: 'usage' })}
+                {button('test', t('device.testPage'), { kind: 'testPage' })}
+              </div>
+
+              <div className="device-settings-row">
+                <label className="field">
+                  <span className="label">{t('device.autoShutdown')}</span>
+                  <select
+                    value={shutdown}
+                    onChange={(event) => setShutdown(Number(event.target.value))}
+                  >
+                    {[1, 2, 3, 4].map((value) => (
+                      <option key={value} value={value}>
+                        {t(`device.shutdown.${value}`)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!ready}
+                  onClick={() => void run({ kind: 'autoShutdown', value: shutdown }, 'shutdown')}
+                >
+                  {busy === 'shutdown' ? t('device.working') : t('device.apply')}
+                </button>
+              </div>
+              <p className="hint">{t('device.shutdownHint')}</p>
+
+              <div className="device-settings-row">
+                <NumberInput
+                  label={t('device.volume')}
+                  value={volume}
+                  min={0}
+                  max={255}
+                  step={1}
+                  onChange={setVolume}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!ready}
+                  onClick={() => void run({ kind: 'volume', value: volume }, 'volume')}
+                >
+                  {busy === 'volume' ? t('device.working') : t('device.apply')}
+                </button>
+              </div>
+              <p className="hint">{t('device.volumeHint')}</p>
+
+              {result && (
+                <div className="model-warning info device-result">
+                  <span>
+                    {result.text}
+                    {result.raw && <code className="device-raw">{result.raw}</code>}
+                  </span>
+                </div>
+              )}
+              {error && (
+                <p className="error-text">{t('device.failed', { error })}</p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

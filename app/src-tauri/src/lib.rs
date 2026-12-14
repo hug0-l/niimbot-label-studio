@@ -5,6 +5,7 @@
 //! `niimbot-transport` (`PrinterSession` over `BtleTransport`).
 
 use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use tokio::sync::Mutex;
 
 use niimbot_render::{render, Document, Rendered};
 use niimbot_transport::ble::{scan, BleError, BtleConfig, BtleTransport};
-use niimbot_transport::{PrintOptions, PrinterSession, SessionError};
+use niimbot_transport::{PrintOptions, PrinterSession, SessionError, Transport};
 
 /// How long a scan listens for advertisements before returning.
 const SCAN_DURATION: Duration = Duration::from_secs(5);
@@ -48,10 +49,13 @@ pub struct PrinterStatus {
     pub message: String,
 }
 
-/// The live printer connection: BLE transport, session state machine and the
+/// The live printer connection: transport, session state machine and the
 /// last status snapshot.
-pub struct ConnectedPrinter {
-    session: PrinterSession<BtleTransport>,
+///
+/// The transport is generic so tests can drive it with `MockTransport`; the
+/// app always uses `BtleTransport`.
+pub struct ConnectedPrinter<T: Transport = BtleTransport> {
+    session: PrinterSession<T>,
     status: PrinterStatus,
 }
 
@@ -605,6 +609,278 @@ async fn configure_printer(
     Ok(format!("sent {} setting command(s)", plan.len()))
 }
 
+// ---------------------------------------------------------------------------
+// Device settings (calibration, paper info, usage, shutdown, volume)
+// ---------------------------------------------------------------------------
+
+/// SetAutoShutdownTime request.
+const SET_AUTO_SHUTDOWN: u8 = 0x27;
+/// SetVolumeLevel request.
+const SET_VOLUME: u8 = 0x2E;
+/// LabelPositioningCalibration request.
+const CALIBRATION: u8 = 0x8E;
+/// GetPaperInfo request.
+const GET_PAPER_INFO: u8 = 0x59;
+/// PrinterUsage request.
+const PRINTER_USAGE: u8 = 0x19;
+/// PrinterInfo request; the response opcode is `0x40 + type`.
+const PRINTER_INFO: u8 = 0x40;
+
+/// A maintenance action requested by the Device dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DeviceAction {
+    /// Feed and measure a label (`0x8e`).
+    Calibrate,
+    /// Current paper geometry from the RFID tag (`0x59`).
+    PaperInfo,
+    /// Lifetime label counters (`0x19`).
+    Usage,
+    /// Auto power-off timer, 1-4 (`0x27`).
+    AutoShutdown { value: u8 },
+    /// Speaker volume (`0x2e`).
+    Volume { value: u8 },
+    /// Print the printer's self-test page (`0x5a`).
+    TestPage,
+    /// Firmware version (`0x40` type `0x09`).
+    Firmware,
+    /// Serial number (`0x40` type `0x0b`).
+    Serial,
+}
+
+impl DeviceAction {
+    /// Stable id used in the result and by the UI.
+    fn id(&self) -> &'static str {
+        match self {
+            Self::Calibrate => "calibrate",
+            Self::PaperInfo => "paper_info",
+            Self::Usage => "usage",
+            Self::AutoShutdown { .. } => "auto_shutdown",
+            Self::Volume { .. } => "volume",
+            Self::TestPage => "test_page",
+            Self::Firmware => "firmware",
+            Self::Serial => "serial",
+        }
+    }
+}
+
+/// Request opcode, payload and the response opcode to look for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeviceCommand {
+    opcode: u8,
+    payload: Vec<u8>,
+    expected: u8,
+}
+
+/// Map a device action to its protocol command (payloads per the community wiki).
+fn device_command(action: &DeviceAction) -> Result<DeviceCommand, String> {
+    let command = |opcode: u8, payload: Vec<u8>, expected: u8| DeviceCommand {
+        opcode,
+        payload,
+        expected,
+    };
+    match action {
+        DeviceAction::Calibrate => Ok(command(CALIBRATION, vec![0x01], CALIBRATION + 1)),
+        DeviceAction::PaperInfo => Ok(command(GET_PAPER_INFO, vec![0x01], GET_PAPER_INFO + 0x10)),
+        DeviceAction::Usage => Ok(command(PRINTER_USAGE, vec![0x01], PRINTER_USAGE)),
+        DeviceAction::AutoShutdown { value } => {
+            if !(1..=4).contains(value) {
+                return Err(format!("auto-shutdown value {value} is outside 1-4"));
+            }
+            Ok(command(SET_AUTO_SHUTDOWN, vec![*value], SET_AUTO_SHUTDOWN + 0x10))
+        }
+        DeviceAction::Volume { value } => Ok(command(SET_VOLUME, vec![*value], SET_VOLUME + 0x10)),
+        DeviceAction::TestPage => Ok(command(PRINT_TEST_PAGE, vec![0x01], PRINT_TEST_PAGE + 0x10)),
+        DeviceAction::Firmware => Ok(command(PRINTER_INFO, vec![0x09], PRINTER_INFO + 0x09)),
+        DeviceAction::Serial => Ok(command(PRINTER_INFO, vec![0x0b], PRINTER_INFO + 0x0b)),
+    }
+}
+
+/// Reply from one device action, parsed for the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeviceResult {
+    /// Action id (see [`DeviceAction::id`]).
+    pub action: String,
+    /// Request opcode that was sent.
+    pub opcode: u8,
+    /// Whether the printer answered at all.
+    pub responded: bool,
+    /// Response payload as spaced lowercase hex; empty when unanswered.
+    pub raw: String,
+    /// Parsed fields by stable name (`firmware`, `serial`, `width_mm`, ...).
+    pub values: BTreeMap<String, String>,
+}
+
+fn be_u16_at(data: &[u8], index: usize) -> Option<u16> {
+    let pair = data.get(index..index + 2)?;
+    Some(u16::from_be_bytes([pair[0], pair[1]]))
+}
+
+fn be_u32_at(data: &[u8], index: usize) -> Option<u32> {
+    let bytes = data.get(index..index + 4)?;
+    Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+/// Millimetres with one decimal from a tenth-of-a-millimetre value.
+fn mm_from_tenths(tenths: u16) -> String {
+    format!("{:.1}", f64::from(tenths) / 10.0)
+}
+
+/// Parse a GetPaperInfo response (`0x69`), layout from the community wiki:
+/// `gap_px:u16 total_px:u16 type:u8 gap:u16 total:u16 width_px:u16 width:u16
+/// direction:u8 tail_px:u16 tail:u16` (lengths in 0.1 mm where noted).
+fn paper_info_values(data: &[u8]) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    if let Some(px) = be_u16_at(data, 0) {
+        values.insert("gap_px".into(), px.to_string());
+    }
+    if let Some(px) = be_u16_at(data, 2) {
+        values.insert("height_px".into(), px.to_string());
+    }
+    if let Some(&paper_type) = data.get(4) {
+        values.insert("paper_type".into(), paper_type.to_string());
+    }
+    if let Some(tenths) = be_u16_at(data, 5) {
+        values.insert("gap_mm".into(), mm_from_tenths(tenths));
+    }
+    if let Some(tenths) = be_u16_at(data, 7) {
+        values.insert("height_mm".into(), mm_from_tenths(tenths));
+    }
+    if let Some(px) = be_u16_at(data, 9) {
+        values.insert("width_px".into(), px.to_string());
+    }
+    if let Some(tenths) = be_u16_at(data, 11) {
+        values.insert("width_mm".into(), mm_from_tenths(tenths));
+    }
+    if let Some(&direction) = data.get(13) {
+        values.insert("direction".into(), direction.to_string());
+    }
+    if let Some(px) = be_u16_at(data, 14) {
+        values.insert("tail_px".into(), px.to_string());
+    }
+    if let Some(tenths) = be_u16_at(data, 16) {
+        values.insert("tail_mm".into(), mm_from_tenths(tenths));
+    }
+    values
+}
+
+/// Serial number per the wiki: ASCII when at least 8 bytes, else hex of the
+/// first 4 bytes.
+fn serial_value(data: &[u8]) -> String {
+    if data.len() >= 8 {
+        let text: String = data
+            .iter()
+            .map(|&byte| if byte.is_ascii_graphic() { byte as char } else { ' ' })
+            .collect();
+        let text = text.trim();
+        if !text.is_empty() {
+            return text.to_string();
+        }
+    }
+    hex_upper(&data[..data.len().min(4)])
+}
+
+/// Firmware version bytes joined with dots ("4.1"); the format is model-specific.
+fn firmware_value(data: &[u8]) -> String {
+    data.iter()
+        .map(|byte| byte.to_string())
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn device_values(action: &DeviceAction, data: &[u8]) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    match action {
+        DeviceAction::Calibrate
+        | DeviceAction::AutoShutdown { .. }
+        | DeviceAction::Volume { .. }
+        | DeviceAction::TestPage => {
+            // Simple response: empty or 0x01 is success.
+            let accepted = matches!(data.first(), None | Some(0x01));
+            values.insert("accepted".into(), accepted.to_string());
+        }
+        DeviceAction::PaperInfo => values = paper_info_values(data),
+        DeviceAction::Usage => {
+            if let (Some(inner), Some(outer)) = (be_u32_at(data, 0), be_u32_at(data, 4)) {
+                values.insert("inner".into(), inner.to_string());
+                values.insert("outer".into(), outer.to_string());
+            }
+        }
+        DeviceAction::Firmware => {
+            values.insert("firmware".into(), firmware_value(data));
+            values.insert("firmware_hex".into(), hex_spaced(data));
+        }
+        DeviceAction::Serial => {
+            values.insert("serial".into(), serial_value(data));
+        }
+    }
+    values
+}
+
+/// Send one device command and collect its response.
+///
+/// [`PrinterSession::request`] only knows the response opcodes mapped in the
+/// protocol crate, and these maintenance commands are not among them. The
+/// request is sent one-way and a status query then pumps the link, so the
+/// printer's answer is read and queued as an unsolicited event.
+async fn run_device_command<T: Transport>(
+    connected: &mut ConnectedPrinter<T>,
+    action: &DeviceAction,
+) -> Result<DeviceResult, String> {
+    let command = device_command(action)?;
+    // Drop stale frames so a late answer cannot be taken for this one.
+    connected.session.drain_events();
+    connected
+        .session
+        .send(command.opcode, &command.payload)
+        .await
+        .map_err(|err| format!("0x{:02x}: {err}", command.opcode))?;
+    let pump = connected.session.status().await;
+    let response = connected
+        .session
+        .drain_events()
+        .into_iter()
+        .find(|frame| frame.cmd == command.expected);
+    let Some(frame) = response else {
+        pump.map_err(|err| format!("the printer did not answer: {err}"))?;
+        return Ok(DeviceResult {
+            action: action.id().to_string(),
+            opcode: command.opcode,
+            responded: false,
+            raw: String::new(),
+            values: BTreeMap::new(),
+        });
+    };
+    Ok(DeviceResult {
+        action: action.id().to_string(),
+        opcode: command.opcode,
+        responded: true,
+        raw: hex_spaced(&frame.data),
+        values: device_values(action, &frame.data),
+    })
+}
+
+/// Core of [`device_settings`], separate from Tauri state so it is testable.
+async fn device_settings_in(
+    state: &PrinterState,
+    action: DeviceAction,
+) -> Result<DeviceResult, String> {
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    run_device_command(connected, &action).await
+}
+
+/// Query or change a device setting on the connected printer.
+#[tauri::command]
+async fn device_settings(
+    action: DeviceAction,
+    state: State<'_, PrinterState>,
+) -> Result<DeviceResult, String> {
+    device_settings_in(&state, action).await
+}
+
 /// Upper bound on data rows returned by [`read_table`].
 const MAX_TABLE_ROWS: usize = 5000;
 /// A table read from a CSV, TSV or spreadsheet file.
@@ -831,6 +1107,359 @@ fn read_template(path: String) -> Result<String, String> {
         return Err("template path is outside the template directory".to_string());
     }
     std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))
+}
+
+// ---------------------------------------------------------------------------
+// Local fonts
+// ---------------------------------------------------------------------------
+
+/// Font file extensions the local font manager accepts.
+const FONT_EXTENSIONS: [&str; 3] = ["ttf", "otf", "ttc"];
+/// Upper bound on the entries returned by [`list_fonts`].
+const MAX_FONTS: usize = 500;
+/// Cap for the `name` table read: real tables are small, corrupt ones should not allocate.
+const MAX_NAME_TABLE: usize = 1 << 20;
+
+/// Where a font file came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FontSource {
+    /// The Windows font directory (`%WINDIR%\Fonts`).
+    System,
+    /// The app's own font directory under `%APPDATA%`.
+    User,
+}
+
+/// A font file found on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FontEntry {
+    /// Family from the file's `name` table (file stem as fallback).
+    pub family: String,
+    /// Full path of the font file.
+    pub path: String,
+    /// System or user font directory.
+    pub source: FontSource,
+}
+
+fn is_font_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| FONT_EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+}
+
+/// The Windows font directory, when running on Windows.
+fn system_font_dir() -> Option<PathBuf> {
+    std::env::var_os("WINDIR")
+        .filter(|value| !value.is_empty())
+        .map(|windir| PathBuf::from(windir).join("Fonts"))
+}
+
+/// The app's own font directory (`%APPDATA%\niimbot-label-studio\fonts`).
+fn user_font_dir() -> Result<PathBuf, String> {
+    Ok(app_data_dir()?.join("fonts"))
+}
+
+fn font_entry(path: &Path, source: FontSource) -> FontEntry {
+    FontEntry {
+        family: font_family(path),
+        path: path.to_string_lossy().into_owned(),
+        source,
+    }
+}
+
+/// Scan one directory for font files (non-recursive; missing dirs are skipped).
+fn collect_fonts(dir: &Path, source: FontSource, out: &mut Vec<FontEntry>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if is_font_file(&path) {
+            out.push(font_entry(&path, source));
+        }
+    }
+}
+
+/// De-duplicate by family (user fonts win), sort by family and cap the list.
+fn merge_fonts(mut fonts: Vec<FontEntry>) -> Vec<FontEntry> {
+    // User fonts first so they win the family de-duplication, then path order
+    // so the result is deterministic.
+    fonts.sort_by(|a, b| {
+        (a.source == FontSource::System)
+            .cmp(&(b.source == FontSource::System))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    let mut seen = std::collections::BTreeSet::new();
+    let mut merged: Vec<FontEntry> = fonts
+        .into_iter()
+        .filter(|font| seen.insert(font.family.to_lowercase()))
+        .collect();
+    merged.sort_by(|a, b| {
+        a.family
+            .to_lowercase()
+            .cmp(&b.family.to_lowercase())
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    merged.truncate(MAX_FONTS);
+    merged
+}
+
+/// Core of [`list_fonts`]: scan both directories, de-duplicated and sorted.
+fn list_fonts_in(system: Option<&Path>, user: &Path) -> Result<Vec<FontEntry>, String> {
+    std::fs::create_dir_all(user).map_err(|err| format!("{}: {err}", user.display()))?;
+    let mut fonts = Vec::new();
+    if let Some(system) = system {
+        collect_fonts(system, FontSource::System, &mut fonts);
+    }
+    collect_fonts(user, FontSource::User, &mut fonts);
+    Ok(merge_fonts(fonts))
+}
+
+/// List the fonts installed on this machine plus the ones imported into the app.
+#[tauri::command]
+fn list_fonts() -> Result<Vec<FontEntry>, String> {
+    list_fonts_in(system_font_dir().as_deref(), &user_font_dir()?)
+}
+
+/// Validate a font file name for the user font directory.
+///
+/// The name must be a single path component with a font extension; separators,
+/// drive prefixes and traversal are rejected before anything touches the disk.
+fn sanitize_font_file_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name == "." || name == ".." {
+        return Err("font file name is empty".to_string());
+    }
+    if name.contains(['/', '\\', ':']) {
+        return Err(format!("{name:?}: font file name must not contain a path"));
+    }
+    let cleaned: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '<' | '>' | '"' | '|' | '?' | '*') {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    // Windows silently drops trailing dots and spaces.
+    let cleaned = cleaned.trim_end_matches(['.', ' ']).to_string();
+    let extension = cleaned.rsplit('.').next().unwrap_or_default();
+    if !FONT_EXTENSIONS
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
+    {
+        return Err(format!("{cleaned:?}: expected a .ttf, .otf or .ttc file"));
+    }
+    if cleaned.starts_with('.') {
+        return Err(format!("{cleaned:?}: font file name must not start with a dot"));
+    }
+    Ok(cleaned)
+}
+
+/// Next free file name in `dir`: `name.ext`, then `name-1.ext`, ...
+fn free_font_path(dir: &Path, file_name: &str) -> PathBuf {
+    let candidate = dir.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = Path::new(file_name);
+    let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("font");
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("ttf");
+    for index in 1..1000 {
+        let candidate = dir.join(format!("{stem}-{index}.{extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem}-{}.{extension}", std::process::id()))
+}
+
+/// Core of [`import_font`]: copy a font into the user font directory.
+fn import_font_into(user_dir: &Path, source: &Path) -> Result<FontEntry, String> {
+    if !is_font_file(source) {
+        return Err(format!(
+            "{}: not a .ttf, .otf or .ttc font file",
+            source.display()
+        ));
+    }
+    std::fs::create_dir_all(user_dir).map_err(|err| format!("{}: {err}", user_dir.display()))?;
+    let dir = user_dir
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", user_dir.display()))?;
+    let source = source
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", source.display()))?;
+    if source.starts_with(&dir) {
+        // Already managed by the app.
+        return Ok(font_entry(&source, FontSource::User));
+    }
+    let file_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let file_name = sanitize_font_file_name(file_name)?;
+    let target = free_font_path(&dir, &file_name);
+    std::fs::copy(&source, &target)
+        .map_err(|err| format!("{} -> {}: {err}", source.display(), target.display()))?;
+    Ok(font_entry(&target, FontSource::User))
+}
+
+/// Import a dialog-picked font file into the app's font directory.
+#[tauri::command]
+fn import_font(path: String) -> Result<FontEntry, String> {
+    import_font_into(&user_font_dir()?, Path::new(path.trim()))
+}
+
+/// Canonicalize a font path and require it to stay inside `user_dir`.
+fn user_font_file(user_dir: &Path, path: &Path) -> Result<PathBuf, String> {
+    let dir = user_dir
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", user_dir.display()))?;
+    let file = path
+        .canonicalize()
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+    if !file.starts_with(&dir) {
+        return Err(format!(
+            "{} is outside the user font directory",
+            path.display()
+        ));
+    }
+    if !is_font_file(&file) {
+        return Err(format!(
+            "{}: not a .ttf, .otf or .ttc font file",
+            file.display()
+        ));
+    }
+    Ok(file)
+}
+
+/// Core of [`delete_font`]: remove a font from the user font directory.
+fn delete_font_in(user_dir: &Path, path: &Path) -> Result<(), String> {
+    let file = user_font_file(user_dir, path)?;
+    std::fs::remove_file(&file).map_err(|err| format!("{}: {err}", file.display()))
+}
+
+/// Delete an imported font. Only files inside the app's font directory are accepted.
+#[tauri::command]
+fn delete_font(path: String) -> Result<(), String> {
+    delete_font_in(&user_font_dir()?, Path::new(path.trim()))
+}
+
+/// Family name from a font file, falling back to the file stem.
+fn font_family(path: &Path) -> String {
+    family_name_from_file(path).unwrap_or_else(|| {
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("font")
+            .to_string()
+    })
+}
+
+/// Read the `name` table of an sfnt (TTF/OTF) or the first font of a TTC.
+fn family_name_from_file(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    let start = if &header[0..4] == b"ttcf" {
+        let mut rest = [0u8; 8]; // numFonts, first font offset
+        file.read_exact(&mut rest).ok()?;
+        u64::from(u32::from_be_bytes([rest[4], rest[5], rest[6], rest[7]]))
+    } else if matches!(&header[0..4], b"\x00\x01\x00\x00" | b"OTTO" | b"true" | b"typ1") {
+        0
+    } else {
+        return None;
+    };
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut offset_table = [0u8; 12];
+    file.read_exact(&mut offset_table).ok()?;
+    let num_tables = u16::from_be_bytes([offset_table[4], offset_table[5]]) as usize;
+    let mut records = vec![0u8; num_tables.checked_mul(16)?];
+    file.read_exact(&mut records).ok()?;
+    for record in records.chunks_exact(16) {
+        if &record[0..4] != b"name" {
+            continue;
+        }
+        let offset = u32::from_be_bytes([record[8], record[9], record[10], record[11]]) as u64;
+        let length = u32::from_be_bytes([record[12], record[13], record[14], record[15]]) as usize;
+        let length = length.min(MAX_NAME_TABLE);
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        let mut table = vec![0u8; length];
+        file.read_exact(&mut table).ok()?;
+        return family_from_name_table(&table);
+    }
+    None
+}
+
+/// UTF-16BE string used by Windows and Unicode name records.
+fn decode_utf16_be(bytes: &[u8]) -> Option<String> {
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+        .collect();
+    String::from_utf16(&units).ok()
+}
+
+/// Family name from an sfnt `name` table.
+///
+/// Prefers the typographic family (name ID 16) over the legacy family (1),
+/// Windows Unicode records over Macintosh Roman ones, and English names over
+/// other languages.
+fn family_from_name_table(table: &[u8]) -> Option<String> {
+    let count = u16::from_be_bytes([*table.get(2)?, *table.get(3)?]) as usize;
+    let string_offset = u16::from_be_bytes([*table.get(4)?, *table.get(5)?]) as usize;
+    let mut best: Option<(u8, String)> = None;
+    for index in 0..count {
+        let start = 6 + index * 12;
+        let Some(record) = table.get(start..start + 12) else {
+            continue;
+        };
+        let platform = u16::from_be_bytes([record[0], record[1]]);
+        let language = u16::from_be_bytes([record[4], record[5]]);
+        let name_id = u16::from_be_bytes([record[6], record[7]]);
+        if name_id != 1 && name_id != 16 {
+            continue;
+        }
+        let length = u16::from_be_bytes([record[8], record[9]]) as usize;
+        let offset = u16::from_be_bytes([record[10], record[11]]) as usize;
+        let Some(bytes) = table.get(string_offset + offset..string_offset + offset + length) else {
+            continue;
+        };
+        let decoded = match platform {
+            0 | 3 => decode_utf16_be(bytes),
+            1 => Some(bytes.iter().map(|&byte| byte as char).collect()),
+            _ => None,
+        };
+        let Some(decoded) = decoded else {
+            continue;
+        };
+        let decoded = decoded.trim_matches('\0').trim();
+        if decoded.is_empty() {
+            continue;
+        }
+        let mut score = 0u8;
+        if name_id == 16 {
+            score += 4;
+        }
+        match platform {
+            3 => score += 2,
+            0 => score += 1,
+            _ => {}
+        }
+        if language == 0x0409 {
+            score += 1;
+        }
+        if best.as_ref().map_or(true, |(best_score, _)| score > *best_score) {
+            best = Some((score, decoded.to_string()));
+        }
+    }
+    best.map(|(_, name)| name)
 }
 
 // ---------------------------------------------------------------------------
@@ -1434,6 +2063,311 @@ mod tests {
         assert_eq!(normalize_catalog_key("  ABC ").unwrap(), "ABC");
         assert!(normalize_catalog_key("   ").is_err());
     }
+
+    // ---------------------------------------------------------------- fonts
+
+    fn font(family: &str, path: &str, source: FontSource) -> FontEntry {
+        FontEntry {
+            family: family.to_string(),
+            path: path.to_string(),
+            source,
+        }
+    }
+
+    #[test]
+    fn merge_fonts_prefers_user_fonts_and_sorts_by_family() {
+        let merged = merge_fonts(vec![
+            font("Zeta", "C:\\Windows\\Fonts\\zeta.ttf", FontSource::System),
+            font("alpha", "C:\\Windows\\Fonts\\alpha.ttf", FontSource::System),
+            font("Alpha", "C:\\Users\\me\\fonts\\alpha-1.ttf", FontSource::User),
+            font("Beta", "C:\\Windows\\Fonts\\beta.ttf", FontSource::System),
+        ]);
+        let families: Vec<&str> = merged.iter().map(|entry| entry.family.as_str()).collect();
+        assert_eq!(families, ["Alpha", "Beta", "Zeta"]);
+        assert_eq!(merged[0].source, FontSource::User, "user fonts shadow system ones");
+    }
+
+    #[test]
+    fn merge_fonts_caps_the_list() {
+        let fonts: Vec<FontEntry> = (0..MAX_FONTS + 20)
+            .map(|index| {
+                font(
+                    &format!("f{index:04}"),
+                    &format!("p{index}"),
+                    FontSource::System,
+                )
+            })
+            .collect();
+        assert_eq!(merge_fonts(fonts).len(), MAX_FONTS);
+    }
+
+    #[test]
+    fn font_file_names_are_sanitized() {
+        assert_eq!(sanitize_font_file_name("Arial.ttf").unwrap(), "Arial.ttf");
+        assert_eq!(sanitize_font_file_name(" Noto Sans.OTF ").unwrap(), "Noto Sans.OTF");
+        assert_eq!(sanitize_font_file_name("bad?name.ttc").unwrap(), "bad_name.ttc");
+        assert_eq!(sanitize_font_file_name("trailing.ttf. ").unwrap(), "trailing.ttf");
+        for rejected in [
+            "",
+            ".",
+            "..",
+            "font.exe",
+            "dir/font.ttf",
+            "..\\font.ttf",
+            "C:\\font.ttf",
+            ".hidden.ttf",
+        ] {
+            assert!(
+                sanitize_font_file_name(rejected).is_err(),
+                "{rejected:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn list_fonts_scans_both_dirs_and_creates_the_user_dir() {
+        let root = temp_dir("font-list");
+        let system = root.join("system");
+        let user = root.join("user");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join("Zeta.ttf"), b"x").unwrap();
+        std::fs::write(system.join("Dup.ttf"), b"x").unwrap();
+        std::fs::write(system.join("readme.txt"), b"x").unwrap();
+
+        // The user dir does not exist yet: listing creates it.
+        let fonts = list_fonts_in(Some(&system), &user).unwrap();
+        assert!(user.is_dir());
+        assert_eq!(fonts.len(), 2, "only font files are listed");
+        assert_eq!(fonts[0].family, "Dup");
+        assert_eq!(fonts[1].family, "Zeta");
+
+        // A user font with the same family shadows the system one.
+        std::fs::write(user.join("dup.otf"), b"x").unwrap();
+        let fonts = list_fonts_in(Some(&system), &user).unwrap();
+        let dups: Vec<&FontEntry> = fonts
+            .iter()
+            .filter(|entry| entry.family.eq_ignore_ascii_case("dup"))
+            .collect();
+        assert_eq!(dups.len(), 1);
+        assert_eq!(dups[0].source, FontSource::User);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_and_delete_confine_fonts_to_the_user_dir() {
+        let root = temp_dir("fonts");
+        let user = root.join("user");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let source = outside.join("My Font.ttf");
+        std::fs::write(&source, b"fake font bytes").unwrap();
+
+        let imported = import_font_into(&user, &source).unwrap();
+        assert_eq!(imported.source, FontSource::User);
+        assert_eq!(imported.family, "My Font");
+        assert!(Path::new(&imported.path).starts_with(user.canonicalize().unwrap()));
+
+        // A second import with the same name gets a suffixed file.
+        let again = import_font_into(&user, &source).unwrap();
+        assert_ne!(again.path, imported.path);
+
+        // Deleting anything outside the user dir is refused.
+        let err = delete_font_in(&user, &source).unwrap_err();
+        assert!(err.contains("outside"), "{err}");
+        // Non-font files inside the dir are refused too.
+        let stray = user.join("notes.txt");
+        std::fs::write(&stray, b"x").unwrap();
+        assert!(delete_font_in(&user, &stray).is_err());
+        // The imported font can be deleted.
+        delete_font_in(&user, &PathBuf::from(&imported.path)).unwrap();
+        assert!(!Path::new(&imported.path).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn utf16be(text: &str) -> Vec<u8> {
+        text.encode_utf16()
+            .flat_map(|unit| unit.to_be_bytes())
+            .collect()
+    }
+
+    /// `name` table from (platform, language, name ID, encoding, string) records.
+    fn name_table(records: &[(u16, u16, u16, u16, &[u8])]) -> Vec<u8> {
+        let count = records.len() as u16;
+        let mut table = Vec::new();
+        table.extend_from_slice(&0u16.to_be_bytes()); // format
+        table.extend_from_slice(&count.to_be_bytes());
+        table.extend_from_slice(&(6 + 12 * count).to_be_bytes()); // string offset
+        let mut strings = Vec::new();
+        for (platform, language, name_id, encoding, text) in records {
+            table.extend_from_slice(&platform.to_be_bytes());
+            table.extend_from_slice(&encoding.to_be_bytes());
+            table.extend_from_slice(&language.to_be_bytes());
+            table.extend_from_slice(&name_id.to_be_bytes());
+            table.extend_from_slice(&(text.len() as u16).to_be_bytes());
+            table.extend_from_slice(&(strings.len() as u16).to_be_bytes());
+            strings.extend_from_slice(text);
+        }
+        table.extend_from_slice(&strings);
+        table
+    }
+
+    #[test]
+    fn family_name_prefers_the_typographic_windows_record() {
+        let mac = b"MacFamily".as_slice();
+        let legacy = utf16be("Legacy Family");
+        let typographic = utf16be("Typographic");
+        let table = name_table(&[
+            (1, 0, 1, 0, mac),
+            (3, 0x0409, 1, 1, &legacy),
+            (3, 0x0409, 16, 1, &typographic),
+        ]);
+        assert_eq!(family_from_name_table(&table).as_deref(), Some("Typographic"));
+
+        // Without the typographic record the Windows legacy family wins over Mac.
+        let table = name_table(&[(1, 0, 1, 0, mac), (3, 0x0409, 1, 1, &legacy)]);
+        assert_eq!(family_from_name_table(&table).as_deref(), Some("Legacy Family"));
+
+        // Malformed tables are ignored.
+        assert_eq!(family_from_name_table(&[]), None);
+        assert_eq!(family_from_name_table(&[0, 0]), None);
+    }
+
+    // --------------------------------------------------- device settings
+
+    #[test]
+    fn device_commands_match_the_protocol_table() {
+        let plan = |action: DeviceAction| device_command(&action).unwrap();
+        assert_eq!(
+            plan(DeviceAction::Calibrate),
+            DeviceCommand {
+                opcode: 0x8e,
+                payload: vec![1],
+                expected: 0x8f,
+            }
+        );
+        assert_eq!(plan(DeviceAction::PaperInfo).expected, 0x69);
+        assert_eq!(plan(DeviceAction::Usage).expected, 0x19);
+        assert_eq!(
+            plan(DeviceAction::AutoShutdown { value: 3 }),
+            DeviceCommand {
+                opcode: 0x27,
+                payload: vec![3],
+                expected: 0x37,
+            }
+        );
+        assert_eq!(
+            plan(DeviceAction::Volume { value: 2 }),
+            DeviceCommand {
+                opcode: 0x2e,
+                payload: vec![2],
+                expected: 0x3e,
+            }
+        );
+        assert_eq!(plan(DeviceAction::TestPage).expected, 0x6a);
+        assert_eq!(
+            plan(DeviceAction::Firmware),
+            DeviceCommand {
+                opcode: 0x40,
+                payload: vec![0x09],
+                expected: 0x49,
+            }
+        );
+        assert_eq!(
+            plan(DeviceAction::Serial),
+            DeviceCommand {
+                opcode: 0x40,
+                payload: vec![0x0b],
+                expected: 0x4b,
+            }
+        );
+        // Auto-shutdown only accepts the documented 1-4 range.
+        assert!(device_command(&DeviceAction::AutoShutdown { value: 0 }).is_err());
+        assert!(device_command(&DeviceAction::AutoShutdown { value: 5 }).is_err());
+    }
+
+    #[test]
+    fn paper_info_parses_geometry() {
+        let mut data = Vec::new();
+        data.extend_from_slice(&20u16.to_be_bytes()); // gap px
+        data.extend_from_slice(&160u16.to_be_bytes()); // height px
+        data.push(1); // paper type
+        data.extend_from_slice(&20u16.to_be_bytes()); // gap 2.0 mm
+        data.extend_from_slice(&220u16.to_be_bytes()); // height 22.0 mm
+        data.extend_from_slice(&120u16.to_be_bytes()); // width px
+        data.extend_from_slice(&120u16.to_be_bytes()); // width 12.0 mm
+        data.push(0); // direction
+        data.extend_from_slice(&4u16.to_be_bytes()); // tail px
+        data.extend_from_slice(&4u16.to_be_bytes()); // tail 0.4 mm
+        let values = paper_info_values(&data);
+        assert_eq!(values.get("gap_mm").map(String::as_str), Some("2.0"));
+        assert_eq!(values.get("height_mm").map(String::as_str), Some("22.0"));
+        assert_eq!(values.get("width_mm").map(String::as_str), Some("12.0"));
+        assert_eq!(values.get("paper_type").map(String::as_str), Some("1"));
+        assert_eq!(values.get("direction").map(String::as_str), Some("0"));
+
+        // Short payloads expose only the fields that are present.
+        let short = paper_info_values(&[0, 1, 0, 2]);
+        assert_eq!(short.get("height_px").map(String::as_str), Some("2"));
+        assert_eq!(short.get("width_mm"), None);
+    }
+
+    #[test]
+    fn device_values_parse_usage_firmware_serial_and_ack() {
+        let usage = device_values(&DeviceAction::Usage, &[0, 0, 0, 5, 0, 0, 1, 2]);
+        assert_eq!(usage.get("inner").map(String::as_str), Some("5"));
+        assert_eq!(usage.get("outer").map(String::as_str), Some("258"));
+
+        let firmware = device_values(&DeviceAction::Firmware, &[4, 1]);
+        assert_eq!(firmware.get("firmware").map(String::as_str), Some("4.1"));
+        assert_eq!(firmware.get("firmware_hex").map(String::as_str), Some("04 01"));
+
+        let serial = device_values(&DeviceAction::Serial, b"AB12CD34EF");
+        assert_eq!(serial.get("serial").map(String::as_str), Some("AB12CD34EF"));
+        // Fewer than 8 bytes are shown as hex of the first 4.
+        let short = device_values(&DeviceAction::Serial, &[0x41, 0x42, 0x00, 0xff, 0x01]);
+        assert_eq!(short.get("serial").map(String::as_str), Some("414200FF"));
+
+        let accepted = device_values(&DeviceAction::Calibrate, &[0x01]);
+        assert_eq!(accepted.get("accepted").map(String::as_str), Some("true"));
+        let rejected = device_values(&DeviceAction::Calibrate, &[0x00]);
+        assert_eq!(rejected.get("accepted").map(String::as_str), Some("false"));
+        // An empty simple response counts as success.
+        let empty = device_values(&DeviceAction::TestPage, &[]);
+        assert_eq!(empty.get("accepted").map(String::as_str), Some("true"));
+    }
+
+    #[tokio::test]
+    async fn device_settings_requires_a_connection() {
+        let state = PrinterState::default();
+        let err = device_settings_in(&state, DeviceAction::Firmware)
+            .await
+            .unwrap_err();
+        assert_eq!(err, "not connected");
+    }
+
+    #[tokio::test]
+    async fn device_info_reads_the_printer_info_response() {
+        use niimbot_transport::MockTransport;
+        let mut session = PrinterSession::new(MockTransport::default_printer());
+        session.connect().await.unwrap();
+        let mut connected = ConnectedPrinter {
+            session,
+            status: PrinterStatus {
+                address: "mock".to_string(),
+                name: None,
+                protocol_version: None,
+                max_send_size: None,
+                message: String::new(),
+            },
+        };
+        let result = run_device_command(&mut connected, &DeviceAction::Firmware)
+            .await
+            .unwrap();
+        assert!(result.responded);
+        assert_eq!(result.action, "firmware");
+        // The mock answers PrinterInfo with [type, 0].
+        assert_eq!(result.values.get("firmware").map(String::as_str), Some("9.0"));
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1446,6 +2380,7 @@ pub fn run() {
             print_label,
             print_batch,
             configure_printer,
+            device_settings,
             read_table,
             scan_printers,
             connect_printer,
@@ -1458,7 +2393,10 @@ pub fn run() {
             delete_label_size,
             query_official_label_size,
             list_templates,
-            read_template
+            read_template,
+            list_fonts,
+            import_font,
+            delete_font
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

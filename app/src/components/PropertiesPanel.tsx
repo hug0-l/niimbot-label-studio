@@ -1,10 +1,9 @@
-import { useState } from 'react';
 import type { LabelDocument, LabelElement } from '../types';
 import { BARCODE_SYMBOLOGIES, QR_EC_LEVELS } from '../document';
 import type { QrEc, TextAlign } from '../types';
-import { CUSTOM_FONT_ID, FONT_OPTIONS } from '../fonts';
 import { elementTypeKey, useT } from '../i18n';
 import { NumberInput } from './NumberInput';
+import { FontPicker } from './FontPicker';
 import type { ElementPatch } from './ElementNode';
 import {
   IconCopy,
@@ -38,8 +37,6 @@ export function PropertiesPanel({
   onPickImage,
 }: Props) {
   const t = useT();
-  // Which element is showing the custom font-path field while no path is set yet.
-  const [customFontFor, setCustomFontFor] = useState<string | null>(null);
 
   if (!element) {
     return (
@@ -58,12 +55,8 @@ export function PropertiesPanel({
   }
 
   const index = doc.elements.findIndex((e) => e.id === element.id);
-  const presetIds = FONT_OPTIONS.map((o) => o.id);
   const fontFamily = element.type === 'text' ? (element.font_family ?? '') : '';
   const fontPath = element.type === 'text' ? (element.font_path ?? '') : '';
-  const customFont = Boolean(fontPath) || customFontFor === element.id;
-  const extraFamily = !customFont && fontFamily && !presetIds.includes(fontFamily) ? fontFamily : null;
-  const fontSelectValue = customFont ? CUSTOM_FONT_ID : fontFamily;
 
   return (
     <div>
@@ -128,45 +121,12 @@ export function PropertiesPanel({
               suffix="mm"
               onChange={(v) => onChange(element.id, { font_size_mm: v })}
             />
-            <label className="field">
-              <span className="label">{t('props.fontFamily')}</span>
-              <select
-                value={fontSelectValue}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  if (value === CUSTOM_FONT_ID) {
-                    setCustomFontFor(element.id);
-                    return;
-                  }
-                  setCustomFontFor(null);
-                  onChange(element.id, { font_family: value, font_path: '' });
-                }}
-              >
-                {FONT_OPTIONS.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {t(option.labelKey)}
-                  </option>
-                ))}
-                {extraFamily && <option value={extraFamily}>{extraFamily}</option>}
-                <option value={CUSTOM_FONT_ID}>{t('font.custom')}</option>
-              </select>
-            </label>
-            {customFont && (
-              <>
-                <label className="field">
-                  <span className="label">{t('props.fontPath')}</span>
-                  <input
-                    type="text"
-                    value={fontPath}
-                    placeholder="C:\Windows\Fonts\msjh.ttc"
-                    onChange={(e) => onChange(element.id, { font_path: e.target.value })}
-                  />
-                </label>
-                <p className="hint" style={{ marginTop: 0 }}>
-                  {t('props.fontPathHint')}
-                </p>
-              </>
-            )}
+            <FontPicker
+              key={element.id}
+              family={fontFamily}
+              path={fontPath}
+              onChange={(patch) => onChange(element.id, patch)}
+            />
             <div className="field">
               <span className="label">{t('props.align')}</span>
               <div className="seg">

@@ -2189,6 +2189,7 @@ dependencies = [
  "datamatrix",
  "fontdue",
  "image",
+ "niimbot-protocol",
  "qrcode",
  "serde",
  "serde_json",

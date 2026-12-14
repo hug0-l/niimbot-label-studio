@@ -929,6 +929,41 @@ button.printer-chip:hover {
   line-height: 1.5;
 }
 
+/* --------------------------------------------------- device settings modal */
+
+.device-modal {
+  width: min(520px, 94vw);
+}
+
+.device-settings-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.device-settings-row .field {
+  flex: 1;
+  margin-bottom: 0;
+}
+
+.device-settings-row .btn {
+  flex: none;
+}
+
+.device-result {
+  display: block;
+  margin-top: 10px;
+}
+
+.device-raw {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  word-break: break-all;
+}
+
 /* --------------------------------------------------------------- layers */
 
 .layers-panel {
