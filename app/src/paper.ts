@@ -32,6 +32,29 @@ export function sanitizePaperForm(value: unknown): PaperForm {
   return isPaperForm(value) ? value : DEFAULT_PAPER_FORM;
 }
 
+/**
+ * How the editor preview draws a paper form.
+ * `background` fills the label area; `blackMark` adds the mark strip under it.
+ * The exported PNG never includes these decorations.
+ */
+export interface PaperPreview {
+  background: 'white' | 'checkerboard';
+  blackMark: boolean;
+}
+
+/** Preview decoration for a paper form (gap and continuous look the same). */
+export function paperPreview(form: PaperForm): PaperPreview {
+  switch (form) {
+    case 'transparent':
+      return { background: 'checkerboard', blackMark: false };
+    case 'black':
+      return { background: 'white', blackMark: true };
+    case 'gap':
+    case 'continuous':
+      return { background: 'white', blackMark: false };
+  }
+}
+
 /** Common roll heights in mm, offered as presets for every model. */
 export const PAPER_PRESET_HEIGHTS_MM = [22, 30, 40, 50, 75] as const;
 

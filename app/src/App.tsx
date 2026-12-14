@@ -38,6 +38,13 @@ import {
 import type { ProjectFile, ProjectMeta, ProjectUiState } from './project';
 import { readRoll, writeRoll } from './lib/roll';
 import type { RollSnapshot } from './lib/roll';
+import {
+  DEFAULT_SNAP_SETTINGS,
+  SNAP_STORAGE_KEY,
+  parseSnapSettings,
+  serializeSnapSettings,
+} from './snap';
+import type { SnapSettings } from './snap';
 import { resolveValues } from './lib/expression';
 import {
   applyModelDefaults,
@@ -95,6 +102,23 @@ function writeCalibration(factor: number): void {
     localStorage.setItem(CALIBRATION_KEY, String(factor));
   } catch {
     // Calibration is best-effort; storage may be unavailable in private mode.
+  }
+}
+
+/** Read the persisted snap toggle and grid size. */
+function readSnap(): SnapSettings {
+  try {
+    return parseSnapSettings(localStorage.getItem(SNAP_STORAGE_KEY));
+  } catch {
+    return DEFAULT_SNAP_SETTINGS;
+  }
+}
+
+function writeSnap(settings: SnapSettings): void {
+  try {
+    localStorage.setItem(SNAP_STORAGE_KEY, serializeSnapSettings(settings));
+  } catch {
+    // Snapping is best-effort; storage may be unavailable in private mode.
   }
 }
 
@@ -187,6 +211,7 @@ export default function App() {
   // Actual-size (1:1) zoom model and its display calibration factor.
   const [actualSize, setActualSize] = useState(false);
   const [calibration, setCalibration] = useState(readCalibration);
+  const [snap, setSnap] = useState<SnapSettings>(readSnap);
   const [projectMeta, setProjectMeta] = useState<ProjectMeta>(newProjectMeta);
   const [toast, setToast] = useState<Toast | null>(null);
   // True while the toast plays its exit animation, just before removal.
@@ -412,6 +437,11 @@ export default function App() {
   const updateCalibration = useCallback((factor: number) => {
     setCalibration(factor);
     writeCalibration(factor);
+  }, []);
+
+  const updateSnap = useCallback((next: SnapSettings) => {
+    setSnap(next);
+    writeSnap(next);
   }, []);
 
   /** Select a printer model; remembered across sessions in localStorage. */
@@ -1001,6 +1031,9 @@ export default function App() {
           zoom={zoom}
           actualSize={actualSize}
           calibration={calibration}
+          paperType={paperType}
+          snap={snap}
+          onSnapChange={updateSnap}
           onZoomChange={setZoom}
           onActualSizeChange={setActualSize}
           onCalibrationChange={updateCalibration}

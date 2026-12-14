@@ -8,6 +8,7 @@ import { useI18n } from '../i18n';
 import type { Lang, Translate } from '../i18n';
 import { useCodePreview } from '../hooks/useCodePreview';
 import { blankImageSrc, useHtmlImage } from '../hooks/useHtmlImage';
+import { snapClamp, snapRectToBounds } from '../snap';
 import {
   formatDateText,
   parseGraphPoints,
@@ -50,6 +51,11 @@ interface Props {
   element: LabelElement;
   values: Record<string, string>;
   locked?: boolean;
+  /** Grid in mm for move/resize snapping; 0 disables snapping. */
+  snapGridMm: number;
+  /** Label bounds in mm, so snapped elements stay on the label. */
+  labelWidthMm: number;
+  labelHeightMm: number;
   onSelect: (id: string, additive?: boolean) => void;
   onChange: (id: string, patch: ElementPatch) => void;
   onContextMenu: (x: number, y: number, id: string | null) => void;
@@ -66,6 +72,9 @@ export function ElementNode({
   element,
   values,
   locked = false,
+  snapGridMm,
+  labelWidthMm,
+  labelHeightMm,
   onSelect,
   onChange,
   onContextMenu,
@@ -73,6 +82,35 @@ export function ElementNode({
   const { t, lang } = useI18n();
   const w = element.w_mm * BASE_PX_PER_MM;
   const h = element.h_mm * BASE_PX_PER_MM;
+  const snapping = snapGridMm > 0;
+
+  /** Snap when enabled, otherwise keep the historical 0.1 mm rounding. */
+  const quantize = (value: number, min: number, max = Number.POSITIVE_INFINITY): number =>
+    snapping ? snapClamp(value, snapGridMm, min, max) : Math.max(min, round1(value));
+
+  // Live drag snapping: the node position is snapped in label space and
+  // clamped to the label, so every proxy-dragged node obeys the same grid.
+  const dragBoundFunc = snapping
+    ? function (this: Konva.Node, pos: Konva.Vector2d): Konva.Vector2d {
+        const parent = this.getParent();
+        if (!parent) return pos;
+        const absolute = parent.getAbsoluteTransform();
+        const local = absolute.copy().invert().point(pos);
+        const x = snapClamp(
+          local.x / BASE_PX_PER_MM,
+          snapGridMm,
+          0,
+          Math.max(0, labelWidthMm - element.w_mm),
+        );
+        const y = snapClamp(
+          local.y / BASE_PX_PER_MM,
+          snapGridMm,
+          0,
+          Math.max(0, labelHeightMm - element.h_mm),
+        );
+        return absolute.point({ x: x * BASE_PX_PER_MM, y: y * BASE_PX_PER_MM });
+      }
+    : undefined;
 
   const common = {
     id: element.id,
@@ -80,6 +118,7 @@ export function ElementNode({
     x: element.x_mm * BASE_PX_PER_MM,
     y: element.y_mm * BASE_PX_PER_MM,
     draggable: !locked,
+    dragBoundFunc,
     onMouseDown: (e: Konva.KonvaEventObject<MouseEvent>) =>
       onSelect(element.id, e.evt.shiftKey || e.evt.ctrlKey || e.evt.metaKey),
     onTap: () => onSelect(element.id),
@@ -93,8 +132,16 @@ export function ElementNode({
     },
     onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
       onChange(element.id, {
-        x_mm: Math.max(0, round1(e.target.x() / BASE_PX_PER_MM)),
-        y_mm: Math.max(0, round1(e.target.y() / BASE_PX_PER_MM)),
+        x_mm: quantize(
+          e.target.x() / BASE_PX_PER_MM,
+          0,
+          snapping ? Math.max(0, labelWidthMm - element.w_mm) : Number.POSITIVE_INFINITY,
+        ),
+        y_mm: quantize(
+          e.target.y() / BASE_PX_PER_MM,
+          0,
+          snapping ? Math.max(0, labelHeightMm - element.h_mm) : Number.POSITIVE_INFINITY,
+        ),
       });
     },
     onTransformEnd: (e: Konva.KonvaEventObject<Event>) => {
@@ -103,12 +150,25 @@ export function ElementNode({
       const sy = node.scaleY();
       node.scaleX(1);
       node.scaleY(1);
-      onChange(element.id, {
-        x_mm: Math.max(0, round1(node.x() / BASE_PX_PER_MM)),
-        y_mm: Math.max(0, round1(node.y() / BASE_PX_PER_MM)),
-        w_mm: Math.max(1, round1((node.width() * sx) / BASE_PX_PER_MM)),
-        h_mm: Math.max(1, round1((node.height() * sy) / BASE_PX_PER_MM)),
-      });
+      const xMm = node.x() / BASE_PX_PER_MM;
+      const yMm = node.y() / BASE_PX_PER_MM;
+      const wMm = (node.width() * sx) / BASE_PX_PER_MM;
+      const hMm = (node.height() * sy) / BASE_PX_PER_MM;
+      if (snapping) {
+        const rect = snapRectToBounds(
+          { x: xMm, y: yMm, w: wMm, h: hMm },
+          snapGridMm,
+          { width: labelWidthMm, height: labelHeightMm },
+        );
+        onChange(element.id, { x_mm: rect.x, y_mm: rect.y, w_mm: rect.w, h_mm: rect.h });
+      } else {
+        onChange(element.id, {
+          x_mm: Math.max(0, round1(xMm)),
+          y_mm: Math.max(0, round1(yMm)),
+          w_mm: Math.max(1, round1(wMm)),
+          h_mm: Math.max(1, round1(hMm)),
+        });
+      }
     },
   };
 

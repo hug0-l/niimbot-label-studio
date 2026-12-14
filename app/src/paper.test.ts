@@ -8,6 +8,7 @@ import {
   isPaperForm,
   matchesPreset,
   paperPresets,
+  paperPreview,
   presetFitsModel,
   sanitizePaperForm,
 } from './paper';
@@ -59,5 +60,12 @@ describe('paper helpers', () => {
       continuous: 3,
       transparent: 5,
     });
+  });
+
+  it('maps paper forms to the editor preview decoration', () => {
+    expect(paperPreview('gap')).toEqual({ background: 'white', blackMark: false });
+    expect(paperPreview('continuous')).toEqual({ background: 'white', blackMark: false });
+    expect(paperPreview('transparent')).toEqual({ background: 'checkerboard', blackMark: false });
+    expect(paperPreview('black')).toEqual({ background: 'white', blackMark: true });
   });
 });

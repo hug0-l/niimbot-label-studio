@@ -5,18 +5,18 @@ test('renames, hides, locks and reorders layers', async ({ page }) => {
   await gotoApp(page);
   await page.getByRole('tab', { name: 'Layers' }).click();
 
-  const rows = page.getByRole('option');
+  const rows = page.locator('#panel-layers').getByRole('option');
   await expect(rows).toHaveCount(3);
   // The list shows the topmost element first.
   await expect(rows.first()).toContainText('QR 3');
 
   // Rename: a real double-click on the name opens the inline editor.
-  const textRow = page.getByRole('option').filter({ hasText: 'Text 1' });
+  const textRow = rows.filter({ hasText: 'Text 1' });
   await textRow.getByText('Text 1').dblclick();
   const nameInput = page.getByRole('textbox', { name: 'Layer name' });
   await nameInput.fill('My Text');
   await nameInput.press('Enter');
-  const renamed = page.getByRole('option').filter({ hasText: 'My Text' });
+  const renamed = rows.filter({ hasText: 'My Text' });
   await expect(renamed).toBeVisible();
 
   // Hide and lock toggles add their badges (and flip the button labels).

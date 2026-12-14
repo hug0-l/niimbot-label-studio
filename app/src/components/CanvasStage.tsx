@@ -3,6 +3,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -14,6 +15,10 @@ import { MM_PER_INCH } from '../document';
 import { isElementHidden, isElementLocked } from '../editorState';
 import type { EditorStateMap } from '../editorState';
 import { useT } from '../i18n';
+import { paperPreview } from '../paper';
+import type { PaperForm } from '../paper';
+import { SNAP_GRID_OPTIONS_MM, snapRectToBounds } from '../snap';
+import type { SnapSettings } from '../snap';
 import { ElementNode } from './ElementNode';
 import type { ElementPatch } from './ElementNode';
 import { CalibrationDialog } from './CalibrationDialog';
@@ -34,6 +39,10 @@ interface Props {
   actualSize: boolean;
   /** Calibration multiplier for the actual-size model (1 = 96/25.4 px/mm). */
   calibration: number;
+  /** Paper form of the loaded roll; drives the editor-only preview decoration. */
+  paperType: PaperForm;
+  snap: SnapSettings;
+  onSnapChange: (snap: SnapSettings) => void;
   onZoomChange: (zoom: number) => void;
   onActualSizeChange: (actualSize: boolean) => void;
   onCalibrationChange: (factor: number) => void;
@@ -45,6 +54,25 @@ interface Props {
 
 const PAD = 64;
 const MAX_FIT = 40;
+/** Transformer padding in stage px; the bounding box is inset by this. */
+const TR_PADDING = 2;
+
+/** Checkerboard pattern for the transparent-paper preview (8 px squares). */
+function makeCheckerPattern(): HTMLCanvasElement {
+  const tile = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = tile;
+  canvas.height = tile;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, tile, tile);
+    ctx.fillStyle = '#d6dbe3';
+    ctx.fillRect(0, 0, tile / 2, tile / 2);
+    ctx.fillRect(tile / 2, tile / 2, tile / 2, tile / 2);
+  }
+  return canvas;
+}
 
 export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasStage(
   {
@@ -54,6 +82,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
     zoom,
     actualSize,
     calibration,
+    paperType,
+    snap,
+    onSnapChange,
     onZoomChange,
     onActualSizeChange,
     onCalibrationChange,
@@ -66,11 +97,17 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const groupRef = useRef<Konva.Group>(null);
+  const paperLayerRef = useRef<Konva.Layer>(null);
   const gridLayerRef = useRef<Konva.Layer>(null);
   const overlayLayerRef = useRef<Konva.Layer>(null);
   const trRef = useRef<Konva.Transformer>(null);
   const t = useT();
   const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const paper = paperPreview(paperType);
+  const checkerPattern = useMemo(
+    () => (paper.background === 'checkerboard' ? makeCheckerPattern() : null),
+    [paper.background],
+  );
 
   const [size, setSize] = useState({ w: 900, h: 600 });
 
@@ -133,9 +170,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
       exportPng: (dpi: number): string | null => {
         const stage = stageRef.current;
         const group = groupRef.current;
+        const paperLayer = paperLayerRef.current;
         const grid = gridLayerRef.current;
         const overlay = overlayLayerRef.current;
-        if (!stage || !group || !grid || !overlay) return null;
+        if (!stage || !group || !paperLayer || !grid || !overlay) return null;
 
         const saved = {
           x: group.x(),
@@ -150,6 +188,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         const W = Math.max(1, Math.round(doc.width_mm * targetPxPerMm));
         const H = Math.max(1, Math.round(doc.height_mm * targetPxPerMm));
 
+        // Editor-only chrome: paper preview, grid and transformer are never
+        // part of the exported label.
+        paperLayer.visible(false);
         grid.visible(false);
         overlay.visible(false);
         group.position({ x: 0, y: 0 });
@@ -175,6 +216,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
           url = null;
         } finally {
           bg.destroy();
+          paperLayer.visible(true);
           grid.visible(true);
           overlay.visible(true);
           group.position({ x: saved.x, y: saved.y });
@@ -214,7 +256,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
           }
         }}
       >
-        <Layer ref={gridLayerRef} listening={false}>
+        <Layer ref={paperLayerRef} listening={false}>
           <Rect
             x={ox}
             y={oy}
@@ -227,6 +269,31 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
             shadowOpacity={0.45}
             shadowOffsetY={8}
           />
+          {checkerPattern && (
+            <Rect
+              x={ox}
+              y={oy}
+              width={labelW}
+              height={labelH}
+              // Konva accepts a canvas; react-konva types only declare images.
+              fillPatternImage={checkerPattern as unknown as HTMLImageElement}
+              fillPatternRepeat="repeat"
+              cornerRadius={1}
+            />
+          )}
+          {paper.blackMark && (
+            <Rect
+              x={ox}
+              y={oy + labelH}
+              width={labelW}
+              height={Math.max(3, pxPerMm * 2)}
+              fill="#111827"
+              cornerRadius={1}
+            />
+          )}
+        </Layer>
+
+        <Layer ref={gridLayerRef} listening={false}>
           <Group clipX={ox} clipY={oy} clipWidth={labelW} clipHeight={labelH}>
             {vLines.map((mm) => {
               const major = Math.abs(mm % 5) < 0.001;
@@ -279,6 +346,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
                   element={el}
                   values={doc.values}
                   locked={isElementLocked(editorState, el.id)}
+                  snapGridMm={snap.enabled ? snap.gridMm : 0}
+                  labelWidthMm={doc.width_mm}
+                  labelHeightMm={doc.height_mm}
                   onSelect={onSelect}
                   onChange={onChangeElement}
                   onContextMenu={onContextMenu}
@@ -300,10 +370,32 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
             anchorFill="#14171d"
             anchorSize={8}
             anchorCornerRadius={2}
-            padding={2}
-            boundBoxFunc={(oldBox, newBox) =>
-              newBox.width < BASE_PX_PER_MM || newBox.height < BASE_PX_PER_MM ? oldBox : newBox
-            }
+            padding={TR_PADDING}
+            boundBoxFunc={(oldBox, newBox) => {
+              if (newBox.width < BASE_PX_PER_MM || newBox.height < BASE_PX_PER_MM) {
+                return oldBox;
+              }
+              if (!snap.enabled) return newBox;
+              // The transformer box is padded; snap the inner node rectangle
+              // in millimetres and map it back to stage coordinates.
+              const inner = {
+                x: (newBox.x + TR_PADDING - ox) / pxPerMm,
+                y: (newBox.y + TR_PADDING - oy) / pxPerMm,
+                w: (newBox.width - TR_PADDING * 2) / pxPerMm,
+                h: (newBox.height - TR_PADDING * 2) / pxPerMm,
+              };
+              const snapped = snapRectToBounds(inner, snap.gridMm, {
+                width: doc.width_mm,
+                height: doc.height_mm,
+              });
+              return {
+                ...newBox,
+                x: ox + snapped.x * pxPerMm - TR_PADDING,
+                y: oy + snapped.y * pxPerMm - TR_PADDING,
+                width: snapped.w * pxPerMm + TR_PADDING * 2,
+                height: snapped.h * pxPerMm + TR_PADDING * 2,
+              };
+            }}
           />
         </Layer>
       </Stage>
@@ -373,6 +465,27 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
             {t('canvas.calibrate')}
           </button>
         )}
+        <button
+          type="button"
+          className={snap.enabled ? 'zoom-fit active' : 'zoom-fit'}
+          aria-pressed={snap.enabled}
+          onClick={() => onSnapChange({ ...snap, enabled: !snap.enabled })}
+          title={t('canvas.snapHint')}
+        >
+          {t('canvas.snap')}
+        </button>
+        <select
+          className="zoom-grid"
+          aria-label={t('canvas.snapGridAria')}
+          value={snap.gridMm}
+          onChange={(e) => onSnapChange({ ...snap, gridMm: Number(e.target.value) })}
+        >
+          {SNAP_GRID_OPTIONS_MM.map((grid) => (
+            <option key={grid} value={grid}>
+              {grid} mm
+            </option>
+          ))}
+        </select>
         <span className="zoom-readout">
           {actualSize && zoom === 1 ? `${t('canvas.oneToOne')} · ` : ''}
           {Math.round(zoom * 100)}% · {pxPerMm.toFixed(1)} px/mm
