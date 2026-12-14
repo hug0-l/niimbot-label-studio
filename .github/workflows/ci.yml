@@ -30,3 +30,20 @@ jobs:
         run: python lab/mock_printer.py
       - name: batch dry run
         run: python lab/batch_print.py --values "CI-001,CI-002" --dpi 300 --dry-run --outdir "$env:RUNNER_TEMP\batch_out"
+
+  app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: install
+        working-directory: app
+        run: npm ci
+      - name: build (tsc + vite)
+        working-directory: app
+        run: npm run build
+
