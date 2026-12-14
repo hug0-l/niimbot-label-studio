@@ -1,5 +1,6 @@
 import { parseDocument, serializeDocument } from './document';
 import type { ElementEditorState, EditorStateMap } from './editorState';
+import { sanitizeModelId } from './printerProfile';
 import type { LabelDocument, LabelDocumentJson } from './types';
 
 /**
@@ -24,6 +25,8 @@ export interface ProjectUiState {
   selectedId: string | null;
   activeTab: ProjectTab;
   zoom: number;
+  /** Selected printer model id; absent in projects saved before it existed. */
+  modelId?: string;
 }
 
 export interface ProjectMeta {
@@ -76,7 +79,9 @@ function parseUi(raw: unknown, document: LabelDocument): ProjectUiState {
     : 'element';
   const zoomRaw = Number(o.zoom);
   const zoom = Number.isFinite(zoomRaw) ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomRaw)) : 1;
-  return { selectedId, activeTab, zoom };
+  // Older projects have no modelId; unknown ids fall back to the default model.
+  const modelId = sanitizeModelId(o.modelId);
+  return { selectedId, activeTab, zoom, modelId };
 }
 
 function parseMeta(raw: unknown): ProjectMeta {
@@ -158,6 +163,7 @@ export function buildProjectFile(
       selectedId,
       activeTab: PROJECT_TABS.includes(ui.activeTab) ? ui.activeTab : 'element',
       zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, ui.zoom)),
+      modelId: sanitizeModelId(ui.modelId),
     },
     meta: { name: meta.name, created: meta.created, modified: meta.modified },
   };

@@ -1548,3 +1548,93 @@ button.printer-chip:hover {
   width: 58px;
   padding: 5px 7px;
 }
+
+/* --------------------------------------------------------- printer model */
+
+.model-meta {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0;
+}
+
+.model-meta > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.model-meta dt {
+  color: var(--muted);
+}
+
+.model-meta dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.model-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.model-badge {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.model-badge.on {
+  background: rgba(52, 211, 153, 0.08);
+  border-color: rgba(52, 211, 153, 0.35);
+  color: var(--success);
+}
+
+.model-consumables {
+  margin: 0 0 8px;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.model-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.model-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.model-warning.error {
+  border-left-color: var(--danger);
+}
+
+.model-warning.warn {
+  border-left-color: var(--accent);
+}
+
+.model-warning.info {
+  border-left-color: #60a5fa;
+}
+
+.model-warning .small-btn {
+  flex: none;
+}

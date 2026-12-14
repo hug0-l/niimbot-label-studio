@@ -19,7 +19,7 @@ function sampleProject() {
   const project = buildProjectFile(
     doc,
     editorState,
-    { selectedId: ids[2], activeTab: 'layers', zoom: 1.75 },
+    { selectedId: ids[2], activeTab: 'layers', zoom: 1.75, modelId: '20' },
     {
       name: 'round-trip',
       created: '2026-01-01T00:00:00.000Z',
@@ -42,8 +42,28 @@ describe('project file', () => {
     expect(loaded.editorState[ids[0]]).toEqual({ name: 'Title', hidden: true });
     expect(loaded.editorState[ids[1]]).toEqual({ locked: true });
     expect(loaded.editorState[ids[2]]).toBeUndefined();
-    expect(loaded.ui).toEqual({ selectedId: ids[2], activeTab: 'layers', zoom: 1.75 });
+    expect(loaded.ui).toEqual({
+      selectedId: ids[2],
+      activeTab: 'layers',
+      zoom: 1.75,
+      modelId: '20',
+    });
     expect(loaded.meta).toEqual(project.meta);
+  });
+
+  it('defaults the printer model for old or invalid projects', () => {
+    const { project } = sampleProject();
+    const legacy = parseProjectFile({
+      ...project,
+      ui: { selectedId: null, activeTab: 'element', zoom: 1 },
+    });
+    expect(legacy.ui.modelId).toBe('10039');
+
+    const invalid = parseProjectFile({
+      ...project,
+      ui: { ...project.ui, modelId: 'not-a-model' },
+    });
+    expect(invalid.ui.modelId).toBe('10039');
   });
 
   it('never leaks editor-only state into the document', () => {
@@ -75,7 +95,12 @@ describe('project file', () => {
       ui: { selectedId: 'missing', activeTab: 'nope', zoom: 99 },
     });
     expect(loaded.editorState[ids[0]]).toEqual({ locked: true });
-    expect(loaded.ui).toEqual({ selectedId: null, activeTab: 'element', zoom: 4 });
+    expect(loaded.ui).toEqual({
+      selectedId: null,
+      activeTab: 'element',
+      zoom: 4,
+      modelId: '10039',
+    });
   });
 
   it('derives project file names', () => {

@@ -33,7 +33,14 @@ import {
   projectNameFromFile,
   serializeProjectFile,
 } from './project';
-import type { ProjectFile, ProjectMeta } from './project';
+import type { ProjectFile, ProjectMeta, ProjectUiState } from './project';
+import {
+  applyModelDefaults,
+  profileForModel,
+  readModelId,
+  sanitizeModelId,
+  writeModelId,
+} from './printerProfile';
 import { CanvasStage } from './components/CanvasStage';
 import type { CanvasStageHandle } from './components/CanvasStage';
 import type { ElementPatch } from './components/ElementNode';
@@ -172,10 +179,13 @@ export default function App() {
   const [dirty, setDirty] = useState(false);
   // Editor-only element metadata (name / hidden / locked), keyed by element id.
   const [editorState, setEditorState] = useState<EditorStateMap>({});
+  // Selected printer model profile; persisted in localStorage and the project file.
+  const [modelId, setModelId] = useState(readModelId);
   const stageRef = useRef<CanvasStageHandle>(null);
   const draftAskedRef = useRef(false);
 
   const selected = doc.elements.find((e) => e.id === selectedId) ?? null;
+  const model = profileForModel(modelId);
 
   useEffect(() => {
     if (!toast) return;
@@ -191,6 +201,16 @@ export default function App() {
     setDirty(true);
   }, []);
 
+  /** Restore the editor UI state carried by a project (or autosaved draft). */
+  const restoreUi = useCallback((ui: ProjectUiState) => {
+    setSelectedId(ui.selectedId);
+    setTab(ui.activeTab);
+    setZoom(ui.zoom);
+    const id = sanitizeModelId(ui.modelId);
+    setModelId(id);
+    writeModelId(id);
+  }, []);
+
   // Autosave the full project (document + editor state + ui) so a reload can
   // offer to restore it. Debounced; ui-only changes refresh the draft too.
   useEffect(() => {
@@ -201,13 +221,13 @@ export default function App() {
         buildProjectFile(
           doc,
           editorState,
-          { selectedId, activeTab: tab, zoom },
+          { selectedId, activeTab: tab, zoom, modelId },
           { ...projectMeta, modified },
         ),
       );
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [doc, editorState, selectedId, tab, zoom, projectMeta, dirty]);
+  }, [doc, editorState, selectedId, tab, zoom, modelId, projectMeta, dirty]);
 
   // Offer to restore a draft from a previous session, once.
   useEffect(() => {
@@ -230,9 +250,7 @@ export default function App() {
       const project = parseProjectFile(draft);
       setDoc(project.document);
       setEditorState(project.editorState);
-      setSelectedId(project.ui.selectedId);
-      setTab(project.ui.activeTab);
-      setZoom(project.ui.zoom);
+      restoreUi(project.ui);
       setProjectMeta(project.meta);
       setDirty(false);
     } catch {
@@ -255,7 +273,7 @@ export default function App() {
       }
     }
     // `doc` is the initial document on mount; the ref guard keeps this once-only.
-  }, [t]);
+  }, [t, restoreUi]);
 
   const selectElement = (id: string | null) => {
     setSelectedId(id);
@@ -302,6 +320,18 @@ export default function App() {
     setCalibration(factor);
     writeCalibration(factor);
   }, []);
+
+  /** Select a printer model; remembered across sessions in localStorage. */
+  const changeModel = useCallback((id: string) => {
+    const next = sanitizeModelId(id);
+    setModelId(next);
+    writeModelId(next);
+  }, []);
+
+  /** Apply the selected model's resolution and width limit to the document. */
+  const applyDefaults = useCallback(() => {
+    editDoc((d) => applyModelDefaults(d, profileForModel(modelId).spec));
+  }, [editDoc, modelId]);
 
   /** Move one element up/down in the stack (up = towards the front). */
   const moveLayer = useCallback((id: string, dir: 'up' | 'down') => {
@@ -430,9 +460,7 @@ export default function App() {
       const project = parseProjectFile(JSON.parse(file.text));
       setDoc(project.document);
       setEditorState(project.editorState);
-      setSelectedId(project.ui.selectedId);
-      setTab(project.ui.activeTab);
-      setZoom(project.ui.zoom);
+      restoreUi(project.ui);
       setProjectMeta({
         ...project.meta,
         name: project.meta.name || projectNameFromFile(file.name),
@@ -457,7 +485,7 @@ export default function App() {
     const project = buildProjectFile(
       doc,
       editorState,
-      { selectedId, activeTab: tab, zoom },
+      { selectedId, activeTab: tab, zoom, modelId },
       meta,
     );
     try {
@@ -763,6 +791,9 @@ export default function App() {
               <LabelSettings
                 doc={doc}
                 onChange={(patch) => editDoc((d) => ({ ...d, ...patch }))}
+                modelId={modelId}
+                onModelChange={changeModel}
+                onApplyModelDefaults={applyDefaults}
                 onTestBackend={() => void testBackend()}
                 backendBusy={backendBusy}
                 printer={printer}
@@ -791,6 +822,8 @@ export default function App() {
         </span>
         <span className="sep">·</span>
         <span>{doc.dpi} dpi</span>
+        <span className="sep">·</span>
+        <span>{model.displayName}</span>
         <span className="sep">·</span>
         <span>{t('footer.elements', { count: doc.elements.length })}</span>
         <span className="sep">·</span>
