@@ -33,7 +33,8 @@
 //! * `text` - real TrueType font (fontdue), `font_path` or a discovered system
 //!   font, horizontal alignment, multiline text.
 //! * `qr` - QR code with L/M/Q/H error correction.
-//! * `barcode` - code128, ean13, ean8, code39, itf.
+//! * `barcode` - code128, gs1_128, ean13, ean8, upce, code39, code93, itf,
+//!   itf14, codabar (pdf417 is declared but not encoded yet).
 //! * `datamatrix` - Data Matrix ECC 200.
 //! * `image` - PNG, fit into the box preserving aspect and thresholded.
 //!

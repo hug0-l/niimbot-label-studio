@@ -165,19 +165,40 @@ pub struct QrElement {
 }
 
 /// Supported 1D symbologies.
+///
+/// The canonical JSON names are the lowercase variant names (`gs1128`,
+/// `upce`, `code93`, `itf14`, ...); the GS1-style spellings (`gs1-128`,
+/// `gs1_128`, `upc-e`, `code-93`, `itf-14`) are accepted as aliases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Symbology {
     /// Code 128 (full ASCII).
     Code128,
+    /// GS1-128 (Code 128 with FNC1). Accepts GS1 AI notation such as
+    /// `(01)12345678901231(10)ABC`.
+    #[serde(rename = "gs1128", alias = "gs1-128", alias = "gs1_128")]
+    Gs1128,
     /// EAN-13 (12 or 13 digits).
     Ean13,
     /// EAN-8 (7 or 8 digits).
     Ean8,
+    /// UPC-E (6 digits, or 7/8 digits with the check digit).
+    #[serde(rename = "upce", alias = "upc-e")]
+    Upce,
     /// Code 39.
     Code39,
+    /// Code 93 (the C and K checksums are appended automatically).
+    #[serde(rename = "code93", alias = "code-93")]
+    Code93,
     /// Interleaved 2 of 5.
     Itf,
+    /// ITF-14 (13 or 14 digits; the GS1 check digit is verified or appended).
+    #[serde(rename = "itf14", alias = "itf-14")]
+    Itf14,
+    /// Codabar (start/stop A-D are added when missing).
+    Codabar,
+    /// PDF417. Declared for schema compatibility; not encoded yet.
+    Pdf417,
 }
 
 impl Symbology {
@@ -185,10 +206,16 @@ impl Symbology {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Code128 => "code128",
+            Self::Gs1128 => "gs1_128",
             Self::Ean13 => "ean13",
             Self::Ean8 => "ean8",
+            Self::Upce => "upce",
             Self::Code39 => "code39",
+            Self::Code93 => "code93",
             Self::Itf => "itf",
+            Self::Itf14 => "itf14",
+            Self::Codabar => "codabar",
+            Self::Pdf417 => "pdf417",
         }
     }
 }

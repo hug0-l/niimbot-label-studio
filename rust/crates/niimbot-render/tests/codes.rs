@@ -146,6 +146,104 @@ fn datamatrix_has_solid_l_border_and_clock_track() {
     assert!(dark > 0 && light > 0, "top clock track must alternate");
 }
 
+/// Render one barcode in a 40x10 mm box and check it draws full-height bars
+/// starting at the box origin.
+fn assert_barcode_renders(sym: &str, data: &str) {
+    let json = format!(
+        r#"{{"width_mm": 40, "height_mm": 10, "dpi": 300, "elements": [
+             {{"type": "barcode", "x_mm": 1, "y_mm": 1, "w_mm": 38, "h_mm": 6,
+               "sym": "{sym}", "data": "{data}"}}
+           ]}}"#
+    );
+    let rendered = render_json(&json);
+    assert!(rendered.ink_count() > 0, "{sym} drew nothing");
+    let (x0, y0, x1, y1) = ink_bbox(&rendered);
+    assert_eq!((x0, y0), (12, 12), "{sym} must start at the box origin");
+    assert!(x1 < 12 + 449, "{sym} must stay inside the box");
+    assert_eq!(y1, 12 + 71 - 1, "{sym} bars must fill the box height");
+}
+
+#[test]
+fn gs1_128_renders_ai_string() {
+    assert_barcode_renders("gs1_128", "(01)12345678901231(10)ABC");
+    // The GS1-style spelling is an alias of the same symbology.
+    assert_barcode_renders("gs1-128", "(01)12345678901231(10)ABC");
+}
+
+#[test]
+fn code93_renders_known_value() {
+    assert_barcode_renders("code93", "TEST93");
+    assert_barcode_renders("code-93", "TEST93");
+}
+
+#[test]
+fn upce_renders_known_value() {
+    assert_barcode_renders("upce", "04252614");
+    assert_barcode_renders("upc-e", "04252614");
+}
+
+#[test]
+fn codabar_renders_known_value() {
+    assert_barcode_renders("codabar", "A40156B");
+}
+
+#[test]
+fn itf14_renders_known_value() {
+    assert_barcode_renders("itf14", "12345678901231");
+    assert_barcode_renders("itf-14", "12345678901231");
+}
+
+#[test]
+fn pdf417_reports_unsupported() {
+    let doc = Document::from_json_str(
+        r#"{"width_mm": 20, "height_mm": 10, "elements": [
+             {"type": "barcode", "x_mm": 1, "y_mm": 1, "w_mm": 15, "h_mm": 5,
+              "sym": "pdf417", "data": "PDF417"}
+           ]}"#,
+    )
+    .unwrap();
+    match niimbot_render::render(&doc) {
+        Err(RenderError::Element {
+            index,
+            kind,
+            message,
+        }) => {
+            assert_eq!(index, 0);
+            assert_eq!(kind, "barcode");
+            assert!(message.contains("pdf417 not supported yet"), "{message}");
+        }
+        other => panic!("expected an element error, got {other:?}"),
+    }
+}
+
+#[test]
+fn upce_rejects_a_bad_check_digit() {
+    let doc = Document::from_json_str(
+        r#"{"width_mm": 20, "height_mm": 10, "elements": [
+             {"type": "barcode", "x_mm": 1, "y_mm": 1, "w_mm": 15, "h_mm": 5,
+              "sym": "upce", "data": "04252615"}
+           ]}"#,
+    )
+    .unwrap();
+    let err = niimbot_render::render(&doc).unwrap_err();
+    assert!(err.to_string().contains("upce"), "{err}");
+    assert!(err.to_string().contains("check digit"), "{err}");
+}
+
+#[test]
+fn empty_barcode_data_is_rejected() {
+    let doc = Document::from_json_str(
+        r#"{"width_mm": 20, "height_mm": 10, "elements": [
+             {"type": "barcode", "x_mm": 1, "y_mm": 1, "w_mm": 15, "h_mm": 5,
+              "sym": "code128", "data": ""}
+           ]}"#,
+    )
+    .unwrap();
+    let err = niimbot_render::render(&doc).unwrap_err();
+    assert!(err.to_string().contains("code128"), "{err}");
+    assert!(err.to_string().contains("must not be empty"), "{err}");
+}
+
 #[test]
 fn invalid_barcode_data_reports_the_element() {
     let doc = Document::from_json_str(

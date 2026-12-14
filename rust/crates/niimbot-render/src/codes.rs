@@ -2,7 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use barcoders::sym::{code128::Code128, code39::Code39, ean13::EAN13, ean8::EAN8, tf::TF};
+use barcoders::sym::{
+    codabar::Codabar,
+    code128::Code128,
+    code39::Code39,
+    code93::Code93,
+    ean13::{EAN13, ENCODINGS},
+    ean8::EAN8,
+    tf::TF,
+};
 use datamatrix::{DataMatrix, SymbolList};
 use qrcode::{Color, EcLevel as QrEcLevel, QrCode};
 
@@ -91,8 +99,266 @@ pub(crate) fn draw_qr(
     Ok(())
 }
 
+/// One item of a GS1-128 payload: the FNC1 separator or a data character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gs1Item {
+    Fnc1,
+    Ch(char),
+}
+
+/// Parse GS1 data into Code 128 payload items (FNC1 + AI/value characters).
+///
+/// Human-readable element strings such as `(01)12345678901231(10)ABC` are
+/// split into `(AI, value)` pairs: the parentheses are dropped and an FNC1
+/// separator is inserted before every AI after the first. Data without
+/// parentheses is treated as already-encoded AI data: a leading FNC1 is added
+/// and ASCII GS (`\u{1d}`) is taken as the FNC1 separator.
+fn gs1_items(data: &str) -> Result<Vec<Gs1Item>, String> {
+    let mut items = vec![Gs1Item::Fnc1];
+    if data.contains('(') {
+        let mut rest = data;
+        let mut first = true;
+        while !rest.is_empty() {
+            let after_open = rest
+                .strip_prefix('(')
+                .ok_or_else(|| format!("expected '(' at {rest:?}"))?;
+            let close = after_open
+                .find(')')
+                .ok_or_else(|| format!("unclosed application identifier in {rest:?}"))?;
+            let ai = &after_open[..close];
+            if ai.is_empty() || !ai.chars().all(|c| c.is_ascii_digit()) {
+                return Err(format!("application identifier {ai:?} must be digits"));
+            }
+            let after = &after_open[close + 1..];
+            let end = after.find('(').unwrap_or(after.len());
+            let value = &after[..end];
+            if value.is_empty() {
+                return Err(format!("application identifier ({ai}) has no value"));
+            }
+            if !first {
+                items.push(Gs1Item::Fnc1);
+            }
+            first = false;
+            items.extend(ai.chars().chain(value.chars()).map(Gs1Item::Ch));
+            rest = &after[end..];
+        }
+    } else {
+        for c in data.chars() {
+            items.push(if c == '\u{1d}' {
+                Gs1Item::Fnc1
+            } else {
+                Gs1Item::Ch(c)
+            });
+        }
+    }
+    Ok(items)
+}
+
+/// Build the barcoders Code 128 input for GS1 items, auto-selecting sets B/C.
+///
+/// barcoders uses Unicode selectors: `Ɓ` (U+0181) = set B, `Ć` (U+0106) =
+/// set C, `Ź` (U+0179) = FNC1. Set C packs digit pairs, set B carries
+/// everything else; the encoder switches only on even digit boundaries.
+fn gs1_code128(items: &[Gs1Item]) -> String {
+    let first_run = items
+        .iter()
+        .skip_while(|item| matches!(item, Gs1Item::Fnc1))
+        .take_while(|item| matches!(item, Gs1Item::Ch(c) if c.is_ascii_digit()))
+        .count();
+    let mut set_c = first_run >= 4;
+    let mut out = String::new();
+    out.push(if set_c { 'Ć' } else { 'Ɓ' });
+    let mut i = 0;
+    while i < items.len() {
+        let Gs1Item::Ch(c) = items[i] else {
+            out.push('Ź');
+            i += 1;
+            continue;
+        };
+        let run = items[i..]
+            .iter()
+            .take_while(|item| matches!(item, Gs1Item::Ch(d) if d.is_ascii_digit()))
+            .count();
+        if set_c {
+            if run >= 2 {
+                // Set C encodes digits in pairs.
+                for _ in 0..run / 2 {
+                    if let (Gs1Item::Ch(a), Gs1Item::Ch(b)) = (items[i], items[i + 1]) {
+                        out.push(a);
+                        out.push(b);
+                    }
+                    i += 2;
+                }
+            } else {
+                out.push('Ɓ');
+                set_c = false;
+            }
+        } else if run >= 4 {
+            out.push('Ć');
+            set_c = true;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// GS1 modulo-10 check digit: weights 3,1 from the rightmost digit.
+fn gs1_check_digit(digits: &[u8]) -> u8 {
+    let sum: u32 = digits
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(i, &d)| u32::from(d) * if i % 2 == 0 { 3 } else { 1 })
+        .sum();
+    ((10 - sum % 10) % 10) as u8
+}
+
+/// UPC-E parity by check digit: `true` selects the even/B encoding.
+///
+/// Rows are check digits 0-9 for number system 0; number system 1 uses the
+/// complement.
+const UPCE_PARITY: [[bool; 6]; 10] = [
+    [true, true, true, false, false, false],
+    [true, true, false, true, false, false],
+    [true, true, false, false, true, false],
+    [true, true, false, false, false, true],
+    [true, false, true, true, false, false],
+    [true, false, false, true, true, false],
+    [true, false, false, false, true, true],
+    [true, false, true, false, true, false],
+    [true, false, true, false, false, true],
+    [true, false, false, true, false, true],
+];
+
+/// Expand UPC-E (number system + 6 digits) to the 11-digit UPC-A body.
+fn upce_to_upca(ns: u8, payload: &[u8]) -> [u8; 11] {
+    let (d0, d1, d2, d3, d4, d5) = (
+        payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
+    );
+    let (manufacturer, product) = match d5 {
+        0..=2 => ([d0, d1, d5, 0, 0], [0, 0, d2, d3, d4]),
+        3 => ([d0, d1, d2, 0, 0], [0, 0, 0, d3, d4]),
+        4 => ([d0, d1, d2, d3, 0], [0, 0, 0, 0, d4]),
+        _ => ([d0, d1, d2, d3, d4], [0, 0, 0, 0, d5]),
+    };
+    let mut upca = [0u8; 11];
+    upca[0] = ns;
+    upca[1..6].copy_from_slice(&manufacturer);
+    upca[6..].copy_from_slice(&product);
+    upca
+}
+
+/// Encode UPC-E: 6 payload digits, or 7/8 digits with the check digit.
+fn encode_upce(index: usize, data: &str) -> Result<Vec<u8>, RenderError> {
+    let invalid = |message: String| {
+        RenderError::element(
+            index,
+            "barcode",
+            format!("cannot encode upce data {data:?}: {message}"),
+        )
+    };
+    if !data.chars().all(|c| c.is_ascii_digit()) {
+        return Err(invalid("upce requires digits".into()));
+    }
+    let digits: Vec<u8> = data.bytes().map(|b| b - b'0').collect();
+    let (ns, payload, check) = match digits.len() {
+        6 => (0, &digits[..6], None),
+        7 => (0, &digits[..6], Some(digits[6])),
+        8 => (digits[0], &digits[1..7], Some(digits[7])),
+        n => return Err(invalid(format!("upce requires 6, 7 or 8 digits, got {n}"))),
+    };
+    if ns > 1 {
+        return Err(invalid(format!(
+            "UPC-E number system must be 0 or 1, got {ns}"
+        )));
+    }
+    let expected = gs1_check_digit(&upce_to_upca(ns, payload));
+    if let Some(given) = check {
+        if given != expected {
+            return Err(invalid(format!(
+                "check digit {given} does not match computed {expected}"
+            )));
+        }
+    }
+    let mut bits = vec![1, 0, 1];
+    for (i, &digit) in payload.iter().enumerate() {
+        let mut even = UPCE_PARITY[usize::from(expected)][i];
+        if ns == 1 {
+            even = !even;
+        }
+        let side = if even { 1 } else { 0 };
+        bits.extend_from_slice(&ENCODINGS[side][usize::from(digit)]);
+    }
+    bits.extend_from_slice(&[0, 1, 0, 1, 0, 1]);
+    Ok(bits)
+}
+
+/// Encode ITF-14: 14 digits (check digit verified) or 13 (check appended).
+fn encode_itf14(index: usize, data: &str) -> Result<Vec<u8>, RenderError> {
+    let invalid = |message: String| {
+        RenderError::element(
+            index,
+            "barcode",
+            format!("cannot encode itf14 data {data:?}: {message}"),
+        )
+    };
+    if !data.chars().all(|c| c.is_ascii_digit()) {
+        return Err(invalid("itf14 requires digits".into()));
+    }
+    let mut digits: Vec<u8> = data.bytes().map(|b| b - b'0').collect();
+    match digits.len() {
+        13 => digits.push(gs1_check_digit(&digits)),
+        14 => {
+            let expected = gs1_check_digit(&digits[..13]);
+            if digits[13] != expected {
+                return Err(invalid(format!(
+                    "check digit {} does not match computed {expected}",
+                    digits[13]
+                )));
+            }
+        }
+        n => return Err(invalid(format!("itf14 requires 13 or 14 digits, got {n}"))),
+    }
+    let text: String = digits.iter().map(|&d| char::from(b'0' + d)).collect();
+    TF::interleaved(&text)
+        .map(|tf| tf.encode())
+        .map_err(|e| invalid(e.to_string()))
+}
+
+/// Encode Codabar, framing the data with 'A' when no start/stop is given.
+fn encode_codabar(index: usize, data: &str) -> Result<Vec<u8>, RenderError> {
+    let invalid = |message: String| {
+        RenderError::element(
+            index,
+            "barcode",
+            format!("cannot encode codabar data {data:?}: {message}"),
+        )
+    };
+    let frame = |c: char| matches!(c, 'A' | 'B' | 'C' | 'D');
+    let mut framed = String::with_capacity(data.len() + 2);
+    if !data.chars().next().is_some_and(frame) {
+        framed.push('A');
+    }
+    framed.push_str(data);
+    if !data.chars().last().is_some_and(frame) {
+        framed.push('A');
+    }
+    Codabar::new(&framed)
+        .map(|code| code.encode())
+        .map_err(|e| invalid(e.to_string()))
+}
+
 /// Encode a 1D barcode into its module bit string.
 fn encode_1d(index: usize, sym: Symbology, data: &str) -> Result<Vec<u8>, RenderError> {
+    if data.is_empty() {
+        return Err(RenderError::element(
+            index,
+            "barcode",
+            format!("{} data must not be empty", sym.as_str()),
+        ));
+    }
     let context = |e: barcoders::error::Error| {
         RenderError::element(
             index,
@@ -108,10 +374,31 @@ fn encode_1d(index: usize, sym: Symbology, data: &str) -> Result<Vec<u8>, Render
             let prepared = format!("\u{0181}{data}");
             Code128::new(&prepared).map_err(context)?.encode()
         }
+        Symbology::Gs1128 => {
+            let items = gs1_items(data).map_err(|e| {
+                RenderError::element(
+                    index,
+                    "barcode",
+                    format!("cannot encode gs1_128 data {data:?}: {e}"),
+                )
+            })?;
+            Code128::new(gs1_code128(&items)).map_err(context)?.encode()
+        }
         Symbology::Ean13 => EAN13::new(data).map_err(context)?.encode(),
         Symbology::Ean8 => EAN8::new(data).map_err(context)?.encode(),
+        Symbology::Upce => encode_upce(index, data)?,
         Symbology::Code39 => Code39::new(data).map_err(context)?.encode(),
+        Symbology::Code93 => Code93::new(data).map_err(context)?.encode(),
         Symbology::Itf => TF::interleaved(data).map_err(context)?.encode(),
+        Symbology::Itf14 => encode_itf14(index, data)?,
+        Symbology::Codabar => encode_codabar(index, data)?,
+        Symbology::Pdf417 => {
+            return Err(RenderError::element(
+                index,
+                "barcode",
+                "pdf417 not supported yet",
+            ))
+        }
     };
     Ok(bits)
 }
@@ -134,9 +421,6 @@ pub(crate) fn draw_barcode(
         dpi,
     )?;
     let data = resolve_placeholders(&element.data, values);
-    if data.is_empty() {
-        return Ok(());
-    }
     let bits = encode_1d(index, element.sym, &data)?;
     if bits.is_empty() {
         return Ok(());
@@ -199,4 +483,107 @@ pub(crate) fn draw_datamatrix(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn modules(sym: Symbology, data: &str) -> Result<Vec<u8>, RenderError> {
+        encode_1d(0, sym, data)
+    }
+
+    fn bit_string(bits: &[u8]) -> String {
+        bits.iter().map(|b| char::from(b'0' + b)).collect()
+    }
+
+    #[test]
+    fn gs1_ai_pairs_become_fnc1_separated_fields() {
+        let items = gs1_items("(01)12345678901231(10)ABC").unwrap();
+        assert_eq!(
+            gs1_code128(&items),
+            "ĆŹ0112345678901231Ź10ƁABC",
+            "start C, FNC1, digit pairs, FNC1, pair, switch B, letters"
+        );
+        // Parentheses are required to be balanced and the AI numeric.
+        assert!(gs1_items("(01)1234(10").is_err());
+        assert!(gs1_items("(AB)1234").is_err());
+        assert!(gs1_items("(01)").is_err());
+    }
+
+    #[test]
+    fn gs1_128_has_known_module_count() {
+        let bits = modules(Symbology::Gs1128, "(01)12345678901231(10)ABC").unwrap();
+        // Symbols: start C, FNC1, 8 digit pairs, FNC1, 1 pair, switch B,
+        // A, B, C, checksum = 17 * 11 modules, plus the 13-module stop.
+        assert_eq!(bits.len(), 200);
+        // Code 128 start C is 11010011100.
+        assert_eq!(bit_string(&bits[..11]), "11010011100");
+        // Raw AI data with a GS separator encodes to the same pattern.
+        let raw = modules(Symbology::Gs1128, "0112345678901231\u{1d}10ABC").unwrap();
+        assert_eq!(raw, bits);
+    }
+
+    #[test]
+    fn code93_known_value_has_91_modules() {
+        let bits = modules(Symbology::Code93, "TEST93").unwrap();
+        // guard + 6 data + C/K checksums + guard + terminator = 91.
+        assert_eq!(bits.len(), 91);
+        assert_eq!(bit_string(&bits[..9]), "101011110");
+        assert!(modules(Symbology::Code93, "lowercase").is_err());
+    }
+
+    #[test]
+    fn upce_known_value_encodes_51_modules() {
+        let bits = modules(Symbology::Upce, "04252614").unwrap();
+        // left guard 3 + 6 * 7 + right guard 6 = 51.
+        assert_eq!(bits.len(), 51);
+        assert_eq!(&bits[..3], &[1, 0, 1]);
+        assert_eq!(&bits[45..], &[0, 1, 0, 1, 0, 1]);
+        // 04252614 expands to UPC-A 042100005264: check digit 4.
+        assert_eq!(modules(Symbology::Upce, "425261").unwrap(), bits);
+        assert!(modules(Symbology::Upce, "04252615").is_err());
+        assert!(modules(Symbology::Upce, "14252614").is_err());
+        assert!(modules(Symbology::Upce, "0425261x").is_err());
+    }
+
+    #[test]
+    fn itf14_module_count_and_check_digit() {
+        let bits = modules(Symbology::Itf14, "12345678901231").unwrap();
+        // start 4 + 7 pairs * 18 + stop 4 = 134 modules.
+        assert_eq!(bits.len(), 134);
+        // A 13-digit value gets the GS1 check digit appended.
+        assert_eq!(modules(Symbology::Itf14, "1234567890123").unwrap(), bits);
+        assert!(modules(Symbology::Itf14, "12345678901230").is_err());
+        assert!(modules(Symbology::Itf14, "1234567890123x").is_err());
+    }
+
+    #[test]
+    fn codabar_matches_known_pattern_and_frames_data() {
+        assert_eq!(
+            bit_string(&modules(Symbology::Codabar, "A1234B").unwrap()),
+            "1011001001010101100101010010110110010101010110100101010010011"
+        );
+        assert_eq!(
+            modules(Symbology::Codabar, "1234").unwrap(),
+            modules(Symbology::Codabar, "A1234A").unwrap()
+        );
+        assert!(modules(Symbology::Codabar, "1234G").is_err());
+    }
+
+    #[test]
+    fn pdf417_is_rejected_clearly() {
+        let err = modules(Symbology::Pdf417, "anything").unwrap_err();
+        assert!(
+            err.to_string().contains("pdf417 not supported yet"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn empty_data_is_rejected_with_symbology() {
+        let err = modules(Symbology::Ean13, "").unwrap_err();
+        assert!(err.to_string().contains("ean13"), "{err}");
+        assert!(err.to_string().contains("must not be empty"), "{err}");
+    }
 }

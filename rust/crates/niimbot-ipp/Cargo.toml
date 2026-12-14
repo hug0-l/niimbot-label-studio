@@ -1,0 +1,27 @@
+[package]
+name = "niimbot-ipp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local IPP Everywhere server that exposes a NIIMBOT label printer as a normal OS printer"
+
+[[bin]]
+name = "niimbot-ippd"
+path = "src/bin/niimbot-ippd.rs"
+
+[dependencies]
+niimbot-render = { path = "../niimbot-render" }
+niimbot-transport = { path = "../niimbot-transport" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tokio = { version = "1", features = ["rt", "time"] }
+mdns-sd = { version = "0.23", optional = true }
+
+[features]
+default = ["mdns"]
+# mDNS/Bonjour advertisement of _ipp._tcp.
+mdns = ["dep:mdns-sd"]
+# BLE backend via niimbot-transport/ble.
+ble = ["niimbot-transport/ble"]
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

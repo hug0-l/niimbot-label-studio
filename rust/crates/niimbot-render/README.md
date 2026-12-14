@@ -44,9 +44,16 @@ Coordinates are millimetres with a top-left origin. `{key}` placeholders in
 |---|---|
 | `text` | `x_mm`, `y_mm`, `w_mm`, `h_mm` (alignment box, default 0), `text`, `font_size_mm`, `align` (`left`/`center`/`right`, default `left`), `font_path` (optional) |
 | `qr` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `data`, `ec` (`L`/`M`/`Q`/`H`, default `M`) |
-| `barcode` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `sym` (`code128`/`ean13`/`ean8`/`code39`/`itf`), `data` |
+| `barcode` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `sym`, `data` |
 | `datamatrix` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `data` |
 | `image` | `x_mm`, `y_mm`, `w_mm`, `h_mm`, `path` (PNG) |
+
+Barcode symbologies: `code128`, `gs1_128` (alias `gs1-128`), `ean13`,
+`ean8`, `upce` (alias `upc-e`), `code39`, `code93` (alias `code-93`), `itf`,
+`itf14` (alias `itf-14`), `codabar`. `pdf417` is accepted by the schema but
+not encoded yet (it returns an element error). GS1-128 accepts the
+human-readable AI form `(01)12345678901231(10)ABC` (parentheses dropped,
+FNC1 inserted between fields) or raw AI data with ASCII GS separators.
 
 Elements are drawn in array order (first = bottom). Unknown fields, unknown
 element types and unknown enum values are rejected with the serde error
@@ -123,6 +130,12 @@ If none is found, rendering fails with `NoFont` listing the searched paths.
   crate (the `barcode` crate named in the original spec is not published on
   crates.io). `code128` input is prefixed with the character-set-B selector
   that barcoders requires internally.
+* GS1-128 is Code 128 with FNC1 (barcoders encodes FNC1 as `Ź`); the
+  encoder auto-selects character set C for digit runs and B otherwise.
+* UPC-E (parity + check digit from the UPC-A expansion) and ITF-14 (GS1
+  check digit) are encoded locally on top of barcoders' EAN tables and
+  interleaved 2 of 5. Codabar data is framed with `A` start/stop when no
+  `A`-`D` framing is given. PDF417 is not implemented and reports an error.
 * The PNG preview is 8-bit grayscale; the 1-bit data lives in the packed
   `.bin` rows.
 * No rotation, margins, dithering or gray (V16) output yet - see
