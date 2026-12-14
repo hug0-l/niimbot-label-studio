@@ -3,7 +3,7 @@
 Rust port of the NIIMBOT printer protocol code used for interoperability
 research: frame codec, streaming reassembler, payload builders and a virtual
 printer. It mirrors the Python reference implementations in
-`analysis/niimbot_frame.py`, `lab/niimbot_lab.py` and `lab/mock_printer.py`.
+`analysis/niimbot_frame.py`, `analysis/lab/niimbot_lab.py` and `analysis/lab/mock_printer.py`.
 
 No BLE transport is included - this workspace is pure protocol logic.
 

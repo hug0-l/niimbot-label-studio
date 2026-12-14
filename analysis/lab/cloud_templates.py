@@ -31,7 +31,7 @@ HEADERS = {
     "niimbot-user-agent": "AppVersionName/999.0.0",
     "Content-Type": "application/json",
 }
-DEFAULT_OUT = Path(__file__).resolve().parent.parent / "app" / "templates" / "cloud"
+DEFAULT_OUT = Path(__file__).resolve().parent.parent.parent / "app" / "templates" / "cloud"
 
 
 def get(path: str) -> dict:
@@ -176,7 +176,7 @@ def main() -> None:
     sub.add_parser("categories", help="list template categories")
     pull_cmd = sub.add_parser("pull", help="one-off pull of public metadata")
     pull_cmd.add_argument("--out", type=Path,
-                          default=Path(__file__).resolve().parent.parent / "local" / "cloud")
+                          default=Path(__file__).resolve().parent.parent.parent / "local" / "cloud")
 
     for name in ("list", "download"):
         p = sub.add_parser(name, help=f"{name} templates")

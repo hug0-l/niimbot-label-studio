@@ -25,10 +25,10 @@ target/
 .venv/
 
 # generated batch output
-lab/batch_out/
-lab/demo_out/
-lab/demo_codes/
-lab/img_out/
+analysis/lab/batch_out/
+analysis/lab/demo_out/
+analysis/lab/demo_codes/
+analysis/lab/img_out/
 
 # local downloaded firmware / templates
 local/

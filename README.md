@@ -26,11 +26,17 @@ Connect. Print flow: PrintStart → PageStart → SetPageSize → bitmap rows
 
 ## Repository layout
 
+The focus is the design app; all reverse-engineering material lives under
+`analysis/`.
+
 ```
-analysis/      reports, frame codec, label renderer, extracted evidence scripts
-lab/           Python BLE packet lab, mock printer, batch label generator
-rust/          Rust workspace: niimbot-protocol, niimbot-mock, niimbot-render, niimbot-transport
-app/           Tauri v2 + React label editor (macOS / Windows)
+app/            Tauri v2 + React label editor (primary product)
+rust/           Rust workspace: protocol, mock, render, transport, CLI
+analysis/       all reverse-engineering material: reports, codec, renderer,
+                SDK/asset inventories, extracted evidence
+  tools/        standalone helper scripts (strings, offsets, disassembly)
+  lab/          Python packet lab, mock printer, batch generator, cloud pulls
+docs/           product and development docs
 ```
 
 ## Quick start
@@ -38,7 +44,7 @@ app/           Tauri v2 + React label editor (macOS / Windows)
 Python lab (bleak + pillow):
 
 ```powershell
-cd lab
+cd analysis/lab
 python -m pip install -r requirements.txt
 python mock_printer.py                 # offline round-trip
 python batch_print.py --values "A001" --dry-run
@@ -64,7 +70,7 @@ npm run dev
 
 - D11 Pro: 300 dpi, 142 dots (12 mm) printhead, Bluetooth only (BLE or SPP).
 - D11/D110-class 203 dpi printers: 384 dots (48 mm) printhead.
-- `lab/niimbot_lab.py --width` and `batch_print.py --dpi` select the geometry.
+- `analysis/lab/niimbot_lab.py --width` and `batch_print.py --dpi` select the geometry.
 
 ## Status
 

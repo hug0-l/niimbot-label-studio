@@ -14,7 +14,7 @@ Context: authorized interoperability research on the researcher's own printer
 | App 架構與雲端 | [app_architecture.md](app_architecture.md) | `extract_urls.py`, `endpoint_evidence.py` |
 | macOS/Windows 實作計畫 | [cross_platform_plan.md](cross_platform_plan.md) | — |
 | 專案決策 | [decisions.md](decisions.md) | — |
-| BLE 封包實驗 | [../lab/README.md](../lab/README.md) | [../lab/niimbot_lab.py](../lab/niimbot_lab.py) |
+| BLE 封包實驗 | [lab/README.md](lab/README.md) | [lab/niimbot_lab.py](lab/niimbot_lab.py) |
 
 ## 1. 通訊協議
 

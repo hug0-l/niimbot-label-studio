@@ -32,7 +32,7 @@ Offsets were located with `analysis/search.py`, `scan.py` and `ctx.py`; the exac
 | **missing** | nothing implemented |
 | **n/a** | not a feature of the official app according to the available evidence (not a gap on our side) |
 
-Path notation: `lab/` = Python packet lab, `rust/` = Rust workspace, `app/` = Tauri + React editor, `analysis/` = reports/reference code.
+Path notation: `analysis/lab/` = Python packet lab, `rust/` = Rust workspace, `app/` = Tauri + React editor, `analysis/` = reports/reference code.
 
 ### 0.3 What "local" means here
 
@@ -50,7 +50,7 @@ The print settings live in `niimbot_print_setting_plugin` (`print_setting_manage
 
 | # | Feature | Evidence | What it does | Our status |
 |---|---|---|---|---|
-| 1.1 | Bitmap print job | **D** `PRINT_START` 0x19bd36d, `END_PAGE_PRINT` 0x1926069, `END_PRINT` 0x192607f; **D** `pageStart` 0x1a38b0a, `pageEnd` 0x1a38a74, `endPrint` 0x1a081ad | PrintStart → PageStart → SetPageSize → rows → PageEnd → PrintEnd | **done** - `rust/crates/niimbot-transport/src/session.rs` (`print_job`), `rust/crates/niimbot-mock`, `lab/niimbot_lab.py`, `lab/mock_printer.py`. Note: the Tauri `print_label` command is still a stub (`app/src-tauri/src/lib.rs`) and the Print button is disabled |
+| 1.1 | Bitmap print job | **D** `PRINT_START` 0x19bd36d, `END_PAGE_PRINT` 0x1926069, `END_PRINT` 0x192607f; **D** `pageStart` 0x1a38b0a, `pageEnd` 0x1a38a74, `endPrint` 0x1a081ad | PrintStart → PageStart → SetPageSize → rows → PageEnd → PrintEnd | **done** - `rust/crates/niimbot-transport/src/session.rs` (`print_job`), `rust/crates/niimbot-mock`, `analysis/lab/niimbot_lab.py`, `analysis/lab/mock_printer.py`. Note: the Tauri `print_label` command is still a stub (`app/src-tauri/src/lib.rs`) and the Print button is disabled |
 | 1.2 | PrintStart payload variants (1/2/7/9 B) | **D** `PRINT_START` 0x19bd36d; public layout cross-ref in `analysis/protocol.md` §4.2 | Page count, page color, speed byte | **done** - `rust/crates/niimbot-protocol/src/payload.rs` (`print_start_payload`), `lab` |
 | 1.3 | SetPageSize variants | **D** `setPageSize` 0xe36073, `SendPageSizeBean` 0x1967913 | Rows / columns / copies; public docs list 2/4/6/9/13/45-byte variants | **partial** - `payload.rs` supports 2/4/6 only |
 | 1.4 | Density | **D** `PRINT_DENSITY` 0xd60f84, `SetDensity` 0x2432d2, `setDensity` 0x2df340, `GET_PRINTER_DENSITY_SUCCESS_HEAD` 0x194d004; **A** `printDensity` 0x153d29, `_printDensity` 0xba526 | Head energy; per-model range | **partial** - opcode `SET_DENSITY` in `rust/.../opcodes.rs`, Python lab `--density`; no session method, no UI, no mock |
@@ -68,7 +68,7 @@ The print settings live in `niimbot_print_setting_plugin` (`print_setting_manage
 | 1.16 | Pause / resume / cancel | **D** `PRINT_PAUSE` 0x19bd33a, `PRINT_CANCELING` 0x19bd30c, `PRINT_STATE_CANCEL` 0x19bd37a, `PRINT_STATE_PAUSE` 0x19bd3c7, `PRINT_STATE_PAUSE_ING` 0x19bd3f1, `PRINT_STATE_PAUSE_END` 0x19bd3da, `ALLOW_CANCEL_PRINT_JOB` 0x192604b, `CANCEL_PRINT_JOB` 0x193395f, `GET_CANCEL_PRINT_HEAD` 0x194cc2c, `COMMAND_PAUSE_PUSH` 0x193455c, `COMMAND_RESUME_PUSH` 0x1934582 | Stops/pauses a running job | **missing** - `PRINT_CANCEL` opcode defined only |
 | 1.17 | Test page | **D** `testPageMaxTime`; no dedicated test-print command string found | Prints a self-test label | **missing** |
 | 1.18 | Heartbeat | **D** `HeartBeatConstant` 0x1968d0e, `HeartbeatThread` 0x1968d4e, `HEART_BEAT_DATA_LENGTH_17/20/26/27`; **A** (protocol.md) | Keeps the link alive, carries status/battery | **done** - `PrinterSession::heartbeat`, mock |
-| 1.19 | Batch print (many templates/rows) | **A** `startBatchPrint` 0x12ac9e, `batchPrintTemplates` 0xbcea4, `getBatchPrintTemplate` 0x28d9c3, `checkBatchPrintSources` 0x1b3fca, `hotBatchPrint` 0x1251b4, `getUnVipBatchPrintCount` 0x216252 | Prints a list of templates/rows in one flow (some paths VIP-gated) | **partial** - `lab/batch_print.py` generates one label per value; no app batch UI |
+| 1.19 | Batch print (many templates/rows) | **A** `startBatchPrint` 0x12ac9e, `batchPrintTemplates` 0xbcea4, `getBatchPrintTemplate` 0x28d9c3, `checkBatchPrintSources` 0x1b3fca, `hotBatchPrint` 0x1251b4, `getUnVipBatchPrintCount` 0x216252 | Prints a list of templates/rows in one flow (some paths VIP-gated) | **partial** - `analysis/lab/batch_print.py` generates one label per value; no app batch UI |
 
 D11 Pro specifics from the catalog (**P**): 300 dpi, `maxPrintWidth` 15 mm, `maxPrintHeight` 200 mm, `printDirection` 90, `printMethodCode` 2 (centered), `isSupportCalibration` true, `rfidType` 1, `paperType` "5,1", consumables are thermal only (`printModeValue` 1), width fixed 12 mm (`widthSetStart=widthSetEnd=12`), density range 1-5 default 3, default label 30 x 12 mm.
 
@@ -158,7 +158,7 @@ The design document is `niimbot_template`'s `TemplateData` (mm JSON: `width`, `h
 | 5.16 | Other 2D codes (PDF417, DotCode, Aztec) | **C** Zint table: codeType 32 PDF417, 34 DotCode; Zint errors mention Aztec | Additional 2D symbologies | **partial** - app lists pdf417 in the barcode menu; Rust has none of these |
 | 5.17 | Template JSON model | **A** `template_data.dart`, `template_parse.dart`, `template_generate.dart`; bundled `商品模板.json`, `医药价签模板.json`, `c1_default_template_file.json` | Full design document with metadata, paging, profile, usedFonts | **partial** - our `LabelDocument` is a subset (`version,width,height,dpi,values,elements`); `app/src/templates.ts` imports a subset of NIIMBOT templates |
 | 5.18 | Templates gallery | **A** bundled `商品模板.json`, `医药价签模板.json`, `c1_default_template_file.json`, `data.json` | Pick a bundled/cloud template | **partial** - template open action exists; gallery is queued in `ROADMAP.md` |
-| 5.19 | Excel import / data source | **A** `excel_manager.dart` 0xecff6, `import_excel_helper.dart` 0xbbc04, `excel_bind_info.dart` 0x18a48b, `import_excel` 0x116d0e, `niimbot_calamine_excel_bindings_generated.dart` 0x11b859; **C** `libniimbot_calamine_excel.so`, `libkit.so` | Rows become values; elements bind to columns, one label per row | **partial** - `lab/batch_print.py --excel` (openpyxl, one column); no editor/rust import |
+| 5.19 | Excel import / data source | **A** `excel_manager.dart` 0xecff6, `import_excel_helper.dart` 0xbbc04, `excel_bind_info.dart` 0x18a48b, `import_excel` 0x116d0e, `niimbot_calamine_excel_bindings_generated.dart` 0x11b859; **C** `libniimbot_calamine_excel.so`, `libkit.so` | Rows become values; elements bind to columns, one label per row | **partial** - `analysis/lab/batch_print.py --excel` (openpyxl, one column); no editor/rust import |
 | 5.20 | PDF import | **A** `pdf_import_tracking.dart` 0x199f39, `pdf_import_session.dart`/`pdf_page_processor.dart`/`pdf_grid_layout.dart` (`label_design.md` §5.10); **C** Doxa in `libniimbot_canvas_image.so`, PDF.js assets | Renders PDF pages to label elements/images | **missing** |
 | 5.21 | Scene engine (form schemas, expressions, bindings) | **A** `package:niimbot_scene_engine/src/schema/schema.dart` 0x122555, `expression_lexer.dart` 0xe065f, `expression_catalog_resolver.dart` 0xf9f74, `schema_validator.dart` 0x139735, `scene_binding_resolver.dart`, `scene_compute_graph.dart` 0x14ba6f, `form_field_controls.dart` 0x10c188 | JSON-defined forms that fill templates from expressions/catalogs | **missing** |
 | 5.22 | Layout engine (Yoga flex, multi-grid, mirror) | **C** `liblego.so`, `libyogacore.so`; **A** `layout_forge` package, `parseLayoutToCanvasJson`, `mirror_generator`, `multi_grid_initial_service` (label_design §4) | Auto-layout of template areas, mirrors, multi-grid pages | **missing** |
@@ -172,13 +172,13 @@ The design document is `niimbot_template`'s `TemplateData` (mm JSON: `width`, `h
 
 | # | Feature | Evidence | What it does | Our status |
 |---|---|---|---|---|
-| 6.1 | BLE GATT | **D** `MyBluetoothGattCallback.onCharacteristicChanged(` 0xd5a51b, `mBluetoothGatt.writeCharacteristic() start ` 0xe01130, `setCharacteristicNotification` 0xe30b34, `BluetoothConnHelper` 0x196831d; **A** `connectBluetoothPrinter` 0x143d42, `discoverBluetoothPrinter` 0x25ccd8, `NiimbotBluetoothPrinter` 0xc72c3 | Primary wireless link (write-no-response + notify) | **done*** - `rust/.../ble.rs` (btleplug), `app/src-tauri` scan/connect/status, `lab/niimbot_lab.py` (bleak). *Real-device GATT validation pending (`ROADMAP.md` "Later"). |
+| 6.1 | BLE GATT | **D** `MyBluetoothGattCallback.onCharacteristicChanged(` 0xd5a51b, `mBluetoothGatt.writeCharacteristic() start ` 0xe01130, `setCharacteristicNotification` 0xe30b34, `BluetoothConnHelper` 0x196831d; **A** `connectBluetoothPrinter` 0x143d42, `discoverBluetoothPrinter` 0x25ccd8, `NiimbotBluetoothPrinter` 0xc72c3 | Primary wireless link (write-no-response + notify) | **done*** - `rust/.../ble.rs` (btleplug), `app/src-tauri` scan/connect/status, `analysis/lab/niimbot_lab.py` (bleak). *Real-device GATT validation pending (`ROADMAP.md` "Later"). |
 | 6.2 | Classic Bluetooth SPP | **D** `NiimbotSppPacket` 0x19681f5, SPP UUID `00001101-0000-1000-8000-00805F9B34FB` 0xc9c278, `LSPP` 0xcd8516, `spp_hint_tv` 0xe3cc33; `B3SPPrintTask.java` 0x192ddd7 | Serial-port-profile link for older models | **missing** |
 | 6.3 | Wi-Fi discovery (LAN) | **A** `discoverWIFIPrinter` 0x214774, `stopDiscoverWIFIPrinter` 0x2b348b, `foundWifiPrinter` 0x17d831, `handleFoundWifiPrinter` 0x20b271, `255.255.255.255` 0x11f5ac; **D** `UdpUtil` 0x196bc69, `udp Receiving...` 0xe4576e, `udp_data_report` 0xe45780, `udp_report_device_info` 0xe0e874, `DatagramSocket`, `MulticastSocket` | UDP broadcast discovery of Wi-Fi printers | **missing** - documented in `analysis/wifi_protocol.md` |
 | 6.4 | Wi-Fi print (TCP) | **A** `connectWifiPrinter` 0x27ed99, `wifiIPAddress`, `wifiPort` 0x2a3ea8, `SocketConnectionState` 0x1239b1; **D** `WifiSupport` 0x196bcc9 | TCP socket to printer IP:port | **missing** |
 | 6.5 | Wi-Fi provisioning | **D** `DeviceConfigureWifiActivity` 0xcbc28a, `DeviceWifiInfoActivity` 0xcbc720, `WifiConfigureParameter` 0x1967a88, `WifiModuleResult` 0x1967afd, `WifiPrinter` 0x1967b34; **A** `wifiIPAddress` 0x296868, `normalizePlatformSsid` (S) | Sends SSID/password to the printer over BLE | **missing** |
 | 6.6 | USB / serial | Only unrelated Android `UsbManager` string in **D** 0x1b72bb; no Dart USB/serial package or printer transport found | - | **n/a** - not a transport of this app version |
-| 6.7 | Mock transport | - | Offline testing | **done** - `rust/crates/niimbot-mock`, `lab/mock_printer.py` |
+| 6.7 | Mock transport | - | Offline testing | **done** - `rust/crates/niimbot-mock`, `analysis/lab/mock_printer.py` |
 
 ---
 
@@ -282,7 +282,7 @@ Supporting dumps produced earlier and kept in `analysis/`: `djar_consts.txt`, `d
 | Opcodes / payloads | `rust/crates/niimbot-protocol/src/opcodes.rs`, `payload.rs` |
 | Session / print job | `rust/crates/niimbot-transport/src/session.rs` |
 | BLE transport | `rust/crates/niimbot-transport/src/ble.rs` |
-| Mock printer | `rust/crates/niimbot-mock`, `lab/mock_printer.py` |
+| Mock printer | `rust/crates/niimbot-mock`, `analysis/lab/mock_printer.py` |
 | Renderer | `rust/crates/niimbot-render`, `analysis/label_render.py` |
 | Editor | `app/src`, `app/src-tauri/src/lib.rs` |
-| Python lab | `lab/niimbot_lab.py`, `lab/batch_print.py` |
+| Python lab | `analysis/lab/niimbot_lab.py`, `analysis/lab/batch_print.py` |

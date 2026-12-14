@@ -6,7 +6,7 @@ Updated: 2026-12-14
 
 - Protocol, label pipeline, app architecture, Wi-Fi and model analysis (`analysis/`)
 - Deep local-feature inventory with cloud features excluded (`analysis/local_features.md`)
-- Python packet lab: full local command set, mock printer, batch label generator (`lab/`)
+- Python packet lab: full local command set, mock printer, batch label generator (`analysis/lab/`)
 - Rust workspace: `niimbot-protocol`, `niimbot-mock`, `niimbot-render`,
   `niimbot-transport`, `niimbot-cli`
 - Desktop editor: mm canvas, elements, properties, values, layers (drag, hide,

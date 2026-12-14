@@ -25,7 +25,7 @@ Source: https://printers.niim.blue (repo https://github.com/MultiMote/niimbot-wi
 
 ## Not usable / out of scope
 
-- Cloud template *library browsing* is now covered by `lab/cloud_templates.py`
+- Cloud template *library browsing* is now covered by `analysis/lab/cloud_templates.py`
   (read-only, personal use; downloaded templates stay in the git-ignored
   `app/templates/`). The public endpoints need no account.
 - `getRfid` (remaining prints) - the response is encrypted and tied to the cloud;
