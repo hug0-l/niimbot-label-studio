@@ -7,12 +7,14 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use calamine::{open_workbook_auto, Data, Reader};
 use serde::Serialize;
 use tauri::State;
 use tokio::sync::Mutex;
 
+use niimbot_render::{render, Document, Rendered};
 use niimbot_transport::ble::{scan, BleError, BtleConfig, BtleTransport};
-use niimbot_transport::PrinterSession;
+use niimbot_transport::{PrintOptions, PrinterSession};
 
 /// How long a scan listens for advertisements before returning.
 const SCAN_DURATION: Duration = Duration::from_secs(5);
@@ -207,24 +209,253 @@ async fn printer_status(state: State<'_, PrinterState>) -> Result<Option<Printer
     Ok(Some(connected.status.clone()))
 }
 
-/// Print a label document.
+/// Render a label JSON document into packed 1-bit rows and the print width.
+fn prepare_label(json: &str) -> Result<(Rendered, u16), String> {
+    let document = Document::from_json_str(json).map_err(|err| err.to_string())?;
+    let rendered = render(&document).map_err(|err| err.to_string())?;
+    let width = u16::try_from(rendered.width_px).map_err(|_| {
+        format!(
+            "label is {} px wide, more than the printer protocol supports",
+            rendered.width_px
+        )
+    })?;
+    Ok((rendered, width))
+}
+
+/// Describe a finished print job.
+fn print_summary(rendered: &Rendered, copies: u8) -> String {
+    if copies > 1 {
+        format!(
+            "printed {} rows at {} px x{copies}",
+            rendered.height_px, rendered.width_px
+        )
+    } else {
+        format!(
+            "printed {} rows at {} px",
+            rendered.height_px, rendered.width_px
+        )
+    }
+}
+
+fn partial_results(messages: &[String]) -> String {
+    if messages.is_empty() {
+        "none".to_string()
+    } else {
+        messages.join("; ")
+    }
+}
+
+/// Print a single label document.
 ///
-/// Rendering to the printer is not wired yet: the command validates the
-/// document and reports whether a printer is connected. The frontend calls it
-/// from the Print button.
+/// The JSON is parsed and rendered to the printer bitmap first; the job is
+/// then sent over the connected printer session. Errors with `not connected`
+/// when no printer is connected.
 #[tauri::command]
 async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<String, String> {
-    if serde_json::from_str::<serde_json::Value>(&json).is_err() {
-        return Err("invalid label JSON".to_string());
+    let (rendered, width) = prepare_label(&json)?;
+
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    connected
+        .session
+        .print_job(&rendered.rows, width, &PrintOptions::default())
+        .await
+        .map_err(|err| format!("print failed: {err}"))?;
+    Ok(print_summary(&rendered, 1))
+}
+
+/// Print several label documents in order, `copies` times each (default 1).
+///
+/// Returns one message per label. A label that fails to parse or render is
+/// reported in place and does not stop the batch; the first printer failure
+/// stops it and the error keeps the partial results.
+#[tauri::command]
+async fn print_batch(
+    labels: Vec<String>,
+    copies: Option<u8>,
+    state: State<'_, PrinterState>,
+) -> Result<Vec<String>, String> {
+    if labels.is_empty() {
+        return Ok(Vec::new());
     }
-    let guard = state.printer.lock().await;
-    match guard.as_ref() {
-        Some(connected) => Ok(format!(
-            "rendering not wired yet (printer {} connected)",
-            connected.status.address
+    let copies = copies.unwrap_or(1).max(1);
+    // Rendering does not touch the printer: do it before taking the lock.
+    let prepared: Vec<Result<(Rendered, u16), String>> =
+        labels.iter().map(|json| prepare_label(json)).collect();
+
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+
+    let mut messages = Vec::with_capacity(labels.len());
+    for (index, label) in prepared.iter().enumerate() {
+        let (rendered, width) = match label {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                messages.push(format!("label {}: {err}", index + 1));
+                continue;
+            }
+        };
+        for copy in 0..copies {
+            if let Err(err) = connected
+                .session
+                .print_job(&rendered.rows, *width, &PrintOptions::default())
+                .await
+            {
+                return Err(format!(
+                    "label {} (copy {}/{}): {err}. Partial results: {}",
+                    index + 1,
+                    copy + 1,
+                    copies,
+                    partial_results(&messages)
+                ));
+            }
+        }
+        messages.push(print_summary(rendered, copies));
+    }
+    Ok(messages)
+}
+
+/// Upper bound on data rows returned by [`read_table`].
+const MAX_TABLE_ROWS: usize = 5000;
+
+/// A table read from a CSV, TSV or spreadsheet file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TableData {
+    /// Column names from the first non-empty row.
+    pub headers: Vec<String>,
+    /// Data rows (empty rows skipped), each padded to `headers.len()`.
+    pub rows: Vec<Vec<String>>,
+}
+
+/// Read a table from a `.csv`, `.tsv`, `.xlsx` or `.xls` file.
+///
+/// The first non-empty row is the header, fully empty rows are skipped and at
+/// most [`MAX_TABLE_ROWS`] data rows are returned.
+#[tauri::command]
+fn read_table(path: String) -> Result<TableData, String> {
+    read_table_file(Path::new(&path))
+}
+
+fn read_table_file(path: &Path) -> Result<TableData, String> {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "csv" => read_delimited(path, b','),
+        "tsv" => read_delimited(path, b'\t'),
+        "xlsx" | "xls" => read_spreadsheet(path),
+        "" => Err(format!(
+            "{}: no file extension; expected .csv, .tsv, .xlsx or .xls",
+            path.display()
         )),
-        None => Ok("not connected".to_string()),
+        other => Err(format!(
+            "{}: unsupported table format .{other}; expected .csv, .tsv, .xlsx or .xls",
+            path.display()
+        )),
     }
+}
+
+fn read_delimited(path: &Path, delimiter: u8) -> Result<TableData, String> {
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(delimiter)
+        .flexible(true)
+        .has_headers(false)
+        .from_path(path)
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+
+    let mut records = reader.records();
+    let headers = loop {
+        match records.next() {
+            None => {
+                return Err(format!(
+                    "{}: the table is empty (no header row)",
+                    path.display()
+                ))
+            }
+            Some(record) => {
+                let record = record.map_err(|err| format!("{}: {err}", path.display()))?;
+                let cells: Vec<String> = record.iter().map(table_cell).collect();
+                if !cells.iter().all(|cell| cell.is_empty()) {
+                    break header_cells(cells);
+                }
+            }
+        }
+    };
+
+    let mut rows = Vec::new();
+    for record in records {
+        if rows.len() == MAX_TABLE_ROWS {
+            break;
+        }
+        let record = record.map_err(|err| format!("{}: {err}", path.display()))?;
+        let cells: Vec<String> = record.iter().map(table_cell).collect();
+        if cells.iter().all(|cell| cell.is_empty()) {
+            continue;
+        }
+        rows.push(pad_row(cells, headers.len()));
+    }
+    Ok(TableData { headers, rows })
+}
+
+fn read_spreadsheet(path: &Path) -> Result<TableData, String> {
+    let mut workbook =
+        open_workbook_auto(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let range = workbook
+        .worksheet_range_at(0)
+        .ok_or_else(|| format!("{}: the workbook has no worksheet", path.display()))?
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+
+    let mut rows: Vec<Vec<String>> = range
+        .rows()
+        .map(|row| row.iter().map(cell_text).collect::<Vec<String>>())
+        .filter(|row: &Vec<String>| !row.iter().all(|cell| cell.is_empty()))
+        .collect();
+    if rows.is_empty() {
+        return Err(format!(
+            "{}: the table is empty (no header row)",
+            path.display()
+        ));
+    }
+    let headers = header_cells(rows.remove(0));
+    let rows = rows
+        .into_iter()
+        .take(MAX_TABLE_ROWS)
+        .map(|row| pad_row(row, headers.len()))
+        .collect();
+    Ok(TableData { headers, rows })
+}
+
+fn cell_text(cell: &Data) -> String {
+    match cell {
+        Data::String(text) => text.trim().to_string(),
+        Data::Empty => String::new(),
+        other => other.to_string().trim().to_string(),
+    }
+}
+
+fn table_cell(cell: &str) -> String {
+    cell.trim().trim_start_matches('\u{feff}').to_string()
+}
+
+/// Drop trailing empty header names, keeping at least one column.
+fn header_cells(mut cells: Vec<String>) -> Vec<String> {
+    while cells.len() > 1 && cells.last().is_some_and(|cell| cell.is_empty()) {
+        cells.pop();
+    }
+    cells
+}
+
+fn pad_row(mut row: Vec<String>, width: usize) -> Vec<String> {
+    if row.len() < width {
+        row.resize(width, String::new());
+    }
+    row
 }
 
 /// A template JSON file found under `app/templates/`.
@@ -363,9 +594,109 @@ mod tests {
         entries.sort_by(|a, b| a.path.cmp(&b.path));
 
         assert_eq!(entries.len(), 2, "only the two JSON files are listed");
-        assert!(entries.iter().any(|entry| entry.name == "a" && entry.size == 2));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.name == "a" && entry.size == 2));
         assert!(entries.iter().any(|entry| entry.name == "b"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "niimbot-table-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_table_reads_csv_with_header_and_skips_empty_rows() {
+        let dir = temp_dir("csv");
+        let path = dir.join("labels.csv");
+        std::fs::write(
+            &path,
+            "Name,Code,Note\nWidget A,123,hello\n,,,,\nWidget B,456,\"quoted, value\"\n",
+        )
+        .unwrap();
+
+        let table = read_table_file(&path).unwrap();
+        assert_eq!(table.headers, ["Name", "Code", "Note"]);
+        assert_eq!(table.rows.len(), 2);
+        assert_eq!(table.rows[0], ["Widget A", "123", "hello"]);
+        assert_eq!(table.rows[1], ["Widget B", "456", "quoted, value"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_table_reads_tsv_and_pads_short_rows() {
+        let dir = temp_dir("tsv");
+        let path = dir.join("labels.tsv");
+        std::fs::write(&path, "Name\tCode\tNote\nWidget\t42\n").unwrap();
+
+        let table = read_table_file(&path).unwrap();
+        assert_eq!(table.headers, ["Name", "Code", "Note"]);
+        assert_eq!(
+            table.rows,
+            [vec!["Widget".to_string(), "42".to_string(), String::new()]]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_table_caps_at_max_rows() {
+        let dir = temp_dir("cap");
+        let path = dir.join("many.csv");
+        let mut text = String::from("n\n");
+        for row in 1..=MAX_TABLE_ROWS + 5 {
+            text.push_str(&format!("{row}\n"));
+        }
+        std::fs::write(&path, text).unwrap();
+
+        let table = read_table_file(&path).unwrap();
+        assert_eq!(table.headers, ["n"]);
+        assert_eq!(table.rows.len(), MAX_TABLE_ROWS);
+        assert_eq!(table.rows[0], ["1"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_table_rejects_unsupported_extensions() {
+        let err = read_table_file(Path::new("labels.pdf")).unwrap_err();
+        assert!(err.contains("unsupported table format"), "{err}");
+    }
+
+    #[test]
+    fn read_table_reports_unreadable_files() {
+        let err = read_table_file(Path::new("does-not-exist.csv")).unwrap_err();
+        assert!(err.contains("does-not-exist.csv"), "{err}");
+    }
+
+    #[test]
+    fn prepare_label_renders_printer_rows() {
+        let json = r#"{
+            "version": 1, "width_mm": 12.0, "height_mm": 10.0, "dpi": 300,
+            "values": {"value": "NIIM-001"},
+            "elements": [
+                {"type": "qr", "x_mm": 1.2, "y_mm": 3.2, "w_mm": 9.6, "h_mm": 6.4,
+                 "data": "{value}", "ec": "M"}
+            ]
+        }"#;
+        let (rendered, width) = prepare_label(json).unwrap();
+        assert_eq!((rendered.width_px, rendered.height_px), (142, 118));
+        assert_eq!(width, 142);
+        assert_eq!(rendered.rows.len(), 118);
+        assert!(rendered.ink_count() > 0);
+    }
+
+    #[test]
+    fn prepare_label_reports_malformed_json() {
+        let err = prepare_label("{ not json").unwrap_err();
+        assert!(err.contains("JSON"), "{err}");
     }
 }
 
@@ -377,6 +708,8 @@ pub fn run() {
         .manage(PrinterState::default())
         .invoke_handler(tauri::generate_handler![
             print_label,
+            print_batch,
+            read_table,
             scan_printers,
             connect_printer,
             disconnect_printer,
