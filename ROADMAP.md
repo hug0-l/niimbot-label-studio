@@ -78,12 +78,16 @@ Updated: 2026-12-14
   label length from page size, and no hardware for end-to-end validation yet
   (mock transport tests only).
 
-## Explicitly out of scope: NIIMBOT cloud
+## Cloud policy
 
-Account/login, cloud templates/goods/shop, VIP, cloud OCR, OSS assets, MQTT
-sessions, cloud fonts, cloud firmware download, push/ads. The only sanctioned
-exception is the optional read-only label-size lookup in section 2, and only
-with the user's own token.
+- **Excluded**: telemetry, ads/push, account/login, cloud-dependent workflows,
+  MQTT sessions, cloud fonts, VIP.
+- **Allowed as one-off pulls** (explicitly sanctioned): public template
+  browsing (`industryTemplate/*`), official label-size lookup
+  (`getCloudTemplateByOneCode`), firmware file download (`fw.niim.blue`),
+  language packs.
+- No background connection and no telemetry: every network access is a single
+  user-initiated request.
 
 ## Later (needs hardware)
 
