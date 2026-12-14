@@ -3,5 +3,35 @@
   "identifier": "default",
   "description": "Default capability for the label editor window",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "fs:default",
+    {
+      "identifier": "fs:allow-read-text-file",
+      "allow": [
+        { "path": "$HOME/*" },
+        { "path": "$HOME/**/*" },
+        { "path": "$DOCUMENT/*" },
+        { "path": "$DOCUMENT/**/*" },
+        { "path": "$DOWNLOAD/*" },
+        { "path": "$DOWNLOAD/**/*" },
+        { "path": "$DESKTOP/*" },
+        { "path": "$DESKTOP/**/*" }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write-text-file",
+      "allow": [
+        { "path": "$HOME/*" },
+        { "path": "$HOME/**/*" },
+        { "path": "$DOCUMENT/*" },
+        { "path": "$DOCUMENT/**/*" },
+        { "path": "$DOWNLOAD/*" },
+        { "path": "$DOWNLOAD/**/*" },
+        { "path": "$DESKTOP/*" },
+        { "path": "$DESKTOP/**/*" }
+      ]
+    }
+  ]
 }

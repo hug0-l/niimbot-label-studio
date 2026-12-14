@@ -158,6 +158,24 @@ code {
   background: var(--accent-strong);
 }
 
+/* Project actions are editor-state I/O, kept distinct from JSON/PNG export. */
+.toolbar-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.tbtn.project {
+  border-color: rgba(255, 197, 61, 0.3);
+  color: var(--accent);
+}
+
+.tbtn.project:hover:not(:disabled) {
+  background: rgba(255, 197, 61, 0.1);
+  border-color: rgba(255, 197, 61, 0.6);
+}
+
 .spacer {
   flex: 1;
 }

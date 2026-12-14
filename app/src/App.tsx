@@ -15,6 +15,7 @@ import {
   pickImageDataUrl,
   readTextFile,
 } from './lib/files';
+import { openProjectFile, saveProjectFile } from './lib/projectFiles';
 import { printLabel } from './lib/tauri';
 import { elementTypeKey, useI18n } from './i18n';
 import { usePrinter } from './hooks/usePrinter';
@@ -25,6 +26,14 @@ import {
   removeElementEditorState,
 } from './editorState';
 import type { EditorStateMap } from './editorState';
+import {
+  buildProjectFile,
+  parseProjectFile,
+  projectFileName,
+  projectNameFromFile,
+  serializeProjectFile,
+} from './project';
+import type { ProjectFile, ProjectMeta } from './project';
 import { CanvasStage } from './components/CanvasStage';
 import type { CanvasStageHandle } from './components/CanvasStage';
 import type { ElementPatch } from './components/ElementNode';
@@ -51,7 +60,7 @@ const TABS: Array<{ id: Tab; labelKey: string }> = [
   { id: 'label', labelKey: 'app.tabLabel' },
 ];
 
-/** localStorage slot for the autosaved draft of the current document. */
+/** localStorage slot for the autosaved draft of the current project. */
 const DRAFT_KEY = 'niimbot.draft';
 
 function readDraft(): unknown {
@@ -63,9 +72,9 @@ function readDraft(): unknown {
   }
 }
 
-function writeDraft(doc: LabelDocument): void {
+function writeDraft(project: ProjectFile): void {
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(serializeDocument(doc)));
+    localStorage.setItem(DRAFT_KEY, serializeProjectFile(project));
   } catch {
     // Autosave is best-effort: storage may be full (embedded images) or unavailable.
   }
@@ -79,12 +88,19 @@ function clearDraft(): void {
   }
 }
 
+function newProjectMeta(): ProjectMeta {
+  const now = new Date().toISOString();
+  return { name: '', created: now, modified: now };
+}
+
 export default function App() {
   const { t } = useI18n();
   const printer = usePrinter();
   const [doc, setDoc] = useState<LabelDocument>(() => createStarterDocument());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('element');
+  const [zoom, setZoom] = useState(1);
+  const [projectMeta, setProjectMeta] = useState<ProjectMeta>(newProjectMeta);
   const [toast, setToast] = useState<Toast | null>(null);
   const [backendBusy, setBackendBusy] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -111,12 +127,23 @@ export default function App() {
     setDirty(true);
   }, []);
 
-  // Autosave unsaved edits so a reload can offer to restore them.
+  // Autosave the full project (document + editor state + ui) so a reload can
+  // offer to restore it. Debounced; ui-only changes refresh the draft too.
   useEffect(() => {
     if (!dirty) return;
-    const timer = window.setTimeout(() => writeDraft(doc), 400);
+    const timer = window.setTimeout(() => {
+      const modified = new Date().toISOString();
+      writeDraft(
+        buildProjectFile(
+          doc,
+          editorState,
+          { selectedId, activeTab: tab, zoom },
+          { ...projectMeta, modified },
+        ),
+      );
+    }, 400);
     return () => window.clearTimeout(timer);
-  }, [doc, dirty]);
+  }, [doc, editorState, selectedId, tab, zoom, projectMeta, dirty]);
 
   // Offer to restore a draft from a previous session, once.
   useEffect(() => {
@@ -124,7 +151,29 @@ export default function App() {
     draftAskedRef.current = true;
     const draft = readDraft();
     if (draft === null) return;
-    if (window.confirm(t('app.restoreDraft'))) {
+    if (!window.confirm(t('app.restoreDraft'))) {
+      clearDraft();
+      return;
+    }
+    try {
+      const project = parseProjectFile(draft);
+      setDoc(project.document);
+      setEditorState(project.editorState);
+      setSelectedId(project.ui.selectedId);
+      setTab(project.ui.activeTab);
+      setZoom(project.ui.zoom);
+      setProjectMeta(project.meta);
+      setDirty(true);
+    } catch {
+      // Older drafts stored only the label document; keep restoring those.
+      const legacy =
+        draft !== null &&
+        typeof draft === 'object' &&
+        Array.isArray((draft as Record<string, unknown>).elements);
+      if (!legacy) {
+        clearDraft();
+        return;
+      }
       try {
         setDoc(parseDocument(draft));
         setSelectedId(null);
@@ -133,8 +182,6 @@ export default function App() {
       } catch {
         clearDraft();
       }
-    } else {
-      clearDraft();
     }
   }, [t]);
 
@@ -163,12 +210,14 @@ export default function App() {
     setEditorState((state) =>
       patchElementEditorState(state, id, { hidden: !(state[id]?.hidden === true) }),
     );
+    setDirty(true);
   }, []);
 
   const toggleLocked = useCallback((id: string) => {
     setEditorState((state) =>
       patchElementEditorState(state, id, { locked: !(state[id]?.locked === true) }),
     );
+    setDirty(true);
   }, []);
 
   /** Move one element up/down in the stack (up = towards the front). */
@@ -257,6 +306,8 @@ export default function App() {
     setSelectedId(null);
     setEditorState({});
     setTab('element');
+    setZoom(1);
+    setProjectMeta(newProjectMeta());
     setDirty(false);
     clearDraft();
   };
@@ -281,6 +332,61 @@ export default function App() {
           name: file.name,
           error: err instanceof Error ? err.message : String(err),
         }),
+        'error',
+      );
+    }
+  };
+
+  const openProject = async () => {
+    if (dirty && !window.confirm(t('app.confirmOpen'))) {
+      return;
+    }
+    const file = await openProjectFile();
+    if (!file) return;
+    try {
+      const project = parseProjectFile(JSON.parse(file.text));
+      setDoc(project.document);
+      setEditorState(project.editorState);
+      setSelectedId(project.ui.selectedId);
+      setTab(project.ui.activeTab);
+      setZoom(project.ui.zoom);
+      setProjectMeta({
+        ...project.meta,
+        name: project.meta.name || projectNameFromFile(file.name),
+      });
+      setDirty(false);
+      clearDraft();
+      notify(t('app.projectOpened', { name: file.name }), 'success');
+    } catch (err) {
+      notify(
+        t('app.projectOpenFailed', {
+          name: file.name,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+        'error',
+      );
+    }
+  };
+
+  const saveProject = async () => {
+    const modified = new Date().toISOString();
+    const meta = { ...projectMeta, name: projectMeta.name || 'label', modified };
+    const project = buildProjectFile(
+      doc,
+      editorState,
+      { selectedId, activeTab: tab, zoom },
+      meta,
+    );
+    try {
+      const saved = await saveProjectFile(serializeProjectFile(project), projectFileName(meta));
+      if (!saved) return;
+      setProjectMeta({ ...meta, name: projectNameFromFile(saved) });
+      setDirty(false);
+      clearDraft();
+      notify(t('app.projectSaved', { name: saved }), 'success');
+    } catch (err) {
+      notify(
+        t('app.projectSaveFailed', { error: err instanceof Error ? err.message : String(err) }),
         'error',
       );
     }
@@ -342,6 +448,16 @@ export default function App() {
         return;
       }
       const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.shiftKey && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void saveProject();
+        return;
+      }
+      if (mod && event.shiftKey && event.key.toLowerCase() === 'o') {
+        event.preventDefault();
+        void openProject();
+        return;
+      }
       if (mod && event.key.toLowerCase() === 's') {
         event.preventDefault();
         saveDocument();
@@ -404,8 +520,10 @@ export default function App() {
       <Toolbar
         onNew={newDocument}
         onOpen={() => void openDocument()}
+        onOpenProject={() => void openProject()}
         onOpenTemplates={() => setTemplatesOpen(true)}
         onSave={saveDocument}
+        onSaveProject={() => void saveProject()}
         onExport={exportPng}
         onOpenPrinter={() => setTab('label')}
         printerName={printer.connected?.name ?? (printer.connected ? printer.connected.address : null)}
@@ -419,6 +537,8 @@ export default function App() {
           doc={doc}
           selectedId={selectedId}
           editorState={editorState}
+          zoom={zoom}
+          onZoomChange={setZoom}
           onSelect={selectElement}
           onChangeElement={updateElement}
         />

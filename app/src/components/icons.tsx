@@ -42,6 +42,21 @@ export const IconSave = ({ size }: IconProps) => (
   </Svg>
 );
 
+export const IconProjectOpen = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z" />
+    <path d="M8 7v4M6 9l2 2 2-2" />
+  </Svg>
+);
+
+export const IconProjectSave = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M9.5 1.5H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5z" />
+    <path d="M9.5 1.5V5H13" />
+    <path d="M5.5 8h5M5.5 10h5M5.5 12h3" />
+  </Svg>
+);
+
 export const IconExport = ({ size }: IconProps) => (
   <Svg size={size}>
     <rect x="1.5" y="3.5" width="13" height="10" rx="1" />

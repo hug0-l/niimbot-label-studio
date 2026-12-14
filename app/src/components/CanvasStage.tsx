@@ -25,6 +25,8 @@ interface Props {
   doc: LabelDocument;
   selectedId: string | null;
   editorState: EditorStateMap;
+  zoom: number;
+  onZoomChange: (zoom: number) => void;
   onSelect: (id: string | null) => void;
   onChangeElement: (id: string, patch: ElementPatch) => void;
 }
@@ -33,7 +35,7 @@ const PAD = 64;
 const MAX_FIT = 40;
 
 export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasStage(
-  { doc, selectedId, editorState, onSelect, onChangeElement },
+  { doc, selectedId, editorState, zoom, onZoomChange, onSelect, onChangeElement },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -45,7 +47,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const t = useT();
 
   const [size, setSize] = useState({ w: 900, h: 600 });
-  const [zoom, setZoom] = useState(1);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -273,7 +274,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
           type="button"
           className="icon-btn"
           title={t('canvas.zoomOut')}
-          onClick={() => setZoom((z) => Math.max(0.25, Math.round((z / 1.25) * 100) / 100))}
+          onClick={() =>
+            onZoomChange(Math.max(0.25, Math.round((zoom / 1.25) * 100) / 100))
+          }
         >
           −
         </button>
@@ -284,20 +287,20 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
           step={0.05}
           value={zoom}
           aria-label={t('canvas.zoom')}
-          onChange={(e) => setZoom(Number(e.target.value))}
+          onChange={(e) => onZoomChange(Number(e.target.value))}
         />
         <button
           type="button"
           className="icon-btn"
           title={t('canvas.zoomIn')}
-          onClick={() => setZoom((z) => Math.min(4, Math.round(z * 1.25 * 100) / 100))}
+          onClick={() => onZoomChange(Math.min(4, Math.round(zoom * 1.25 * 100) / 100))}
         >
           +
         </button>
         <button
           type="button"
           className="zoom-fit"
-          onClick={() => setZoom(1)}
+          onClick={() => onZoomChange(1)}
           title={t('canvas.fit')}
         >
           {t('canvas.fit')}

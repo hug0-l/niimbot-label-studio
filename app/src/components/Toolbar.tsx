@@ -4,6 +4,8 @@ import {
   IconNew,
   IconOpen,
   IconPrint,
+  IconProjectOpen,
+  IconProjectSave,
   IconSave,
   IconTemplate,
 } from './icons';
@@ -11,8 +13,10 @@ import {
 interface Props {
   onNew: () => void;
   onOpen: () => void;
+  onOpenProject: () => void;
   onOpenTemplates: () => void;
   onSave: () => void;
+  onSaveProject: () => void;
   onExport: () => void;
   onOpenPrinter: () => void;
   printerName: string | null;
@@ -21,8 +25,10 @@ interface Props {
 export function Toolbar({
   onNew,
   onOpen,
+  onOpenProject,
   onOpenTemplates,
   onSave,
+  onSaveProject,
   onExport,
   onOpenPrinter,
   printerName,
@@ -63,6 +69,25 @@ export function Toolbar({
         data-tip={t('toolbar.exportTip')}
       >
         <IconExport /> {t('toolbar.export')}
+      </button>
+
+      <span className="toolbar-sep" aria-hidden="true" />
+
+      <button
+        type="button"
+        className="tbtn project"
+        onClick={onOpenProject}
+        data-tip={t('toolbar.openProjectTip')}
+      >
+        <IconProjectOpen /> {t('toolbar.openProject')}
+      </button>
+      <button
+        type="button"
+        className="tbtn project"
+        onClick={onSaveProject}
+        data-tip={t('toolbar.saveProjectTip')}
+      >
+        <IconProjectSave /> {t('toolbar.saveProject')}
       </button>
 
       <div className="spacer" />
