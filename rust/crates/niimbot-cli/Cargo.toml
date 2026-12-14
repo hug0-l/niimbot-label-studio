@@ -1,0 +1,32 @@
+[package]
+name = "niimbot-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Practical CLI for NIIMBOT label printers: render, print, batch, scan, status"
+
+[[bin]]
+name = "niimbot"
+path = "src/main.rs"
+
+[dependencies]
+niimbot-protocol = { path = "../niimbot-protocol" }
+niimbot-render = { path = "../niimbot-render" }
+niimbot-transport = { path = "../niimbot-transport" }
+
+anyhow = "1"
+calamine = "0.40"
+clap = { version = "4", features = ["derive"] }
+csv = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[features]
+default = []
+# BLE transport via btleplug (Windows WinRT / macOS CoreBluetooth).
+ble = ["niimbot-transport/ble"]
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }

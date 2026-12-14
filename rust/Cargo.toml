@@ -5,6 +5,7 @@ members = [
     "crates/niimbot-mock",
     "crates/niimbot-render",
     "crates/niimbot-transport",
+    "crates/niimbot-cli",
 ]
 
 [workspace.package]

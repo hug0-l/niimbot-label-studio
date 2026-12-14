@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "width_mm": 12.0,
+  "height_mm": 10.0,
+  "dpi": 300,
+  "values": { "value": "NIIM-001" },
+  "elements": [
+    { "type": "text", "x_mm": 0.4, "y_mm": 0.2, "w_mm": 11.2, "h_mm": 2.6,
+      "text": "{value}", "font_size_mm": 2.0, "align": "center" },
+    { "type": "qr", "x_mm": 1.2, "y_mm": 3.2, "w_mm": 9.6, "h_mm": 6.4,
+      "data": "{value}", "ec": "M" }
+  ]
+}
