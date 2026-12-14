@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
 // Tauri expects a fixed port and does not want Vite to clear the terminal.
@@ -15,5 +15,9 @@ export default defineConfig({
   },
   build: {
     target: 'es2021',
+  },
+  test: {
+    // Only unit tests; e2e/*.spec.ts are Playwright specs.
+    include: ['src/**/*.test.{ts,tsx}'],
   },
 });

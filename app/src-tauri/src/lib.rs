@@ -4,17 +4,18 @@
 //! disconnects through the commands below; the byte-level protocol lives in
 //! `niimbot-transport` (`PrinterSession` over `BtleTransport`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use calamine::{open_workbook_auto, Data, Reader};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::sync::Mutex;
 
 use niimbot_render::{render, Document, Rendered};
 use niimbot_transport::ble::{scan, BleError, BtleConfig, BtleTransport};
-use niimbot_transport::{PrintOptions, PrinterSession};
+use niimbot_transport::{PrintOptions, PrinterSession, SessionError};
 
 /// How long a scan listens for advertisements before returning.
 const SCAN_DURATION: Duration = Duration::from_secs(5);
@@ -207,6 +208,170 @@ async fn printer_status(state: State<'_, PrinterState>) -> Result<Option<Printer
         }
     }
     Ok(Some(connected.status.clone()))
+}
+
+// ---------------------------------------------------------------------------
+// RFID consumable tags
+// ---------------------------------------------------------------------------
+
+/// RfidInfo request opcode (paper tag).
+const RFID_INFO: u8 = 0x1A;
+/// RfidInfo2 request opcode (ribbon tag).
+const RFID_INFO2: u8 = 0x1C;
+
+/// Parsed RFID tag contents (RfidInfo `0x1b` / RfidInfo2 `0x1d`).
+///
+/// Layout: `uuid[8] barcode(lp) serial(lp) capacity:u16 used:u16 type:u8
+/// [capacity:u16] [uuid2:8]`. A payload of at most one byte means "tag not
+/// present"; the single byte is then the printer status.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct RfidInfo {
+    /// Whether a tag answered at all.
+    pub tag_present: bool,
+    /// First 8-byte tag UUID, uppercase hex.
+    pub uuid: Option<String>,
+    /// Consumable barcode (length-prefixed ASCII).
+    pub barcode: Option<String>,
+    /// Roll serial number (length-prefixed ASCII).
+    pub serial: Option<String>,
+    /// Labels the roll holds.
+    pub capacity: Option<u16>,
+    /// Labels already used.
+    pub used: Option<u16>,
+    /// Consumable type byte (paper, ribbon, ...).
+    pub consumable_type: Option<u8>,
+    /// Extra capacity field some tags carry.
+    pub extra_capacity: Option<u16>,
+    /// Second 8-byte UUID some tags carry.
+    pub uuid2: Option<String>,
+    /// Status byte when no tag is present.
+    pub status_byte: Option<u8>,
+    /// Bytes after the known layout, for future reverse engineering.
+    pub trailing: Option<String>,
+    /// Full payload as spaced lowercase hex.
+    pub raw: String,
+}
+
+fn hex_spaced(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn hex_upper(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+/// Read a 1-byte length-prefixed ASCII string, clamped to the payload.
+fn read_lpstr(data: &[u8], index: usize) -> (String, usize) {
+    if index >= data.len() {
+        return (String::new(), index);
+    }
+    let len = data[index] as usize;
+    let start = index + 1;
+    let end = start.saturating_add(len).min(data.len());
+    (String::from_utf8_lossy(&data[start..end]).into_owned(), end)
+}
+
+/// Parse an RfidInfo/RfidInfo2 response (port of `parse_rfid` in the Python lab).
+fn parse_rfid(data: &[u8]) -> RfidInfo {
+    let mut info = RfidInfo {
+        raw: hex_spaced(data),
+        ..RfidInfo::default()
+    };
+    if data.len() <= 1 {
+        info.tag_present = false;
+        info.status_byte = data.first().copied();
+        return info;
+    }
+    info.tag_present = true;
+    if data.len() < 8 {
+        return info;
+    }
+    info.uuid = Some(hex_upper(&data[..8]));
+    let mut index = 8;
+    let (barcode, next) = read_lpstr(data, index);
+    index = next;
+    let (serial, next) = read_lpstr(data, index);
+    index = next;
+    info.barcode = Some(barcode);
+    info.serial = Some(serial);
+    if data.len() - index >= 2 {
+        info.capacity = Some(u16::from_be_bytes([data[index], data[index + 1]]));
+        index += 2;
+    }
+    if data.len() - index >= 2 {
+        info.used = Some(u16::from_be_bytes([data[index], data[index + 1]]));
+        index += 2;
+    }
+    if data.len() - index >= 1 {
+        info.consumable_type = Some(data[index]);
+        index += 1;
+    }
+    match data.len() - index {
+        remaining if remaining >= 10 => {
+            info.extra_capacity = Some(u16::from_be_bytes([data[index], data[index + 1]]));
+            index += 2;
+            info.uuid2 = Some(hex_upper(&data[index..index + 8]));
+            index += 8;
+        }
+        2 => {
+            info.extra_capacity = Some(u16::from_be_bytes([data[index], data[index + 1]]));
+            index += 2;
+        }
+        8 => {
+            info.uuid2 = Some(hex_upper(&data[index..index + 8]));
+            index += 8;
+        }
+        _ => {}
+    }
+    if data.len() > index {
+        info.trailing = Some(hex_spaced(&data[index..]));
+    }
+    info
+}
+
+/// Map the `tag` argument to the ribbon flag: `paper` (default) or `ribbon`.
+fn rfid_tag_kind(tag: Option<&str>) -> Result<bool, String> {
+    match tag
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        None | Some("") | Some("paper") => Ok(false),
+        Some("ribbon") => Ok(true),
+        Some(other) => Err(format!(
+            "unknown RFID tag {other:?}; expected \"paper\" or \"ribbon\""
+        )),
+    }
+}
+
+/// Read the paper (`0x1a`) or ribbon (`0x1c`) RFID tag of the connected printer.
+#[tauri::command]
+async fn read_rfid(
+    tag: Option<String>,
+    state: State<'_, PrinterState>,
+) -> Result<RfidInfo, String> {
+    let ribbon = rfid_tag_kind(tag.as_deref())?;
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    let (cmd, what) = if ribbon {
+        (RFID_INFO2, "ribbon")
+    } else {
+        (RFID_INFO, "paper")
+    };
+    let response = connected.session.request(cmd, &[0x01]).await.map_err(|err| {
+        match err {
+            SessionError::NoResponseMapping(code) => format!(
+                "no response opcode is mapped for 0x{code:02x}: the {what} RFID tag cannot be read by this transport build"
+            ),
+            other => format!("{what} RFID read failed: {other}"),
+        }
+    })?;
+    Ok(parse_rfid(&response.data))
 }
 
 /// Render a label JSON document into packed 1-bit rows and the print width.
@@ -548,6 +713,244 @@ fn read_template(path: String) -> Result<String, String> {
     std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))
 }
 
+// ---------------------------------------------------------------------------
+// Local consumable catalog
+// ---------------------------------------------------------------------------
+
+/// One remembered label size for a consumable RFID key.
+///
+/// Stored in `%APPDATA%\niimbot-label-studio\consumables.json`, keyed by the
+/// RFID barcode (UUID fallback).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LabelSizeEntry {
+    /// Label width in millimetres.
+    pub width_mm: f64,
+    /// Label height in millimetres.
+    pub height_mm: f64,
+    /// Paper form (gap, black mark, continuous, ...), free text.
+    #[serde(default)]
+    pub label_type: String,
+    /// Material (paper, synthetic, transparent, ...), free text.
+    #[serde(default)]
+    pub material: String,
+    /// User note.
+    #[serde(default)]
+    pub note: String,
+    /// ISO-8601 UTC timestamp of the last save.
+    #[serde(default)]
+    pub updated: String,
+}
+
+/// A catalog entry together with the RFID key it is stored under.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LabelSizeRecord {
+    pub key: String,
+    #[serde(flatten)]
+    pub entry: LabelSizeEntry,
+}
+
+/// The catalog file contents: RFID key -> remembered size.
+type Catalog = BTreeMap<String, LabelSizeEntry>;
+
+fn home_dir() -> Option<PathBuf> {
+    ["USERPROFILE", "HOME"]
+        .iter()
+        .find_map(|var| std::env::var_os(var).filter(|value| !value.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// Application data directory (`%APPDATA%\niimbot-label-studio` on Windows).
+fn app_data_dir() -> Result<PathBuf, String> {
+    if let Some(appdata) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(appdata).join("niimbot-label-studio"));
+    }
+    // Fallback for non-Windows development builds.
+    if let Some(home) = home_dir() {
+        return Ok(home.join(".config").join("niimbot-label-studio"));
+    }
+    Err("could not locate the application data directory (APPDATA or HOME is not set)".to_string())
+}
+
+fn catalog_path() -> Result<PathBuf, String> {
+    Ok(app_data_dir()?.join("consumables.json"))
+}
+
+fn normalize_catalog_key(key: &str) -> Result<String, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("consumable key is empty: read the RFID tag or enter its barcode".to_string());
+    }
+    Ok(key.to_string())
+}
+
+fn load_catalog(path: &Path) -> Result<Catalog, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) if text.trim().is_empty() => Ok(Catalog::new()),
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|err| format!("{}: not a valid consumable catalog: {err}", path.display())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Catalog::new()),
+        Err(err) => Err(format!("{}: {err}", path.display())),
+    }
+}
+
+/// Write the catalog through a temporary file so a crash cannot truncate it.
+fn save_catalog(path: &Path, catalog: &Catalog) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    }
+    let json = serde_json::to_string_pretty(catalog).map_err(|err| err.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, format!("{json}\n")).map_err(|err| format!("{}: {err}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {err}", path.display())
+    })
+}
+
+/// Current UTC time as an ISO-8601 timestamp with second precision.
+fn iso_now() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    iso_from_unix(seconds)
+}
+
+fn iso_from_unix(seconds: u64) -> String {
+    let days = (seconds / 86_400) as i64;
+    let rest = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        (rest % 3600) / 60,
+        rest % 60
+    )
+}
+
+/// Howard Hinnant's `civil_from_days`: days since 1970-01-01 -> (year, month, day).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+/// Look up the remembered size for a consumable key (barcode or UUID).
+#[tauri::command]
+fn get_label_size(key: String) -> Result<Option<LabelSizeEntry>, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    Ok(load_catalog(&catalog_path()?)?.get(key).cloned())
+}
+
+/// Remember a label size for a consumable key, stamping `updated` when unset.
+#[tauri::command]
+fn save_label_size(key: String, mut entry: LabelSizeEntry) -> Result<LabelSizeEntry, String> {
+    if !(entry.width_mm > 0.0) || !(entry.height_mm > 0.0) {
+        return Err("label width and height must be greater than zero".to_string());
+    }
+    let key = normalize_catalog_key(&key)?;
+    let path = catalog_path()?;
+    let mut catalog = load_catalog(&path)?;
+    if entry.updated.trim().is_empty() {
+        entry.updated = iso_now();
+    }
+    catalog.insert(key, entry.clone());
+    save_catalog(&path, &catalog)?;
+    Ok(entry)
+}
+
+/// Every remembered label size, sorted by consumable key.
+#[tauri::command]
+fn list_label_sizes() -> Result<Vec<LabelSizeRecord>, String> {
+    let catalog = load_catalog(&catalog_path()?)?;
+    Ok(catalog
+        .into_iter()
+        .map(|(key, entry)| LabelSizeRecord { key, entry })
+        .collect())
+}
+
+/// Forget the size stored under a consumable key; `true` when one was removed.
+#[tauri::command]
+fn delete_label_size(key: String) -> Result<bool, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Ok(false);
+    }
+    let path = catalog_path()?;
+    let mut catalog = load_catalog(&path)?;
+    if catalog.remove(key).is_none() {
+        return Ok(false);
+    }
+    save_catalog(&path, &catalog)?;
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------
+// Official label-size lookup (optional, token-gated)
+// ---------------------------------------------------------------------------
+
+/// Read the user's NIIMBOT token from `NIIMBOT_TOKEN` or `~/.niimbot_token`.
+fn niimbot_token() -> Option<String> {
+    if let Ok(token) = std::env::var("NIIMBOT_TOKEN") {
+        let token = token.trim();
+        if !token.is_empty() {
+            return Some(token.to_string());
+        }
+    }
+    let path = home_dir()?.join(".niimbot_token");
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|token| token.trim().to_string())
+        .filter(|token| !token.is_empty())
+}
+
+/// Look up an official label size by consumable barcode (read-only).
+///
+/// Requires the user's own token. The app strings evidence three candidate
+/// REST paths but not their parameters, so no request is made yet; the
+/// request builder stays commented until the shape is confirmed.
+#[tauri::command]
+fn query_official_label_size(barcode: String) -> Result<LabelSizeEntry, String> {
+    let _token = niimbot_token()
+        .ok_or_else(|| "NIIMBOT token required (NIIMBOT_TOKEN or ~/.niimbot_token)".to_string())?;
+    let barcode = barcode.trim();
+    if barcode.is_empty() {
+        return Err("barcode is empty".to_string());
+    }
+    // Evidence from app_strings.txt (NIIMBOT app v6.7.2, Dart AOT strings):
+    //   /materialLib/                         (also /materialLib/page, /materialLib/get/vip-ids)
+    //   /product/customStorage/scanCode/v2
+    //   /template/getCloudTemplateByScanCode  (callers: fetchCloudTemplateByScanCode,
+    //                                          queryCloudTemplateByScanCode)
+    // Base URL: https://print.niimbot.com (analysis/protocol.md §3.4).
+    // None of these strings carries the query or body shape, and the REST
+    // client is DexVMP-protected, so the parameter names cannot be evidenced.
+    //
+    // Request builder for when the shape is confirmed (read-only GET, own account):
+    // let url = format!("https://print.niimbot.com/materialLib/{barcode}");
+    // let response = ureq::get(&url)
+    //     .set("Authorization", &token)
+    //     .call()
+    //     .map_err(|err| format!("official lookup failed: {err}"))?;
+    // let entry: LabelSizeEntry = response.into_json()...;
+    Err(format!(
+        "official label-size lookup is not available: endpoint not confirmed for barcode {barcode}. \
+         The app references /materialLib/, /product/customStorage/scanCode/v2 and \
+         /template/getCloudTemplateByScanCode, but their request parameters are not evidenced; \
+         no network request was made."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -698,6 +1101,127 @@ mod tests {
         let err = prepare_label("{ not json").unwrap_err();
         assert!(err.contains("JSON"), "{err}");
     }
+
+    #[test]
+    fn parse_rfid_reports_absent_tag() {
+        let empty = parse_rfid(&[]);
+        assert!(!empty.tag_present);
+        assert_eq!(empty.status_byte, None);
+
+        let status = parse_rfid(&[0x02]);
+        assert!(!status.tag_present);
+        assert_eq!(status.status_byte, Some(0x02));
+        assert_eq!(status.raw, "02");
+    }
+
+    #[test]
+    fn parse_rfid_reads_the_full_layout() {
+        let mut payload = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        payload.extend_from_slice(&[5, b'A', b'B', b'1', b'2', b'3']);
+        payload.extend_from_slice(&[3, b'S', b'N', b'1']);
+        payload.extend_from_slice(&[0x01, 0x00]); // capacity 256
+        payload.extend_from_slice(&[0x00, 0x0a]); // used 10
+        payload.push(0x01); // consumable type
+        payload.extend_from_slice(&[0x00, 0xff]); // extra capacity
+        payload.extend_from_slice(&[0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]);
+        payload.push(0x99); // trailing byte
+
+        let info = parse_rfid(&payload);
+        assert!(info.tag_present);
+        assert_eq!(info.uuid.as_deref(), Some("0102030405060708"));
+        assert_eq!(info.barcode.as_deref(), Some("AB123"));
+        assert_eq!(info.serial.as_deref(), Some("SN1"));
+        assert_eq!(info.capacity, Some(256));
+        assert_eq!(info.used, Some(10));
+        assert_eq!(info.consumable_type, Some(1));
+        assert_eq!(info.extra_capacity, Some(255));
+        assert_eq!(info.uuid2.as_deref(), Some("1112131415161718"));
+        assert_eq!(info.trailing.as_deref(), Some("99"));
+    }
+
+    #[test]
+    fn parse_rfid_tolerates_short_and_truncated_payloads() {
+        // A present tag can still be shorter than the UUID field.
+        let short = parse_rfid(&[0xaa, 0xbb, 0xcc]);
+        assert!(short.tag_present);
+        assert_eq!(short.uuid, None);
+
+        // Length-prefixed strings clamp to the end of the payload.
+        let mut payload = vec![0; 8];
+        payload.extend_from_slice(&[9, b'X', b'Y']); // claims 9 bytes, only 2 present
+        let info = parse_rfid(&payload);
+        assert_eq!(info.barcode.as_deref(), Some("XY"));
+        assert_eq!(info.serial.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn rfid_tag_kind_defaults_to_paper_and_rejects_unknown_tags() {
+        assert_eq!(rfid_tag_kind(None), Ok(false));
+        assert_eq!(rfid_tag_kind(Some("")), Ok(false));
+        assert_eq!(rfid_tag_kind(Some("paper")), Ok(false));
+        assert_eq!(rfid_tag_kind(Some(" Ribbon ")), Ok(true));
+        assert!(rfid_tag_kind(Some("ink")).unwrap_err().contains("paper"));
+    }
+
+    #[test]
+    fn iso_timestamps_cover_known_dates() {
+        assert_eq!(iso_from_unix(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso_from_unix(1_700_000_000), "2023-11-14T22:13:20Z");
+    }
+
+    #[test]
+    fn label_size_entry_accepts_partial_json() {
+        let entry: LabelSizeEntry =
+            serde_json::from_str(r#"{"width_mm": 12.0, "height_mm": 30.0}"#).unwrap();
+        assert_eq!(entry.label_type, "");
+        assert_eq!(entry.material, "");
+        assert_eq!(entry.updated, "");
+    }
+
+    #[test]
+    fn catalog_roundtrip_creates_dirs_and_leaves_no_temp_file() {
+        let dir = temp_dir("catalog");
+        let path = dir.join("nested").join("consumables.json");
+        let mut catalog = Catalog::new();
+        catalog.insert(
+            "ABC123".to_string(),
+            LabelSizeEntry {
+                width_mm: 12.0,
+                height_mm: 22.0,
+                label_type: "gap".to_string(),
+                material: "paper".to_string(),
+                note: "test roll".to_string(),
+                updated: "2026-12-14T00:00:00Z".to_string(),
+            },
+        );
+
+        save_catalog(&path, &catalog).unwrap();
+        assert!(path.is_file(), "parent directories are created");
+        assert!(
+            !path.with_extension("json.tmp").exists(),
+            "the temporary file is renamed over the catalog"
+        );
+        assert_eq!(load_catalog(&path).unwrap(), catalog);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_missing_file_is_empty_and_corrupt_file_errors() {
+        let dir = temp_dir("catalog-missing");
+        let path = dir.join("consumables.json");
+        assert!(load_catalog(&path).unwrap().is_empty());
+
+        std::fs::write(&path, "{ not json").unwrap();
+        let err = load_catalog(&path).unwrap_err();
+        assert!(err.contains("consumables.json"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn catalog_keys_are_trimmed_and_never_empty() {
+        assert_eq!(normalize_catalog_key("  ABC ").unwrap(), "ABC");
+        assert!(normalize_catalog_key("   ").is_err());
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -714,6 +1238,12 @@ pub fn run() {
             connect_printer,
             disconnect_printer,
             printer_status,
+            read_rfid,
+            get_label_size,
+            save_label_size,
+            list_label_sizes,
+            delete_label_size,
+            query_official_label_size,
             list_templates,
             read_template
         ])

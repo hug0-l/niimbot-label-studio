@@ -3,6 +3,7 @@ import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
 import { NumberInput } from './NumberInput';
 import { PrinterPanel } from './PrinterPanel';
+import { ConsumablePanel } from './ConsumablePanel';
 
 interface Props {
   doc: LabelDocument;
@@ -60,6 +61,14 @@ export function LabelSettings({ doc, onChange, onTestBackend, backendBusy, print
         <button type="button" className="btn" disabled={backendBusy} onClick={onTestBackend}>
           {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
         </button>
+      </section>
+
+      <section className="section">
+        <h3>{t('consumable.title')}</h3>
+        <ConsumablePanel
+          printer={printer}
+          onApplySize={(width_mm, height_mm) => onChange({ width_mm, height_mm })}
+        />
       </section>
 
       <section className="section">

@@ -172,3 +172,127 @@ export async function listTemplates(): Promise<TemplateEntry[]> {
 export async function readTemplate(path: string): Promise<string> {
   return invokeCommand<string>('read_template', { path });
 }
+
+/** Parsed RFID tag from `read_rfid` (Rust `RfidInfo`). */
+export interface RfidInfo {
+  tag_present: boolean;
+  uuid: string | null;
+  barcode: string | null;
+  serial: string | null;
+  capacity: number | null;
+  used: number | null;
+  consumable_type: number | null;
+  extra_capacity: number | null;
+  uuid2: string | null;
+  status_byte: number | null;
+  trailing: string | null;
+  raw: string;
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+function optionalNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normalizeRfid(raw: unknown): RfidInfo {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    tag_present: o.tag_present === true,
+    uuid: optionalString(o.uuid),
+    barcode: optionalString(o.barcode),
+    serial: optionalString(o.serial),
+    capacity: optionalNumber(o.capacity),
+    used: optionalNumber(o.used),
+    consumable_type: optionalNumber(o.consumable_type),
+    extra_capacity: optionalNumber(o.extra_capacity),
+    uuid2: optionalString(o.uuid2),
+    status_byte: optionalNumber(o.status_byte),
+    trailing: optionalString(o.trailing),
+    raw: String(o.raw ?? ''),
+  };
+}
+
+/** Read the connected printer's paper (`0x1a`) or ribbon (`0x1c`) RFID tag. */
+export async function readRfid(tag: 'paper' | 'ribbon' = 'paper'): Promise<RfidInfo> {
+  const raw = await invokeCommand<unknown>('read_rfid', { tag });
+  return normalizeRfid(raw);
+}
+
+/** A remembered label size from the local consumable catalog. */
+export interface LabelSizeEntry {
+  width_mm: number;
+  height_mm: number;
+  label_type: string;
+  material: string;
+  note: string;
+  updated: string;
+}
+
+/** Input for `saveLabelSize`; `updated` is stamped by the backend when omitted. */
+export type LabelSizeInput = Omit<LabelSizeEntry, 'updated'> & { updated?: string };
+
+function normalizeLabelSize(raw: unknown): LabelSizeEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const width = Number(o.width_mm);
+  const height = Number(o.height_mm);
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
+  return {
+    width_mm: width,
+    height_mm: height,
+    label_type: String(o.label_type ?? ''),
+    material: String(o.material ?? ''),
+    note: String(o.note ?? ''),
+    updated: String(o.updated ?? ''),
+  };
+}
+
+/** Look up a catalog entry by RFID barcode or UUID. */
+export async function getLabelSize(key: string): Promise<LabelSizeEntry | null> {
+  const raw = await invokeCommand<unknown>('get_label_size', { key });
+  return normalizeLabelSize(raw);
+}
+
+/** Create or update the catalog entry for a consumable key. */
+export async function saveLabelSize(
+  key: string,
+  entry: LabelSizeInput,
+): Promise<LabelSizeEntry> {
+  const raw = await invokeCommand<unknown>('save_label_size', { key, entry });
+  const saved = normalizeLabelSize(raw);
+  if (!saved) throw new Error('Unexpected response from save_label_size');
+  return saved;
+}
+
+/** Every catalog entry, sorted by key by the backend. */
+export async function listLabelSizes(): Promise<Array<LabelSizeEntry & { key: string }>> {
+  const raw = await invokeCommand<unknown>('list_label_sizes');
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((record) => {
+    if (!record || typeof record !== 'object') return [];
+    const entry = normalizeLabelSize(record);
+    if (!entry) return [];
+    return [{ key: String((record as Record<string, unknown>).key ?? ''), ...entry }];
+  });
+}
+
+/** Remove a catalog entry; resolves true when one was deleted. */
+export async function deleteLabelSize(key: string): Promise<boolean> {
+  return invokeCommand<boolean>('delete_label_size', { key });
+}
+
+/**
+ * Ask NIIMBOT's official library for a label size by barcode.
+ * Needs the user's own token; degrades with a clear error otherwise.
+ */
+export async function queryOfficialLabelSize(barcode: string): Promise<LabelSizeEntry> {
+  const raw = await invokeCommand<unknown>('query_official_label_size', { barcode });
+  const entry = normalizeLabelSize(raw);
+  if (!entry) throw new Error('Unexpected response from query_official_label_size');
+  return entry;
+}
