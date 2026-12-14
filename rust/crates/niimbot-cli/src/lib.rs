@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use niimbot_protocol::opcodes;
-use niimbot_render::{render, render_with_dpi, row_stride, Document, Rendered};
+use niimbot_render::{
+    quantize_luminance, render, render_gray, render_gray_with_dpi, render_with_dpi, row_stride,
+    Document, GrayRendered, Rendered,
+};
 use niimbot_transport::{MockTransport, PrintOptions, PrinterSession, PrinterStatus, Transport};
 
 #[cfg(feature = "ble")]
@@ -74,6 +77,9 @@ pub struct RenderArgs {
     /// Override the document resolution (203 for D11-class, 300 for D11 Pro).
     #[arg(long)]
     pub dpi: Option<u32>,
+    /// Also render the 16-level grayscale path (<prefix>.v16.bin and .v16.png).
+    #[arg(long)]
+    pub gray: bool,
 }
 
 /// `niimbot print` arguments.
@@ -96,6 +102,9 @@ pub struct PrintArgs {
     /// Override the document resolution.
     #[arg(long)]
     pub dpi: Option<u32>,
+    /// Print the 16-level grayscale path instead of the 1-bit bitmap.
+    #[arg(long)]
+    pub gray: bool,
 }
 
 /// `niimbot batch` arguments.
@@ -162,6 +171,9 @@ pub struct ImageArgs {
     /// Print speed.
     #[arg(long)]
     pub speed: Option<u8>,
+    /// Print the 16-level grayscale path instead of the 1-bit bitmap.
+    #[arg(long)]
+    pub gray: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +278,58 @@ fn with_suffix(prefix: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Result of [`render_gray_to_files`].
+#[derive(Debug)]
+pub struct GrayRenderOutput {
+    /// The 16-level raster.
+    pub gray: GrayRendered,
+    /// Resolution used.
+    pub dpi: u32,
+    /// Written level*17 preview PNG.
+    pub png: PathBuf,
+    /// Written packed 4-bit rows.
+    pub bin: PathBuf,
+}
+
+/// Render a document to the 16-level path, optionally overriding its resolution.
+pub fn render_gray_template(doc: &Document, dpi: Option<u32>) -> Result<GrayRendered> {
+    match dpi {
+        Some(dpi) => render_gray_with_dpi(doc, dpi),
+        None => render_gray(doc),
+    }
+    .context("rendering grayscale label")
+}
+
+/// Render a document's grayscale path and write `<prefix>.v16.png` and
+/// `<prefix>.v16.bin`.
+pub fn render_gray_to_files(
+    template: &Path,
+    out: &Path,
+    dpi: Option<u32>,
+) -> Result<GrayRenderOutput> {
+    let doc = load_template(template)?;
+    let dpi = dpi.unwrap_or_else(|| doc.effective_dpi());
+    let gray = render_gray_template(&doc, Some(dpi))?;
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+    }
+    let png = with_suffix(out, ".v16.png");
+    let bin = with_suffix(out, ".v16.bin");
+    gray.write_png(&png)
+        .with_context(|| format!("writing {}", png.display()))?;
+    gray.write_bin(&bin)
+        .with_context(|| format!("writing {}", bin.display()))?;
+    Ok(GrayRenderOutput {
+        gray,
+        dpi,
+        png,
+        bin,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Printing
 // ---------------------------------------------------------------------------
@@ -299,6 +363,25 @@ pub async fn print_rendered<T: Transport>(
         .context("print job")
 }
 
+/// Print one 16-level raster on an already connected session.
+pub async fn print_gray_rendered<T: Transport>(
+    session: &mut PrinterSession<T>,
+    gray: &GrayRendered,
+    options: &JobOptions,
+) -> Result<()> {
+    if let Some(density) = options.density {
+        session
+            .send(opcodes::SET_DENSITY, &[density])
+            .await
+            .context("setting density")?;
+    }
+    let width = u16::try_from(gray.width_px).context("label is wider than 65535 dots")?;
+    session
+        .print_gray_job(&gray.levels, width, &options.print_options())
+        .await
+        .context("grayscale print job")
+}
+
 /// A connected session on the virtual printer, plus its status.
 pub async fn mock_session() -> Result<(PrinterSession<MockTransport>, PrinterStatus)> {
     let mut session = PrinterSession::new(MockTransport::default_printer());
@@ -329,6 +412,36 @@ async fn print_on_ble(address: &str, rendered: &Rendered, options: &JobOptions) 
 
 #[cfg(not(feature = "ble"))]
 async fn print_on_ble(_address: &str, _rendered: &Rendered, _options: &JobOptions) -> Result<()> {
+    bail!("this build has no BLE support; rebuild with --features ble or pass --mock")
+}
+
+/// Print one grayscale label to the selected target.
+pub async fn print_gray_to_target(
+    target: &TargetArgs,
+    gray: &GrayRendered,
+    options: &JobOptions,
+) -> Result<()> {
+    match target.address.as_deref() {
+        Some(address) => print_gray_on_ble(address, gray, options).await,
+        None => {
+            let (mut session, _status) = mock_session().await?;
+            print_gray_rendered(&mut session, gray, options).await
+        }
+    }
+}
+
+#[cfg(feature = "ble")]
+async fn print_gray_on_ble(address: &str, gray: &GrayRendered, options: &JobOptions) -> Result<()> {
+    let (mut session, _status) = ble_session(address).await?;
+    print_gray_rendered(&mut session, gray, options).await
+}
+
+#[cfg(not(feature = "ble"))]
+async fn print_gray_on_ble(
+    _address: &str,
+    _gray: &GrayRendered,
+    _options: &JobOptions,
+) -> Result<()> {
     bail!("this build has no BLE support; rebuild with --features ble or pass --mock")
 }
 
@@ -641,6 +754,18 @@ pub fn image_to_rendered(path: &Path) -> Result<Rendered> {
     })
 }
 
+/// Decode a PNG and quantize it to the 16-level path (1 pixel = 1 dot).
+pub fn image_to_gray(path: &Path) -> Result<GrayRendered> {
+    let image = image::open(path)
+        .with_context(|| format!("decoding {}", path.display()))?
+        .to_luma8();
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        bail!("{} is empty", path.display());
+    }
+    quantize_luminance(width, height, image.as_raw()).context("quantizing image")
+}
+
 // ---------------------------------------------------------------------------
 // Status and scan output
 // ---------------------------------------------------------------------------
@@ -686,17 +811,34 @@ pub async fn run(cli: Cli) -> Result<()> {
                 out.rendered.packed().len()
             );
             println!("wrote {} and {}", out.png.display(), out.bin.display());
+            if args.gray {
+                let gray = render_gray_to_files(&args.template, &args.out, args.dpi)?;
+                println!(
+                    "{}x{} dots @ {} dpi, {} inked dots, {} packed 4-bit bytes",
+                    gray.gray.width_px,
+                    gray.gray.height_px,
+                    gray.dpi,
+                    gray.gray.ink_count(),
+                    gray.gray.packed().len()
+                );
+                println!("wrote {} and {}", gray.png.display(), gray.bin.display());
+            }
             Ok(())
         }
         Command::Print(args) => {
             let doc = load_template(&args.template)?;
-            let rendered = render_template(&doc, args.dpi)?;
             let options = JobOptions {
                 copies: args.copies,
                 density: args.density,
                 speed: args.speed,
             };
-            print_to_target(&args.target, &rendered, &options).await
+            if args.gray {
+                let gray = render_gray_template(&doc, args.dpi)?;
+                print_gray_to_target(&args.target, &gray, &options).await
+            } else {
+                let rendered = render_template(&doc, args.dpi)?;
+                print_to_target(&args.target, &rendered, &options).await
+            }
         }
         Command::Batch(args) => {
             let doc = load_template(&args.template)?;
@@ -716,13 +858,18 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Scan(args) => scan_command(args).await,
         Command::Status(args) => status_command(args).await,
         Command::Image(args) => {
-            let rendered = image_to_rendered(&args.input)?;
             let options = JobOptions {
                 copies: args.copies,
                 density: args.density,
                 speed: args.speed,
             };
-            print_to_target(&args.target, &rendered, &options).await
+            if args.gray {
+                let gray = image_to_gray(&args.input)?;
+                print_gray_to_target(&args.target, &gray, &options).await
+            } else {
+                let rendered = image_to_rendered(&args.input)?;
+                print_to_target(&args.target, &rendered, &options).await
+            }
         }
     }
 }

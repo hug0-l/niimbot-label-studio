@@ -190,6 +190,10 @@ pub enum SessionError {
         expected: usize,
         got: usize,
     },
+    /// Grayscale levels do not form whole rows of the given width.
+    GrayShape { width: u16, levels: usize },
+    /// The grayscale job has more rows than a 16-bit row index can address.
+    GrayTooTall(usize),
     /// The printer reported an error while printing.
     PrintError(u8),
     /// PrintEnd kept reporting "still printing" after the poll budget.
@@ -224,6 +228,13 @@ impl fmt::Display for SessionError {
                 f,
                 "row {row} width mismatch: expected {expected} bytes, got {got}"
             ),
+            SessionError::GrayShape { width, levels } => write!(
+                f,
+                "grayscale data has {levels} levels, not whole rows of width {width}"
+            ),
+            SessionError::GrayTooTall(rows) => {
+                write!(f, "grayscale job has {rows} rows; the row index is 16-bit")
+            }
             SessionError::PrintError(code) => write!(f, "printer error 0x{code:02x}"),
             SessionError::PrintNotFinished => f.write_str("print did not finish"),
             SessionError::EmptyJob => f.write_str("print job has no rows"),
@@ -581,7 +592,98 @@ impl<T: Transport> PrinterSession<T> {
             }
         }
         let height = rows.len() as u16;
+        self.begin_page(height, width, options).await?;
 
+        // 4. Rows: coalesce consecutive blank rows into one 0x84 run.
+        let mut index = 0u16;
+        while index < height {
+            let i = index as usize;
+            if rows[i].iter().all(|&b| b == 0) {
+                let mut repeat = 1u8;
+                while repeat < u8::MAX
+                    && (i + repeat as usize) < rows.len()
+                    && rows[i + repeat as usize].iter().all(|&b| b == 0)
+                {
+                    repeat += 1;
+                }
+                let frame = payload::empty_row_frame(index, repeat);
+                self.write_frame(&frame).await?;
+                index += repeat as u16;
+            } else {
+                let frame = payload::row_frame(index, &rows[i], 1, options.count_mode);
+                self.write_frame(&frame).await?;
+                index += 1;
+            }
+        }
+
+        self.end_page(options).await
+    }
+
+    /// Print a 16-level grayscale label.
+    ///
+    /// `levels` is row-major, one 4-bit level per dot (`0` = white,
+    /// `15` = black), exactly `width` levels per row. Rows are sent as `0x8d`
+    /// frames (16-bit length); runs of blank rows are collapsed into `0x84`
+    /// payloads.
+    ///
+    /// Sequence: PrintStart -> PageStart -> SetPageSize -> rows -> PageEnd ->
+    /// PrintEnd polled until the printer reports completion.
+    pub async fn print_gray_job(
+        &mut self,
+        levels: &[u8],
+        width: u16,
+        options: &PrintOptions,
+    ) -> Result<(), SessionError> {
+        if levels.is_empty() || width == 0 {
+            return Err(SessionError::EmptyJob);
+        }
+        let row_width = width as usize;
+        if !levels.len().is_multiple_of(row_width) {
+            return Err(SessionError::GrayShape {
+                width,
+                levels: levels.len(),
+            });
+        }
+        let height = levels.len() / row_width;
+        if height > u16::MAX as usize {
+            return Err(SessionError::GrayTooTall(height));
+        }
+
+        self.begin_page(height as u16, width, options).await?;
+
+        let mut y = 0usize;
+        while y < height {
+            let row = &levels[y * row_width..(y + 1) * row_width];
+            if row.iter().all(|&level| (level & 0x0F) == 0) {
+                let mut repeat = 1usize;
+                while repeat < u8::MAX as usize
+                    && y + repeat < height
+                    && levels[(y + repeat) * row_width..(y + repeat + 1) * row_width]
+                        .iter()
+                        .all(|&level| (level & 0x0F) == 0)
+                {
+                    repeat += 1;
+                }
+                let frame = payload::gray_blank_row_frame(y as u16, repeat as u8);
+                self.write_frame(&frame).await?;
+                y += repeat;
+            } else {
+                let frame = payload::gray_row_frame(y as u16, 1, row);
+                self.write_frame(&frame).await?;
+                y += 1;
+            }
+        }
+
+        self.end_page(options).await
+    }
+
+    /// PrintStart, PageStart and SetPageSize for one page.
+    async fn begin_page(
+        &mut self,
+        height: u16,
+        width: u16,
+        options: &PrintOptions,
+    ) -> Result<(), SessionError> {
         // 1. PrintStart.
         let start = payload::print_start_payload(
             options.print_start_variant,
@@ -618,31 +720,12 @@ impl<T: Transport> PrinterSession<T> {
                 false,
             )
             .await?;
-        expect_ok(&response, opcodes::SET_PAGE_SIZE)?;
+        expect_ok(&response, opcodes::SET_PAGE_SIZE)
+    }
 
-        // 4. Rows: coalesce consecutive blank rows into one 0x84 run.
-        let mut index = 0u16;
-        while index < height {
-            let i = index as usize;
-            if rows[i].iter().all(|&b| b == 0) {
-                let mut repeat = 1u8;
-                while repeat < u8::MAX
-                    && (i + repeat as usize) < rows.len()
-                    && rows[i + repeat as usize].iter().all(|&b| b == 0)
-                {
-                    repeat += 1;
-                }
-                let frame = payload::empty_row_frame(index, repeat);
-                self.write_frame(&frame).await?;
-                index += repeat as u16;
-            } else {
-                let frame = payload::row_frame(index, &rows[i], 1, options.count_mode);
-                self.write_frame(&frame).await?;
-                index += 1;
-            }
-        }
-
-        // 5. PageEnd.
+    /// PageEnd and the PrintEnd polling loop.
+    async fn end_page(&mut self, options: &PrintOptions) -> Result<(), SessionError> {
+        // PageEnd.
         let response = self
             .request_frame(
                 Frame::new(opcodes::PAGE_END, Vec::new()),
@@ -652,7 +735,7 @@ impl<T: Transport> PrinterSession<T> {
             .await?;
         expect_ok(&response, opcodes::PAGE_END)?;
 
-        // 6. PrintEnd, polled while the printer is still feeding.
+        // PrintEnd, polled while the printer is still feeding.
         for poll in 0..=self.config.max_polls {
             let response = self
                 .request_frame(

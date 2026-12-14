@@ -6,8 +6,9 @@
 
 use clap::Parser;
 use niimbot_cli::{
-    batch_to_target, connect_and_status, image_to_rendered, load_template, print_batch,
-    print_rendered, read_values, render_batch, render_template, render_to_files, run, Cli,
+    batch_to_target, connect_and_status, image_to_gray, image_to_rendered, load_template,
+    print_batch, print_gray_rendered, print_rendered, read_values, render_batch,
+    render_gray_template, render_gray_to_files, render_template, render_to_files, run, Cli,
     JobOptions, TargetArgs,
 };
 use niimbot_render::Document;
@@ -154,6 +155,91 @@ fn image_input_becomes_packed_rows() {
     assert_eq!((rendered.width_px, rendered.height_px), (10, 3));
     assert_eq!(rendered.row_stride(), 2);
     assert_eq!(rendered.rows[0], vec![0b1111_1000, 0b0000_0000]);
+
+    let gray = image_to_gray(&png).expect("gray convert");
+    assert_eq!((gray.width_px, gray.height_px), (10, 3));
+    assert_eq!(gray.level(0, 0), 15, "black pixel");
+    assert_eq!(gray.level(9, 0), 0, "white pixel");
+}
+
+#[test]
+fn render_gray_writes_v16_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let template = dir.path().join("label.json");
+    std::fs::write(&template, TEMPLATE).expect("write template");
+    let prefix = dir.path().join("out").join("label");
+
+    let out = render_gray_to_files(&template, &prefix, Some(300)).expect("render gray to files");
+    assert!(out.png.exists());
+    assert!(out.bin.exists());
+    assert_eq!(out.dpi, 300);
+    assert_eq!(
+        std::fs::read(&out.bin).expect("read v16 bin"),
+        out.gray.packed()
+    );
+    assert!(out.gray.ink_count() > 0);
+}
+
+#[tokio::test]
+async fn mock_print_of_gray_rows() {
+    let doc = template_doc();
+    let gray = render_gray_template(&doc, Some(300)).expect("gray render");
+    assert_eq!((gray.width_px, gray.height_px), (142, 118));
+
+    let mut session = PrinterSession::new(MockTransport::default_printer());
+    connect_and_status(&mut session).await.expect("connect");
+    print_gray_rendered(&mut session, &gray, &JobOptions::default())
+        .await
+        .expect("gray print");
+
+    let printer = session.into_transport().into_printer();
+    assert!(printer.print_started);
+    assert_eq!(printer.page_rows, gray.height_px as u16);
+    assert_eq!(printer.page_cols, gray.width_px as u16);
+    assert!(
+        printer.log.iter().any(|line| line.starts_with("cmd=0x8d")),
+        "gray rows were sent as 0x8d frames"
+    );
+    // Every row (data rows decoded from runs, blank rows expanded) matches.
+    for y in 0..gray.height_px {
+        assert_eq!(
+            printer.gray_rows.get(&(y as u16)).map(Vec::as_slice),
+            Some(gray.row(y)),
+            "gray row {y}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cli_dispatch_renders_and_prints_gray() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let template = dir.path().join("label.json");
+    std::fs::write(&template, TEMPLATE).expect("write template");
+    let prefix = dir.path().join("label");
+
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "render",
+        "--template",
+        template.to_str().expect("utf-8 path"),
+        "--out",
+        prefix.to_str().expect("utf-8 path"),
+        "--gray",
+    ])
+    .expect("parse render");
+    run(cli).await.expect("run render");
+    assert!(dir.path().join("label.v16.bin").exists());
+    assert!(dir.path().join("label.v16.png").exists());
+
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "print",
+        "--template",
+        template.to_str().expect("utf-8 path"),
+        "--gray",
+    ])
+    .expect("parse print");
+    run(cli).await.expect("run print");
 }
 
 #[tokio::test]

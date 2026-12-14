@@ -156,6 +156,28 @@ impl Canvas {
         }
     }
 
+    pub(crate) fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub(crate) fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// The luminance buffer, row-major (0 = black, 255 = white).
+    pub(crate) fn luma(&self) -> &[u8] {
+        &self.gray
+    }
+
+    /// Darken one dot to at most `luma` (grayscale image paste).
+    pub(crate) fn blend_luma(&mut self, x: i64, y: i64, luma: u8) {
+        if x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {
+            return;
+        }
+        let idx = y as usize * self.width as usize + x as usize;
+        self.gray[idx] = self.gray[idx].min(luma);
+    }
+
     /// Blend black ink with `coverage` (0 = none, 255 = solid) at one dot.
     pub(crate) fn blend(&mut self, x: i64, y: i64, coverage: u8) {
         if coverage == 0 || x < 0 || y < 0 || x >= self.width as i64 || y >= self.height as i64 {

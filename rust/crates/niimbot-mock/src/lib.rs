@@ -32,6 +32,8 @@ pub struct MockPrinter {
     pub print_started: bool,
     /// Received bitmap rows, keyed by row index.
     pub rows: BTreeMap<u16, Vec<u8>>,
+    /// Received grayscale rows (decoded 4-bit levels), keyed by row index.
+    pub gray_rows: BTreeMap<u16, Vec<u8>>,
     /// Human-readable command log.
     pub log: Vec<String>,
     buf: Reassembler,
@@ -61,6 +63,7 @@ impl MockPrinter {
             printing: false,
             print_started: false,
             rows: BTreeMap::new(),
+            gray_rows: BTreeMap::new(),
             log: Vec::new(),
             buf: Reassembler::new(),
         }
@@ -146,6 +149,15 @@ impl MockPrinter {
                 }
                 Vec::new()
             }
+            opcodes::PRINT_ROW_GRAY => {
+                if let Some((row, repeat, levels)) = decode_gray_row(&data, self.page_cols) {
+                    for i in 0..u16::from(repeat) {
+                        self.gray_rows
+                            .insert(row.saturating_add(i), levels.clone());
+                    }
+                }
+                Vec::new()
+            }
             opcodes::PAGE_END => vec![Frame::new(opcodes::PAGE_END_RESP, [0x01])],
             opcodes::PRINT_END => {
                 self.printing = false;
@@ -157,5 +169,50 @@ impl MockPrinter {
             }
             _ => Vec::new(),
         }
+    }
+}
+
+/// Decode one `0x8d` payload into `(row, repeat, levels)`.
+///
+/// `0x84` is a blank-row run (all-zero levels for `page_width` dots). `0x86`
+/// data rows expand their run descriptors so the result is the full dot row,
+/// trimmed to `page_width` when the payload padded an odd width.
+fn decode_gray_row(data: &[u8], page_width: u16) -> Option<(u16, u8, Vec<u8>)> {
+    let kind = *data.first()?;
+    let row = u16::from_be_bytes([*data.get(1)?, *data.get(2)?]);
+    let repeat = *data.get(3)?;
+    match kind {
+        0x84 => Some((row, repeat, vec![0u8; page_width as usize])),
+        0x86 => {
+            let rc = usize::from(*data.get(4)?);
+            let descriptors = data.get(5..5 + rc)?;
+            let mut runs = Vec::with_capacity(rc / 2);
+            for d in descriptors.as_chunks::<2>().0 {
+                let len = usize::from(d[0] & 0xFE);
+                let pos = usize::from(d[0] & 0x01) << 8 | usize::from(d[1]);
+                runs.push((len, pos));
+            }
+            let raw = data.get(5 + rc..)?;
+            let mut out = Vec::with_capacity(raw.len() * 2);
+            let mut runs = runs.into_iter().peekable();
+            // Descriptor positions index data bytes: each pair is emitted once
+            // and a run only appends repeats of its first dot.
+            for (byte_pos, pair) in raw.iter().enumerate() {
+                let high = pair >> 4;
+                out.push(high);
+                out.push(pair & 0x0F);
+                if let Some(&(len, pos)) = runs.peek() {
+                    if pos == byte_pos {
+                        out.extend(std::iter::repeat_n(high, len.saturating_sub(2)));
+                        runs.next();
+                    }
+                }
+            }
+            if page_width > 0 && out.len() > page_width as usize {
+                out.truncate(page_width as usize);
+            }
+            Some((row, repeat, out))
+        }
+        _ => None,
     }
 }

@@ -1,4 +1,4 @@
-//! Orchestration: document -> canvas -> packed 1-bit raster.
+//! Orchestration: document -> canvas -> packed 1-bit or 16-level raster.
 
 use std::path::Path;
 
@@ -6,6 +6,7 @@ use crate::codes;
 use crate::document::{Document, Element, DEFAULT_DPI};
 use crate::error::RenderError;
 use crate::geometry::mm_to_px;
+use crate::gray::{self, GrayRendered};
 use crate::image_element;
 use crate::raster::{Canvas, Rendered};
 use crate::text::{self, FontCache};
@@ -21,6 +22,32 @@ pub fn render(doc: &Document) -> Result<Rendered, RenderError> {
 
 /// Render a document at an explicit resolution, overriding `dpi`.
 pub fn render_with_dpi(doc: &Document, dpi: u32) -> Result<Rendered, RenderError> {
+    Ok(prepare_canvas(doc, dpi, false)?.to_rendered())
+}
+
+/// Render a document to the 16-level grayscale path at its own resolution.
+pub fn render_gray(doc: &Document) -> Result<GrayRendered, RenderError> {
+    render_gray_with_dpi(doc, doc.effective_dpi())
+}
+
+/// Render a document to the 16-level grayscale path at an explicit resolution.
+pub fn render_gray_with_dpi(doc: &Document, dpi: u32) -> Result<GrayRendered, RenderError> {
+    let canvas = prepare_canvas(doc, dpi, true)?;
+    gray::quantize_luminance(canvas.width(), canvas.height(), canvas.luma())
+}
+
+/// Render and write the PNG preview to `path`.
+pub fn render_to_png(doc: &Document, path: impl AsRef<Path>) -> Result<Rendered, RenderError> {
+    let rendered = render(doc)?;
+    rendered.write_png(path)?;
+    Ok(rendered)
+}
+
+/// Validate the document geometry and draw every element.
+///
+/// `gray` selects the 16-level composition rules (images pasted as luminance
+/// instead of thresholded); text, codes and shapes are identical.
+fn prepare_canvas(doc: &Document, dpi: u32, gray: bool) -> Result<Canvas, RenderError> {
     if !doc.width_mm.is_finite() || doc.width_mm <= 0.0 {
         return Err(RenderError::InvalidDocument(
             "width_mm must be a positive number".into(),
@@ -42,7 +69,7 @@ pub fn render_with_dpi(doc: &Document, dpi: u32) -> Result<Rendered, RenderError
             doc.width_mm, doc.height_mm
         )));
     }
-    if width_px as u64 * height_px as u64 > MAX_DOTS {
+    if u64::from(width_px) * u64::from(height_px) > MAX_DOTS {
         return Err(RenderError::InvalidDocument(format!(
             "raster {width_px}x{height_px} dots exceeds the {MAX_DOTS} dot limit"
         )));
@@ -60,17 +87,16 @@ pub fn render_with_dpi(doc: &Document, dpi: u32) -> Result<Rendered, RenderError
             Element::Datamatrix(el) => {
                 codes::draw_datamatrix(&mut canvas, index, el, &doc.values, dpi)?
             }
-            Element::Image(el) => image_element::draw_image(&mut canvas, index, el, dpi)?,
+            Element::Image(el) => {
+                if gray {
+                    image_element::draw_image_gray(&mut canvas, index, el, dpi)?
+                } else {
+                    image_element::draw_image(&mut canvas, index, el, dpi)?
+                }
+            }
         }
     }
-    Ok(canvas.to_rendered())
-}
-
-/// Render and write the PNG preview to `path`.
-pub fn render_to_png(doc: &Document, path: impl AsRef<Path>) -> Result<Rendered, RenderError> {
-    let rendered = render(doc)?;
-    rendered.write_png(path)?;
-    Ok(rendered)
+    Ok(canvas)
 }
 
 /// The default resolution used when a document has no `dpi` field.

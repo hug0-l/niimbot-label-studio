@@ -39,6 +39,13 @@
 //!
 //! `{key}` placeholders in `text`/`data` come from the document's `values`
 //! map; unknown keys are left literal.
+//!
+//! # 16-level grayscale
+//!
+//! [`render_gray`] composes the same document on an 8-bit luminance canvas and
+//! quantizes it to the printer's 4-bit "V16" levels with error diffusion
+//! ([`gray::quantize_luminance`]). [`GrayRendered`] packs two dots per byte and
+//! splits into `0x8d` row payloads.
 
 #![forbid(unsafe_code)]
 
@@ -49,6 +56,7 @@ mod text;
 
 pub mod document;
 pub mod geometry;
+pub mod gray;
 pub mod raster;
 pub mod render;
 
@@ -58,5 +66,10 @@ pub use document::{
 };
 pub use error::RenderError;
 pub use geometry::{mm_to_px, px_to_mm, row_stride, MM_PER_INCH};
+pub use gray::{
+    pack_levels, quantize_luminance, GrayRendered, GrayRowPayload, GRAY_KERNEL, GRAY_LEVELS,
+};
 pub use raster::Rendered;
-pub use render::{default_dpi, render, render_to_png, render_with_dpi};
+pub use render::{
+    default_dpi, render, render_gray, render_gray_with_dpi, render_to_png, render_with_dpi,
+};

@@ -6,6 +6,7 @@ license.workspace = true
 description = "Label rendering for NIIMBOT printers: mm-based JSON documents to 1-bit packed rows"
 
 [dependencies]
+niimbot-protocol = { path = "../niimbot-protocol" }
 barcoders = "2"
 datamatrix = "0.3"
 fontdue = "0.9"
