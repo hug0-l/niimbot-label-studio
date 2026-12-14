@@ -79,3 +79,6 @@ Independent interoperability research on hardware owned by the researcher.
 No protection was bypassed. Protocol facts come from observation and public
 documentation (https://printers.niim.blue/). NIIMBOT trademarks belong to
 their owner; this project is not affiliated with or endorsed by NIIMBOT.
+
+See [CREDITS.md](CREDITS.md) for documentation and library attribution
+(the community wiki is CC-BY-SA-4.0).

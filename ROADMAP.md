@@ -88,5 +88,7 @@ with the user's own token.
 ## Later (needs hardware)
 
 - Validate BLE discovery/GATT on the D11 Pro (142 dots, 300 dpi).
+- Test the per-model print task sequences documented by the community wiki
+  (D11_V1, D110, B1, D110M_V4) on the D11 Pro and pick the matching one.
 - Confirm PrintStart / SetPageSize variants and row timing with a real print.
 - RFID tag read on real consumed labels.
