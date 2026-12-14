@@ -21,6 +21,9 @@ Updated: 2026-12-14
 ### 1. GUI local features
 - Rename layers: inline edit in the Layers panel (double-click the name, Enter
   commits, Escape cancels), persisted in the project file's `editorState`.
+- Actual-size (1:1) canvas: a "real size" zoom mode using 96/25.4 px per mm,
+  with a calibration dialog (credit card = 85.6 mm) persisted in localStorage;
+  switches the zoom model between fit-relative and absolute px/mm.
 - Mail merge: import CSV/Excel, map columns to the document `values` keys,
   preview one label per row, then export all or print the batch over BLE.
   CSV parsing can stay dependency-free in the frontend; XLSX goes through a
