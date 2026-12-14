@@ -1,0 +1,8 @@
+[package]
+name = "niimbot-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NIIMBOT frame codec, streaming reassembler, opcodes and payload builders"
+
+[dependencies]

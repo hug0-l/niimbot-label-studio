@@ -1,0 +1,9 @@
+[package]
+name = "niimbot-mock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Virtual NIIMBOT printer state machine for protocol tests"
+
+[dependencies]
+niimbot-protocol = { path = "../niimbot-protocol" }
