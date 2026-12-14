@@ -5,68 +5,65 @@ Updated: 2026-12-14
 ## Done
 
 - Protocol, label pipeline, app architecture, Wi-Fi and model analysis (`analysis/`)
-- Python packet lab, mock printer, batch label generator (`lab/`)
-- Rust workspace: protocol, mock, render, transport (`rust/`)
-- Desktop label editor MVP: mm canvas, element palette, properties, values, JSON I/O, PNG export (`app/`)
+- Deep local-feature inventory with cloud features excluded (`analysis/local_features.md`)
+- Python packet lab: full local command set, mock printer, batch label generator (`lab/`)
+- Rust workspace: `niimbot-protocol`, `niimbot-mock`, `niimbot-render`,
+  `niimbot-transport`, `niimbot-cli`
+- Desktop editor: mm canvas, elements, properties, values, layers (drag, hide,
+  lock, rename), template gallery (28 built-in + local NIIMBOT templates),
+  project file save/open, i18n en/zh-TW, font settings, 1:1 canvas with
+  calibration, mail merge (CSV/TSV/XLSX), BLE printer panel, real print path
+- UI/UX audit and fixes; product/competitor research (`docs/product_plan.md`)
+- Repo housekeeping, CHANGELOG, tags `v0.1.0` and `v0.2.0`
 
 ## In progress (subagents)
 
-- App: Layers panel with drag reordering + Templates gallery
-- Lab: local command expansion (copies, RFID, heartbeat, grayscale, error codes, calibration, usage)
-- Rust: `niimbot-cli` (render/print/batch/scan/status/image, mock + BLE)
-- Analysis: deep local-feature inventory with cloud features excluded (`analysis/local_features.md`)
+- Playwright E2E regression suite (`app/e2e`)
 
 ## Queued
 
-### 1. GUI local features
-- Rename layers: inline edit in the Layers panel (double-click the name, Enter
-  commits, Escape cancels), persisted in the project file's `editorState`.
-- Actual-size (1:1) canvas: a "real size" zoom mode using 96/25.4 px per mm,
-  with a calibration dialog (credit card = 85.6 mm) persisted in localStorage;
-  switches the zoom model between fit-relative and absolute px/mm.
-- Mail merge: import CSV/Excel, map columns to the document `values` keys,
-  preview one label per row, then export all or print the batch over BLE.
-  CSV parsing can stay dependency-free in the frontend; XLSX goes through a
-  Rust `calamine` command (the CLI already reads CSV/XLSX).
+### 1. Printer-aware editor (drive the UI from `printerList.json`)
+1. **Model profile**: pick a printer model -> max width, dpi, printhead dots,
+   max label length, density range, supported transports, calibration/cutter/
+   RFID support, and model-id lookup from `PrinterInfo 0x08` (e.g. 10039 = D11 Pro).
+2. **Paper/label presets**: common roll sizes (12x22, 12x30, 12x40, 12x50,
+   12x75 mm for D-series) plus paper form (gap / black mark / continuous /
+   transparent) mapped to `SetLabelType 0x23`, blind zone and calibration prompts.
+3. **Design-time validation**: over-width/over-height warnings, barcode module
+   < 2 dots, tiny text, unsupported element for the model, export guard.
+4. **Consumable status**: read RFID (`0x1a`) for capacity/used -> remaining
+   labels estimate, low-paper warning, paper-vs-setting mismatch warning.
+5. **Print settings panel**: density, speed, copies, print mode (thermal /
+   transfer), half cut, test page - shown only when the model supports them.
+6. **Templates and batch**: filter the built-in templates by the selected model
+   width, estimate labels per roll, warn when a batch exceeds the remaining paper.
+
+### 2. Label size resolution (RFID -> size)
+- **Local catalog (recommended)**: read the RFID barcode/uuid, remember the
+  size the user enters once, store it locally (`consumable.json`), and apply it
+  automatically the next time the same roll is inserted. Fully offline.
+- **Optional official query**: the app fetches dimensions from
+  `print.niimbot.com` by label barcode. Candidate endpoints found in the app:
+  `/materialLib/`, `/product/customStorage/scanCode/v2`,
+  `/template/getCloudTemplateByScanCode`. Needs the user's token
+  (`NIIMBOT_TOKEN` env or `~\.niimbot_token`); implement read-only, only for the
+  user's own account, once the endpoint is confirmed.
+
+### 3. Remaining local features
 - Date, serial, table, graph, material and bind-value elements.
-- Batch printing inside the app (Excel/CSV -> labels).
-- Local font manager (bundled + user fonts).
-- Print settings: copies, density, speed, print mode, half cut, test page.
-- Device settings: calibration, paper info, auto-shutdown, key functions, usage.
+- Local font manager (bundled + user fonts) and glyph fallback.
+- Device settings pages: calibration, paper info, auto shutdown, key functions,
+  volume, usage counters, printing history.
+- PDF import, GS1-128 and more barcode types, expressions for data transforms.
 
-### 2. Project file (save / open full editor state)
-- Format `.niimbotproj` (JSON): `{ version, document, editorState, ui, meta }`
-  - `document`: the label JSON exactly as printed/exported
-  - `editorState`: per-element `name` / `hidden` / `locked` (editor-only, keyed by element id)
-  - `ui`: selected element, active tab, zoom
-  - `meta`: name, created/modified timestamps
-- Toolbar: **Save project** / **Open project**, kept separate from **Save JSON**
-  (document export) and **Open JSON** (template import).
-- Tauri: use the dialog + fs plugins for native file dialogs; in browser dev mode
-  fall back to download / file input.
-- Autosave the project to localStorage and offer restore on startup.
-- Round-trip test: save -> reload -> identical document, layer names and
-  visibility/lock state.
-
-### 3. UI/UX audit
-- Visual hierarchy, spacing, alignment, component states (hover/focus/disabled/
-  loading/empty), feedback (toasts, errors, connection status), accessibility
-  (contrast, keyboard, focus ring, target size), i18n overflow with zh-TW, dark
-  theme contrast, icon consistency, editor flow (insert -> edit -> save -> print).
-
-## Explicitly out of scope: NIIMBOT cloud
-
-Account/login, cloud templates/goods/shop, VIP, cloud OCR, OSS assets, MQTT
-sessions, cloud fonts, cloud firmware download, push/ads.
-
-### 3. Grayscale (16-level) across the Rust stack
+### 4. Grayscale (16-level) across the Rust stack
 - `niimbot-render`: 16-level gray output (Rec.601 luminance, `level = clamp(round(v/16), 0, 15)`,
   error diffusion 5/16, 2/16, 6/16, 3/16, LUT `level*17`), matching the verified Python path.
 - `niimbot-protocol`: `0x8d` gray-row payload encoder (sub-commands `0x84` blank / `0x86` data,
   16-bit length, run descriptors).
 - CLI/GUI: gray print option when the printer reports 16-gray support.
 
-### 4. Virtual standard printer bridge (IPP / RAW)
+### 5. Virtual standard printer bridge (IPP / RAW)
 - Goal: the NIIMBOT appears as a normal OS printer so any application can print
   to it, not only our editor.
 - Design A (recommended): a local IPP Everywhere server inside the desktop app,
@@ -81,7 +78,15 @@ sessions, cloud fonts, cloud firmware download, push/ads.
   label length from page size, and no hardware for end-to-end validation yet
   (mock transport tests only).
 
+## Explicitly out of scope: NIIMBOT cloud
+
+Account/login, cloud templates/goods/shop, VIP, cloud OCR, OSS assets, MQTT
+sessions, cloud fonts, cloud firmware download, push/ads. The only sanctioned
+exception is the optional read-only label-size lookup in section 2, and only
+with the user's own token.
+
 ## Later (needs hardware)
 
 - Validate BLE discovery/GATT on the D11 Pro (142 dots, 300 dpi).
 - Confirm PrintStart / SetPageSize variants and row timing with a real print.
+- RFID tag read on real consumed labels.
