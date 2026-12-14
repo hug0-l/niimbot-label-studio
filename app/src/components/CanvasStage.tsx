@@ -9,13 +9,14 @@ import {
 import Konva from 'konva';
 import { Group, Layer, Line, Rect, Stage, Text, Transformer } from 'react-konva';
 import type { LabelDocument } from '../types';
-import { BASE_PX_PER_MM } from '../constants';
+import { BASE_PX_PER_MM, CSS_PX_PER_MM } from '../constants';
 import { MM_PER_INCH } from '../document';
 import { isElementHidden, isElementLocked } from '../editorState';
 import type { EditorStateMap } from '../editorState';
 import { useT } from '../i18n';
 import { ElementNode } from './ElementNode';
 import type { ElementPatch } from './ElementNode';
+import { CalibrationDialog } from './CalibrationDialog';
 
 export interface CanvasStageHandle {
   exportPng: (dpi: number) => string | null;
@@ -26,7 +27,13 @@ interface Props {
   selectedId: string | null;
   editorState: EditorStateMap;
   zoom: number;
+  /** Absolute 1:1 zoom model instead of fit-relative. */
+  actualSize: boolean;
+  /** Calibration multiplier for the actual-size model (1 = 96/25.4 px/mm). */
+  calibration: number;
   onZoomChange: (zoom: number) => void;
+  onActualSizeChange: (actualSize: boolean) => void;
+  onCalibrationChange: (factor: number) => void;
   onSelect: (id: string | null) => void;
   onChangeElement: (id: string, patch: ElementPatch) => void;
 }
@@ -35,7 +42,19 @@ const PAD = 64;
 const MAX_FIT = 40;
 
 export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasStage(
-  { doc, selectedId, editorState, zoom, onZoomChange, onSelect, onChangeElement },
+  {
+    doc,
+    selectedId,
+    editorState,
+    zoom,
+    actualSize,
+    calibration,
+    onZoomChange,
+    onActualSizeChange,
+    onCalibrationChange,
+    onSelect,
+    onChangeElement,
+  },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -45,6 +64,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const overlayLayerRef = useRef<Konva.Layer>(null);
   const trRef = useRef<Konva.Transformer>(null);
   const t = useT();
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
 
   const [size, setSize] = useState({ w: 900, h: 600 });
 
@@ -67,7 +87,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
       (size.h - PAD * 2) / doc.height_mm,
     ),
   );
-  const pxPerMm = fit * zoom;
+  // Fit-relative or absolute (96/25.4 CSS px per mm, calibrated); the zoom
+  // slider stays a multiplier in both modes, so 100% is exactly 1:1 when
+  // actual size is on.
+  const pxPerMm = (actualSize ? CSS_PX_PER_MM * calibration : fit) * zoom;
   const scale = pxPerMm / BASE_PX_PER_MM;
   const labelW = doc.width_mm * pxPerMm;
   const labelH = doc.height_mm * pxPerMm;
@@ -300,15 +323,48 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         <button
           type="button"
           className="zoom-fit"
-          onClick={() => onZoomChange(1)}
+          onClick={() => {
+            if (actualSize) onActualSizeChange(false);
+            onZoomChange(1);
+          }}
           title={t('canvas.fit')}
         >
           {t('canvas.fit')}
         </button>
+        <button
+          type="button"
+          className={actualSize ? 'zoom-fit active' : 'zoom-fit'}
+          aria-pressed={actualSize}
+          onClick={() => {
+            onActualSizeChange(!actualSize);
+            onZoomChange(1);
+          }}
+          title={t('canvas.actualSizeHint')}
+        >
+          {t('canvas.actualSize')}
+        </button>
+        {actualSize && (
+          <button
+            type="button"
+            className="zoom-fit"
+            onClick={() => setCalibrationOpen(true)}
+            title={t('canvas.calibrateHint')}
+          >
+            {t('canvas.calibrate')}
+          </button>
+        )}
         <span className="zoom-readout">
+          {actualSize && zoom === 1 ? `${t('canvas.oneToOne')} · ` : ''}
           {Math.round(zoom * 100)}% · {pxPerMm.toFixed(1)} px/mm
         </span>
       </div>
+
+      <CalibrationDialog
+        open={calibrationOpen}
+        factor={calibration}
+        onChange={onCalibrationChange}
+        onClose={() => setCalibrationOpen(false)}
+      />
     </div>
   );
 });

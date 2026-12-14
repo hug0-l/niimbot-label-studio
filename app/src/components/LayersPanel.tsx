@@ -32,6 +32,7 @@ interface Props {
   onReorder: (idsBottomFirst: string[]) => void;
   onToggleHidden: (id: string) => void;
   onToggleLocked: (id: string) => void;
+  onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
 }
 
@@ -69,6 +70,7 @@ export function LayersPanel({
   onReorder,
   onToggleHidden,
   onToggleLocked,
+  onRename,
   onDelete,
 }: Props) {
   const t = useT();
@@ -77,6 +79,11 @@ export function LayersPanel({
   const dragRef = useRef<DragState | null>(null);
   const insertAtRef = useRef<number | null>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  // Inline rename: which row is being edited and its draft text.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const editingIdRef = useRef<string | null>(null);
+  const draftNameRef = useRef('');
 
   // Display order is the reverse of the document order: topmost first.
   const rows = elements.slice().reverse();
@@ -186,6 +193,22 @@ export function LayersPanel({
     return custom || `${t(TYPE_NAME[el.type])} ${index + 1}`;
   };
 
+  const startRename = (el: LabelElement) => {
+    const current = elementEditorState(editorState, el.id).name ?? '';
+    editingIdRef.current = el.id;
+    draftNameRef.current = current;
+    setEditingId(el.id);
+    setDraftName(current);
+  };
+
+  /** Commit or cancel the inline rename exactly once (Enter/Escape/blur race). */
+  const finishRename = (id: string, commit: boolean) => {
+    if (editingIdRef.current !== id) return;
+    editingIdRef.current = null;
+    setEditingId(null);
+    if (commit) onRename(id, draftNameRef.current.trim());
+  };
+
   const showDrop = (visualIndex: number): boolean =>
     dragId !== null && insertAt === visualIndex && visualIndex !== fromVisual && visualIndex !== fromVisual + 1;
 
@@ -241,7 +264,41 @@ export function LayersPanel({
                   <IconGrip size={13} />
                 </span>
                 <span className="layer-icon">{TYPE_ICON[el.type]}</span>
-                <span className="layer-name">{nameOf(el, elements.indexOf(el))}</span>
+                {editingId === el.id ? (
+                  <input
+                    className="layer-name-input"
+                    value={draftName}
+                    placeholder={nameOf(el, elements.indexOf(el))}
+                    aria-label={t('layers.renamePlaceholder')}
+                    autoFocus
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => {
+                      draftNameRef.current = event.target.value;
+                      setDraftName(event.target.value);
+                    }}
+                    onBlur={() => finishRename(el.id, true)}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        finishRename(el.id, true);
+                      } else if (event.key === 'Escape') {
+                        event.preventDefault();
+                        finishRename(el.id, false);
+                      }
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="layer-name"
+                    title={t('layers.renameHint')}
+                    onDoubleClick={() => startRename(el)}
+                  >
+                    {nameOf(el, elements.indexOf(el))}
+                  </span>
+                )}
                 {hidden && <span className="layer-badge">{t('layers.hidden')}</span>}
                 {locked && <span className="layer-badge">{t('layers.locked')}</span>}
                 <span className="layer-actions">
@@ -291,7 +348,11 @@ export function LayersPanel({
         </div>
       )}
 
-      <p className="hint layers-hint">{t('layers.hint')}</p>
+      <p className="hint layers-hint">
+        {t('layers.hint')}
+        <br />
+        {t('layers.renameHint')}
+      </p>
     </div>
   );
 }

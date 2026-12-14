@@ -1415,3 +1415,136 @@ button.printer-chip:hover {
     display: none;
   }
 }
+
+/* --------------------------------------------------- actual size / calibration */
+
+.zoom-fit.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.calibration-modal {
+  width: min(560px, 94vw);
+}
+
+.calibration-ruler {
+  display: flex;
+  justify-content: center;
+  padding: 20px 6px;
+  overflow-x: auto;
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+}
+
+.calibration-line {
+  position: relative;
+  flex: none;
+  height: 16px;
+  border-bottom: 2px solid var(--accent);
+}
+
+.calibration-line::before,
+.calibration-line::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 2px;
+  height: 16px;
+  background: var(--accent);
+}
+
+.calibration-line::before {
+  left: 0;
+}
+
+.calibration-line::after {
+  right: 0;
+}
+
+.calibration-caption {
+  margin: 6px 0 14px;
+  color: var(--faint);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* --------------------------------------------------------- layer renaming */
+
+.layer-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 5px;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: text;
+  user-select: text;
+}
+
+/* ------------------------------------------------------------- mail merge */
+
+.data-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.data-map-row {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.data-map-row .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.data-map-row select {
+  padding: 5px 7px;
+  font-size: 12px;
+}
+
+.data-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.data-nav .small-btn {
+  padding: 5px 7px;
+}
+
+.data-row-readout {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.data-actions {
+  align-items: center;
+}
+
+.data-copies {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.data-copies input {
+  width: 58px;
+  padding: 5px 7px;
+}

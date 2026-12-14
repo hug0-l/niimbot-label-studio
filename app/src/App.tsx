@@ -16,7 +16,7 @@ import {
   readTextFile,
 } from './lib/files';
 import { openProjectFile, saveProjectFile } from './lib/projectFiles';
-import { printLabel } from './lib/tauri';
+import { printBatch, printLabel } from './lib/tauri';
 import { elementTypeKey, useI18n } from './i18n';
 import { usePrinter } from './hooks/usePrinter';
 import {
@@ -43,9 +43,10 @@ import { PropertiesPanel } from './components/PropertiesPanel';
 import { ValuesEditor } from './components/ValuesEditor';
 import { LabelSettings } from './components/LabelSettings';
 import { LayersPanel } from './components/LayersPanel';
+import { DataPanel } from './components/DataPanel';
 import { TemplatesGallery } from './components/TemplatesGallery';
 
-type Tab = 'element' | 'layers' | 'values' | 'label';
+type Tab = 'element' | 'layers' | 'values' | 'label' | 'data';
 type ToastKind = 'info' | 'success' | 'error';
 
 interface Toast {
@@ -58,10 +59,70 @@ const TABS: Array<{ id: Tab; labelKey: string }> = [
   { id: 'layers', labelKey: 'app.tabLayers' },
   { id: 'values', labelKey: 'app.tabValues' },
   { id: 'label', labelKey: 'app.tabLabel' },
+  { id: 'data', labelKey: 'app.tabData' },
 ];
 
 /** localStorage slot for the autosaved draft of the current project. */
 const DRAFT_KEY = 'niimbot.draft';
+/** localStorage slot for the actual-size display calibration factor. */
+const CALIBRATION_KEY = 'niimbot.calibration';
+
+function readCalibration(): number {
+  try {
+    const value = Number(localStorage.getItem(CALIBRATION_KEY));
+    return Number.isFinite(value) && value >= 0.5 && value <= 2 ? value : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function writeCalibration(factor: number): void {
+  try {
+    localStorage.setItem(CALIBRATION_KEY, String(factor));
+  } catch {
+    // Calibration is best-effort; storage may be unavailable in private mode.
+  }
+}
+
+/** True when a stored draft would restore nothing new over the current state. */
+function draftRepeatsCurrent(
+  draft: unknown,
+  doc: LabelDocument,
+  editorState: EditorStateMap,
+): boolean {
+  try {
+    const project = parseProjectFile(draft);
+    return (
+      deepEqual(serializeDocument(project.document), serializeDocument(doc)) &&
+      deepEqual(project.editorState, editorState)
+    );
+  } catch {
+    // Older drafts stored only the label document; compare just that.
+  }
+  try {
+    return deepEqual(serializeDocument(parseDocument(draft)), serializeDocument(doc));
+  } catch {
+    return false;
+  }
+}
+
+/** Structural equality (key-order independent) for the draft/current check. */
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => deepEqual(item, b[index]));
+  }
+  if (a && b && typeof a === 'object') {
+    const left = a as Record<string, unknown>;
+    const right = b as Record<string, unknown>;
+    const keys = Object.keys(left);
+    if (keys.length !== Object.keys(right).length) return false;
+    return keys.every((key) => deepEqual(left[key], right[key]));
+  }
+  return false;
+}
 
 function readDraft(): unknown {
   try {
@@ -100,6 +161,9 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('element');
   const [zoom, setZoom] = useState(1);
+  // Actual-size (1:1) zoom model and its display calibration factor.
+  const [actualSize, setActualSize] = useState(false);
+  const [calibration, setCalibration] = useState(readCalibration);
   const [projectMeta, setProjectMeta] = useState<ProjectMeta>(newProjectMeta);
   const [toast, setToast] = useState<Toast | null>(null);
   const [backendBusy, setBackendBusy] = useState(false);
@@ -151,10 +215,17 @@ export default function App() {
     draftAskedRef.current = true;
     const draft = readDraft();
     if (draft === null) return;
+
+    // A draft that only repeats what is already on screen has nothing to
+    // restore, so skip the prompt (and keep the draft untouched).
+    if (draftRepeatsCurrent(draft, doc, editorState)) return;
+
     if (!window.confirm(t('app.restoreDraft'))) {
       clearDraft();
       return;
     }
+    // Restoring is not an edit: leave the document clean so autosave does not
+    // immediately rewrite the draft; the next real edit will save it again.
     try {
       const project = parseProjectFile(draft);
       setDoc(project.document);
@@ -163,7 +234,7 @@ export default function App() {
       setTab(project.ui.activeTab);
       setZoom(project.ui.zoom);
       setProjectMeta(project.meta);
-      setDirty(true);
+      setDirty(false);
     } catch {
       // Older drafts stored only the label document; keep restoring those.
       const legacy =
@@ -178,11 +249,12 @@ export default function App() {
         setDoc(parseDocument(draft));
         setSelectedId(null);
         setEditorState({});
-        setDirty(true);
+        setDirty(false);
       } catch {
         clearDraft();
       }
     }
+    // `doc` is the initial document on mount; the ref guard keeps this once-only.
   }, [t]);
 
   const selectElement = (id: string | null) => {
@@ -218,6 +290,17 @@ export default function App() {
       patchElementEditorState(state, id, { locked: !(state[id]?.locked === true) }),
     );
     setDirty(true);
+  }, []);
+
+  /** Rename a layer; persisted in editor state (project file), never in the label JSON. */
+  const renameLayer = useCallback((id: string, name: string) => {
+    setEditorState((state) => patchElementEditorState(state, id, { name }));
+    setDirty(true);
+  }, []);
+
+  const updateCalibration = useCallback((factor: number) => {
+    setCalibration(factor);
+    writeCalibration(factor);
   }, []);
 
   /** Move one element up/down in the stack (up = towards the front). */
@@ -420,6 +503,62 @@ export default function App() {
     notify(t('app.exported', { dpi: doc.dpi }), 'success');
   };
 
+  /** Mail merge preview: apply a row's values to the document. */
+  const applyValues = useCallback((values: Record<string, string>) => {
+    editDoc((d) => ({ ...d, values }));
+  }, [editDoc]);
+
+  /** Mail merge export: draw each row on the canvas and download one PNG. */
+  const exportRows = useCallback(
+    async (rows: Array<Record<string, string>>, names: string[]) => {
+      const dpi = doc.dpi;
+      const before = doc.values;
+      let exported = 0;
+      try {
+        for (let i = 0; i < rows.length; i += 1) {
+          setDoc((d) => ({ ...d, values: rows[i] }));
+          // Let React commit the new values to the Konva stage before exporting.
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+          const url = stageRef.current?.exportPng(dpi);
+          if (!url) break;
+          downloadDataUrl(url, names[i] ?? `label_${i + 1}.png`);
+          exported += 1;
+          // Give the browser time to start each download.
+          await new Promise((resolve) => window.setTimeout(resolve, 120));
+        }
+      } finally {
+        setDoc((d) => ({ ...d, values: before }));
+      }
+      if (exported === rows.length && rows.length > 0) {
+        notify(t('data.exported', { count: exported }), 'success');
+      } else {
+        notify(t('app.exportFailed'), 'error');
+      }
+    },
+    [doc.dpi, doc.values, t],
+  );
+
+  /** Mail merge print: serialize one document per row and send the batch. */
+  const printRows = useCallback(
+    async (rows: Array<Record<string, string>>, copies: number) => {
+      try {
+        const labels = rows.map((values) =>
+          JSON.stringify(serializeDocument({ ...doc, values })),
+        );
+        const results = await printBatch(labels, copies);
+        notify(t('data.printed', { count: results.length }), 'success');
+      } catch (err) {
+        notify(
+          t('data.printFailed', { error: err instanceof Error ? err.message : String(err) }),
+          'error',
+        );
+      }
+    },
+    [doc, t],
+  );
+
   const testBackend = async () => {
     setBackendBusy(true);
     try {
@@ -538,7 +677,11 @@ export default function App() {
           selectedId={selectedId}
           editorState={editorState}
           zoom={zoom}
+          actualSize={actualSize}
+          calibration={calibration}
           onZoomChange={setZoom}
+          onActualSizeChange={setActualSize}
+          onCalibrationChange={updateCalibration}
           onSelect={selectElement}
           onChangeElement={updateElement}
         />
@@ -596,6 +739,7 @@ export default function App() {
                 onReorder={reorderLayers}
                 onToggleHidden={toggleHidden}
                 onToggleLocked={toggleLocked}
+                onRename={renameLayer}
                 onDelete={deleteElement}
               />
             </div>
@@ -622,6 +766,19 @@ export default function App() {
                 onTestBackend={() => void testBackend()}
                 backendBusy={backendBusy}
                 printer={printer}
+              />
+            </div>
+            <div
+              id="panel-data"
+              role="tabpanel"
+              aria-labelledby="tab-data"
+              hidden={tab !== 'data'}
+            >
+              <DataPanel
+                values={doc.values}
+                onApplyValues={applyValues}
+                onExportRows={exportRows}
+                onPrintRows={printRows}
               />
             </div>
           </div>

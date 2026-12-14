@@ -17,7 +17,7 @@ export const PROJECT_EXTENSION = 'niimbotproj';
 export const PROJECT_VERSION = 1;
 
 /** Tabs the editor can restore; mirrors the tab ids in App. */
-export const PROJECT_TABS = ['element', 'layers', 'values', 'label'] as const;
+export const PROJECT_TABS = ['element', 'layers', 'values', 'label', 'data'] as const;
 export type ProjectTab = (typeof PROJECT_TABS)[number];
 
 export interface ProjectUiState {

@@ -32,6 +32,39 @@ export async function printLabel(json: string): Promise<string> {
   return invoke<string>('print_label', { json });
 }
 
+/** Print several label documents, optionally `copies` times each. */
+export async function printBatch(labels: string[], copies?: number): Promise<string[]> {
+  const raw = await invokeCommand<unknown>('print_batch', {
+    labels,
+    ...(copies && copies > 1 ? { copies } : {}),
+  });
+  return Array.isArray(raw) ? raw.map((entry) => String(entry)) : [];
+}
+
+/** A table read from CSV/TSV/XLSX by the Rust backend. */
+export interface TableData {
+  headers: string[];
+  rows: string[][];
+}
+
+function normalizeTable(raw: unknown): TableData {
+  if (!raw || typeof raw !== 'object') throw new Error('Unexpected response from read_table');
+  const o = raw as Record<string, unknown>;
+  const headers = Array.isArray(o.headers) ? o.headers.map((h) => String(h ?? '')) : [];
+  const rows = Array.isArray(o.rows)
+    ? o.rows.map((row) =>
+        Array.isArray(row) ? row.map((cell) => String(cell ?? '')) : [],
+      )
+    : [];
+  return { headers, rows };
+}
+
+/** Read a CSV/TSV/XLSX table through the desktop backend. */
+export async function readTable(path: string): Promise<TableData> {
+  const raw = await invokeCommand<unknown>('read_table', { path });
+  return normalizeTable(raw);
+}
+
 /** A printer advertisement from `scan_printers` (Rust `PrinterDevice`). */
 export interface PrinterDevice {
   address: string;
