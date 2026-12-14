@@ -1,0 +1,23 @@
+[package]
+name = "niimbot-transport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NIIMBOT transports (BLE / mock) and the printer session state machine"
+
+[dependencies]
+niimbot-protocol = { path = "../niimbot-protocol" }
+niimbot-mock = { path = "../niimbot-mock" }
+async-trait = "0.1"
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+
+# BLE transport (Windows WinRT / macOS CoreBluetooth).
+btleplug = { version = "0.13", optional = true }
+futures = { version = "0.3", optional = true }
+
+[features]
+default = []
+ble = ["dep:btleplug", "dep:futures"]
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }

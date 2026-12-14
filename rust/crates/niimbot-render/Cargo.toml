@@ -1,0 +1,16 @@
+[package]
+name = "niimbot-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Label rendering for NIIMBOT printers: mm-based JSON documents to 1-bit packed rows"
+
+[dependencies]
+barcoders = "2"
+datamatrix = "0.3"
+fontdue = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

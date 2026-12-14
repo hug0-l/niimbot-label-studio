@@ -1,0 +1,248 @@
+//! Session tests against the virtual printer and scripted transports.
+//!
+//! The mock runs the real frame codec on both sides: requests are chunked into
+//! printer-sized writes, responses are chunked into BLE-sized reads, and the
+//! row store is compared with the input bitmap at the end.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use niimbot_mock::MockPrinter;
+use niimbot_protocol::{opcodes, Frame};
+use niimbot_transport::{
+    ConnectResult, MockTransport, PrintOptions, PrinterSession, SessionConfig, SessionError,
+    Transport, TransportError,
+};
+
+const WIDTH: u16 = 64;
+const HEIGHT: usize = 16;
+const STRIDE: usize = WIDTH as usize / 8;
+
+/// Deterministic bitmap with blank runs (rows 0-2 and row 7).
+fn test_bitmap() -> Vec<Vec<u8>> {
+    (0..HEIGHT)
+        .map(|y| {
+            if matches!(y, 0..=2 | 7) {
+                vec![0u8; STRIDE]
+            } else {
+                (0..STRIDE)
+                    .map(|x| ((x * 37 + y * 11 + 3) & 0xFF) as u8)
+                    .collect()
+            }
+        })
+        .collect()
+}
+
+fn fast_config() -> SessionConfig {
+    SessionConfig {
+        timeout: Duration::from_millis(80),
+        retries: 1,
+        poll_interval: Duration::from_millis(1),
+        max_polls: 2,
+    }
+}
+
+/// Rebuild the bitmap from the mock's row store.
+fn reconstruct(printer: &MockPrinter) -> Vec<u8> {
+    let mut out = Vec::new();
+    for row in 0..HEIGHT as u16 {
+        out.extend_from_slice(&printer.rows[&row]);
+    }
+    out
+}
+
+#[tokio::test]
+async fn connect_status_and_full_print_job() {
+    // Printer accepts 20-byte writes; reads are fragmented to 5 bytes.
+    let transport = MockTransport::new(MockPrinter::with_config(WIDTH, 302, 20)).with_chunk_size(5);
+    let mut session = PrinterSession::with_config(transport, fast_config());
+
+    assert_eq!(session.connect().await.unwrap(), ConnectResult::ConnectedV3);
+    assert!(session.is_connected());
+
+    let status = session.status().await.unwrap();
+    assert_eq!(status.protocol_version.raw(), 302);
+    assert_eq!(status.protocol_version.to_string(), "3.2");
+    assert_eq!(status.max_send_size, 20);
+    assert_eq!(session.max_send_size(), 20);
+
+    let rows = test_bitmap();
+    session
+        .print_job(&rows, WIDTH, &PrintOptions::default())
+        .await
+        .unwrap();
+
+    let printer = session.transport().printer();
+    assert!(printer.print_started);
+    assert_eq!(printer.page_rows, HEIGHT as u16);
+    assert_eq!(printer.page_cols, WIDTH);
+    assert_eq!(printer.rows.len(), HEIGHT);
+    // Every row, including the blank runs expanded by the mock, matches.
+    assert_eq!(reconstruct(printer), rows.concat());
+    // Blank runs were sent as 0x84, not as individual 0x85 rows.
+    assert!(printer
+        .log
+        .iter()
+        .any(|entry| entry.starts_with("cmd=0x84")));
+}
+
+#[tokio::test]
+async fn request_retries_after_a_dropped_response() {
+    let transport = MockTransport::new(MockPrinter::new());
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    session.connect().await.unwrap();
+
+    // Drop the first STATUS_DATA response: the request times out and retries.
+    session.transport_mut().drop_next_reads(1);
+    let status = session.status().await.unwrap();
+    assert_eq!(status.protocol_version.raw(), 302);
+
+    let status_requests = session
+        .transport()
+        .printer()
+        .log
+        .iter()
+        .filter(|entry| entry.starts_with("cmd=0xa5"))
+        .count();
+    assert_eq!(status_requests, 2, "one dropped attempt + one retry");
+}
+
+#[tokio::test]
+async fn request_fails_after_retries_are_exhausted() {
+    let transport = MockTransport::new(MockPrinter::new());
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    session.connect().await.unwrap();
+
+    // Two drops, two attempts (retries = 1).
+    session.transport_mut().drop_next_reads(2);
+    let err = session.status().await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            SessionError::Timeout {
+                cmd: 0xa5,
+                attempts: 2
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+}
+
+/// Transport that replays canned reads and records writes.
+struct ScriptedTransport {
+    reads: VecDeque<Vec<u8>>,
+    writes: Vec<Vec<u8>>,
+}
+
+impl ScriptedTransport {
+    fn new(reads: Vec<Vec<u8>>) -> Self {
+        Self {
+            reads: reads.into(),
+            writes: Vec::new(),
+        }
+    }
+}
+
+#[async_trait]
+impl Transport for ScriptedTransport {
+    async fn write(&mut self, data: &[u8]) -> Result<(), TransportError> {
+        self.writes.push(data.to_vec());
+        Ok(())
+    }
+
+    async fn read(&mut self) -> Result<Vec<u8>, TransportError> {
+        match self.reads.pop_front() {
+            Some(chunk) => Ok(chunk),
+            // Nothing left: wait forever, like an idle BLE link.
+            None => {
+                std::future::pending::<()>().await;
+                unreachable!()
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn unsolicited_frames_go_to_the_event_queue() {
+    let unsolicited = Frame::new(0xE0, vec![0x01]).to_bytes();
+    let heartbeat = Frame::new(opcodes::HEARTBEAT_RESP[0], vec![0u8; 10]).to_bytes();
+    let mut reads = unsolicited;
+    reads.extend_from_slice(&heartbeat);
+
+    let mut session =
+        PrinterSession::with_config(ScriptedTransport::new(vec![reads]), fast_config());
+    let response = session.heartbeat().await.unwrap();
+    assert_eq!(response.cmd, opcodes::HEARTBEAT_RESP[0]);
+    assert_eq!(response.data, vec![0u8; 10]);
+
+    let events = session.drain_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].cmd, 0xE0);
+}
+
+#[tokio::test]
+async fn connect_rejection_is_reported() {
+    let response = Frame::new(opcodes::CONNECT_RESP, vec![0x00]).to_bytes();
+    let mut session =
+        PrinterSession::with_config(ScriptedTransport::new(vec![response]), fast_config());
+    let err = session.connect().await.unwrap_err();
+    assert!(
+        matches!(err, SessionError::ConnectRejected(0)),
+        "unexpected error: {err:?}"
+    );
+    assert!(!session.is_connected());
+}
+
+#[tokio::test]
+async fn one_way_commands_have_no_response_mapping() {
+    let mut session = PrinterSession::new(MockTransport::default_printer());
+    let err = session.request(opcodes::PRINT_ROW, &[]).await.unwrap_err();
+    assert!(
+        matches!(err, SessionError::NoResponseMapping(opcodes::PRINT_ROW)),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[tokio::test]
+async fn row_width_is_validated_before_writing() {
+    let mut session = PrinterSession::new(MockTransport::default_printer());
+    let rows = vec![vec![0u8; STRIDE - 1]];
+    let err = session
+        .print_job(&rows, WIDTH, &PrintOptions::default())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            SessionError::RowWidth {
+                row: 0,
+                expected: 8,
+                got: 7
+            }
+        ),
+        "unexpected error: {err:?}"
+    );
+    // Nothing was sent.
+    assert!(session.transport().printer().log.is_empty());
+}
+
+#[tokio::test]
+async fn print_status_is_parsed() {
+    let mut session = PrinterSession::new(MockTransport::default_printer());
+    session.connect().await.unwrap();
+    let status = session.print_status().await.unwrap();
+    assert_eq!(status.page, 0);
+    assert_eq!(status.print_percent, 100);
+    assert_eq!(status.feed_percent, 100);
+    assert_eq!(status.error_code, 0);
+}
+
+#[tokio::test]
+async fn session_works_with_a_boxed_transport() {
+    // The trait is object-safe: transports can be chosen at run time.
+    let boxed: Box<dyn Transport> = Box::new(MockTransport::default_printer());
+    let mut session = PrinterSession::with_config(boxed, fast_config());
+    session.connect().await.unwrap();
+    assert!(session.is_connected());
+}

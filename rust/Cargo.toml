@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/niimbot-protocol",
     "crates/niimbot-mock",
+    "crates/niimbot-render",
+    "crates/niimbot-transport",
 ]
 
 [workspace.package]
