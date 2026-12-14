@@ -85,6 +85,10 @@ pub const SET_LABEL_TYPE_RESP: u8 = 0x33;
 pub const RFID_INFO: u8 = 0x1A;
 /// RFID info response.
 pub const RFID_INFO_RESP: u8 = 0x1B;
+/// RFID / ribbon tag info (request).
+pub const RFID_INFO2: u8 = 0x1C;
+/// RFID info response for the ribbon tag.
+pub const RFID_INFO2_RESP: u8 = 0x1D;
 /// Printer info query (request); the response is `0x40 + key`.
 pub const PRINTER_INFO: u8 = 0x40;
 /// Lowest PrinterInfo response opcode.
@@ -140,6 +144,7 @@ pub fn response_for(cmd: u8) -> Option<u8> {
         SET_PAGE_SIZE => Some(SET_PAGE_SIZE_RESP),
         PRINT_QUANTITY => Some(PRINT_QUANTITY_RESP),
         RFID_INFO => Some(RFID_INFO_RESP),
+        RFID_INFO2 => Some(RFID_INFO2_RESP),
         SET_DENSITY => Some(SET_DENSITY_RESP),
         SET_SPEED => Some(SET_SPEED_RESP),
         SET_LABEL_TYPE => Some(SET_LABEL_TYPE_RESP),
