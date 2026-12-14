@@ -73,6 +73,7 @@ export function Toolbar({
             key={option.id}
             type="button"
             className={lang === option.id ? 'active' : ''}
+            aria-pressed={lang === option.id}
             onClick={() => setLang(option.id)}
           >
             {option.label}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { ElementType, ImageElement, LabelDocument, LabelElement } from './types';
 import {
   createBlankDocument,
@@ -43,6 +44,41 @@ interface Toast {
   kind: ToastKind;
 }
 
+const TABS: Array<{ id: Tab; labelKey: string }> = [
+  { id: 'element', labelKey: 'app.tabElement' },
+  { id: 'layers', labelKey: 'app.tabLayers' },
+  { id: 'values', labelKey: 'app.tabValues' },
+  { id: 'label', labelKey: 'app.tabLabel' },
+];
+
+/** localStorage slot for the autosaved draft of the current document. */
+const DRAFT_KEY = 'niimbot.draft';
+
+function readDraft(): unknown {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? (JSON.parse(raw) as unknown) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(doc: LabelDocument): void {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(serializeDocument(doc)));
+  } catch {
+    // Autosave is best-effort: storage may be full (embedded images) or unavailable.
+  }
+}
+
+function clearDraft(): void {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Storage can be unavailable (private mode); nothing to clear then.
+  }
+}
+
 export default function App() {
   const { t } = useI18n();
   const printer = usePrinter();
@@ -52,9 +88,12 @@ export default function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [backendBusy, setBackendBusy] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  // True when the document has edits that were not saved/opened yet.
+  const [dirty, setDirty] = useState(false);
   // Editor-only element metadata (name / hidden / locked), keyed by element id.
   const [editorState, setEditorState] = useState<EditorStateMap>({});
   const stageRef = useRef<CanvasStageHandle>(null);
+  const draftAskedRef = useRef(false);
 
   const selected = doc.elements.find((e) => e.id === selectedId) ?? null;
 
@@ -66,6 +105,39 @@ export default function App() {
 
   const notify = (text: string, kind: ToastKind = 'info') => setToast({ text, kind });
 
+  /** Apply an edit and mark the document as unsaved. */
+  const editDoc = useCallback((updater: (d: LabelDocument) => LabelDocument) => {
+    setDoc(updater);
+    setDirty(true);
+  }, []);
+
+  // Autosave unsaved edits so a reload can offer to restore them.
+  useEffect(() => {
+    if (!dirty) return;
+    const timer = window.setTimeout(() => writeDraft(doc), 400);
+    return () => window.clearTimeout(timer);
+  }, [doc, dirty]);
+
+  // Offer to restore a draft from a previous session, once.
+  useEffect(() => {
+    if (draftAskedRef.current) return;
+    draftAskedRef.current = true;
+    const draft = readDraft();
+    if (draft === null) return;
+    if (window.confirm(t('app.restoreDraft'))) {
+      try {
+        setDoc(parseDocument(draft));
+        setSelectedId(null);
+        setEditorState({});
+        setDirty(true);
+      } catch {
+        clearDraft();
+      }
+    } else {
+      clearDraft();
+    }
+  }, [t]);
+
   const selectElement = (id: string | null) => {
     setSelectedId(id);
     if (id) setTab('element');
@@ -75,17 +147,17 @@ export default function App() {
   const selectLayer = (id: string | null) => setSelectedId(id);
 
   const updateElement = useCallback((id: string, patch: ElementPatch) => {
-    setDoc((d) => ({
+    editDoc((d) => ({
       ...d,
       elements: d.elements.map((e) => (e.id === id ? ({ ...e, ...patch } as LabelElement) : e)),
     }));
-  }, []);
+  }, [editDoc]);
 
   const deleteElement = useCallback((id: string) => {
-    setDoc((d) => ({ ...d, elements: d.elements.filter((e) => e.id !== id) }));
+    editDoc((d) => ({ ...d, elements: d.elements.filter((e) => e.id !== id) }));
     setSelectedId((current) => (current === id ? null : current));
     setEditorState((state) => removeElementEditorState(state, id));
-  }, []);
+  }, [editDoc]);
 
   const toggleHidden = useCallback((id: string) => {
     setEditorState((state) =>
@@ -101,7 +173,7 @@ export default function App() {
 
   /** Move one element up/down in the stack (up = towards the front). */
   const moveLayer = useCallback((id: string, dir: 'up' | 'down') => {
-    setDoc((d) => {
+    editDoc((d) => {
       const index = d.elements.findIndex((e) => e.id === id);
       const target = dir === 'up' ? index + 1 : index - 1;
       if (index < 0 || target < 0 || target >= d.elements.length) return d;
@@ -110,11 +182,11 @@ export default function App() {
       elements.splice(target, 0, el);
       return { ...d, elements };
     });
-  }, []);
+  }, [editDoc]);
 
   /** Apply a new document order coming from the layers panel (bottom-most first). */
   const reorderLayers = useCallback((idsBottomFirst: string[]) => {
-    setDoc((d) => {
+    editDoc((d) => {
       const byId = new Map(d.elements.map((e) => [e.id, e]));
       const elements = idsBottomFirst
         .map((id) => byId.get(id))
@@ -122,13 +194,13 @@ export default function App() {
       if (elements.length !== d.elements.length) return d;
       return { ...d, elements };
     });
-  }, []);
+  }, [editDoc]);
 
   const duplicate = (id: string) => {
     const index = doc.elements.findIndex((e) => e.id === id);
     if (index < 0) return;
     const copy = duplicateElement(doc.elements[index]);
-    setDoc((d) => {
+    editDoc((d) => {
       const elements = [...d.elements];
       const at = d.elements.findIndex((e) => e.id === id);
       elements.splice(at + 1, 0, copy);
@@ -138,7 +210,7 @@ export default function App() {
   };
 
   const zOrder = (id: string, dir: 'up' | 'down' | 'front' | 'back') => {
-    setDoc((d) => {
+    editDoc((d) => {
       const index = d.elements.findIndex((e) => e.id === id);
       if (index < 0) return d;
       const elements = [...d.elements];
@@ -158,7 +230,7 @@ export default function App() {
 
   const addElement = (type: ElementType) => {
     const el = createElement(type, doc);
-    setDoc((d) => ({ ...d, elements: [...d.elements, el] }));
+    editDoc((d) => ({ ...d, elements: [...d.elements, el] }));
     setSelectedId(el.id);
     setTab('element');
   };
@@ -167,7 +239,7 @@ export default function App() {
     const data = await pickImageDataUrl();
     if (!data) return;
     const el = { ...createElement('image', doc), path: data } as ImageElement;
-    setDoc((d) => ({ ...d, elements: [...d.elements, el] }));
+    editDoc((d) => ({ ...d, elements: [...d.elements, el] }));
     setSelectedId(el.id);
     setTab('element');
   };
@@ -178,16 +250,21 @@ export default function App() {
   };
 
   const newDocument = () => {
-    if (doc.elements.length > 0 && !window.confirm(t('app.confirmNew'))) {
+    if (dirty && !window.confirm(t('app.confirmNew'))) {
       return;
     }
     setDoc(createBlankDocument());
     setSelectedId(null);
     setEditorState({});
     setTab('element');
+    setDirty(false);
+    clearDraft();
   };
 
   const openDocument = async () => {
+    if (dirty && !window.confirm(t('app.confirmOpen'))) {
+      return;
+    }
     const file = await readTextFile('.json,application/json');
     if (!file) return;
     try {
@@ -195,6 +272,8 @@ export default function App() {
       setDoc(parsed);
       setSelectedId(null);
       setEditorState({});
+      setDirty(false);
+      clearDraft();
       notify(t('app.opened', { name: file.name }), 'success');
     } catch (err) {
       notify(
@@ -212,12 +291,16 @@ export default function App() {
     setSelectedId(null);
     setEditorState({});
     setTab('element');
+    // Template content is not saved to a file yet, so it counts as unsaved.
+    setDirty(true);
     notify(t('app.templateLoaded', { name }), 'success');
   };
 
   const saveDocument = () => {
     const json = `${JSON.stringify(serializeDocument(doc), null, 2)}\n`;
     downloadText(json, 'label.json');
+    setDirty(false);
+    clearDraft();
     notify(t('app.saved'), 'success');
   };
 
@@ -302,6 +385,20 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  /** Arrow / Home / End move between tabs and follow the selected one. */
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, id: Tab) => {
+    const index = TABS.findIndex((tabDef) => tabDef.id === id);
+    let next: Tab | null = null;
+    if (event.key === 'ArrowRight') next = TABS[(index + 1) % TABS.length].id;
+    else if (event.key === 'ArrowLeft') next = TABS[(index - 1 + TABS.length) % TABS.length].id;
+    else if (event.key === 'Home') next = TABS[0].id;
+    else if (event.key === 'End') next = TABS[TABS.length - 1].id;
+    if (!next) return;
+    event.preventDefault();
+    setTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
+
   return (
     <div className="app">
       <Toolbar
@@ -328,41 +425,33 @@ export default function App() {
 
         <aside className="sidebar">
           <div className="tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              className={tab === 'element' ? 'tab active' : 'tab'}
-              onClick={() => setTab('element')}
-            >
-              {t('app.tabElement')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={tab === 'layers' ? 'tab active' : 'tab'}
-              onClick={() => setTab('layers')}
-            >
-              {t('app.tabLayers')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={tab === 'values' ? 'tab active' : 'tab'}
-              onClick={() => setTab('values')}
-            >
-              {t('app.tabValues')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={tab === 'label' ? 'tab active' : 'tab'}
-              onClick={() => setTab('label')}
-            >
-              {t('app.tabLabel')}
-            </button>
+            {TABS.map((tabDef) => {
+              const selectedTab = tab === tabDef.id;
+              return (
+                <button
+                  key={tabDef.id}
+                  id={`tab-${tabDef.id}`}
+                  type="button"
+                  role="tab"
+                  className={selectedTab ? 'tab active' : 'tab'}
+                  aria-selected={selectedTab}
+                  aria-controls={`panel-${tabDef.id}`}
+                  tabIndex={selectedTab ? 0 : -1}
+                  onClick={() => setTab(tabDef.id)}
+                  onKeyDown={(event) => onTabKeyDown(event, tabDef.id)}
+                >
+                  {t(tabDef.labelKey)}
+                </button>
+              );
+            })}
           </div>
           <div className="tab-body">
-            {tab === 'element' && (
+            <div
+              id="panel-element"
+              role="tabpanel"
+              aria-labelledby="tab-element"
+              hidden={tab !== 'element'}
+            >
               <PropertiesPanel
                 doc={doc}
                 element={selected}
@@ -372,8 +461,13 @@ export default function App() {
                 onZOrder={zOrder}
                 onPickImage={(id) => void pickImageFor(id)}
               />
-            )}
-            {tab === 'layers' && (
+            </div>
+            <div
+              id="panel-layers"
+              role="tabpanel"
+              aria-labelledby="tab-layers"
+              hidden={tab !== 'layers'}
+            >
               <LayersPanel
                 elements={doc.elements}
                 selectedId={selectedId}
@@ -384,22 +478,32 @@ export default function App() {
                 onToggleLocked={toggleLocked}
                 onDelete={deleteElement}
               />
-            )}
-            {tab === 'values' && (
+            </div>
+            <div
+              id="panel-values"
+              role="tabpanel"
+              aria-labelledby="tab-values"
+              hidden={tab !== 'values'}
+            >
               <ValuesEditor
                 values={doc.values}
-                onChange={(values) => setDoc((d) => ({ ...d, values }))}
+                onChange={(values) => editDoc((d) => ({ ...d, values }))}
               />
-            )}
-            {tab === 'label' && (
+            </div>
+            <div
+              id="panel-label"
+              role="tabpanel"
+              aria-labelledby="tab-label"
+              hidden={tab !== 'label'}
+            >
               <LabelSettings
                 doc={doc}
-                onChange={(patch) => setDoc((d) => ({ ...d, ...patch }))}
+                onChange={(patch) => editDoc((d) => ({ ...d, ...patch }))}
                 onTestBackend={() => void testBackend()}
                 backendBusy={backendBusy}
                 printer={printer}
               />
-            )}
+            </div>
           </div>
         </aside>
       </div>
@@ -430,7 +534,15 @@ export default function App() {
         <span className="version">v0.1</span>
       </footer>
 
-      {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}
+      {toast && (
+        <div
+          className={`toast ${toast.kind}`}
+          role={toast.kind === 'error' ? 'alert' : 'status'}
+          aria-live={toast.kind === 'error' ? undefined : 'polite'}
+        >
+          {toast.text}
+        </div>
+      )}
 
       <TemplatesGallery
         open={templatesOpen}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LabelDocument } from '../types';
 import { isTauri, listTemplates, readTemplate } from '../lib/tauri';
 import type { TemplateEntry } from '../lib/tauri';
@@ -31,6 +31,9 @@ export function TemplatesGallery({ open, onClose, onLoad }: Props) {
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<GalleryItem[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -63,10 +66,52 @@ export function TemplatesGallery({ open, onClose, onLoad }: Props) {
     };
   }, [open]);
 
+  // Move focus into the dialog on open and restore it to the trigger on close.
+  useEffect(() => {
+    if (!open) return;
+    restoreFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeRef.current?.focus();
+    return () => {
+      restoreFocusRef.current?.focus();
+      restoreFocusRef.current = null;
+    };
+  }, [open]);
+
+  // Escape closes the dialog; Tab / Shift+Tab stay inside it.
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.getClientRects().length > 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !dialog.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !dialog.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -97,13 +142,25 @@ export function TemplatesGallery({ open, onClose, onLoad }: Props) {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="modal" role="dialog" aria-modal="true" aria-label={t('templates.title')}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('templates.title')}
+        tabIndex={-1}
+      >
         <div className="modal-head">
           <div>
             <div className="modal-title">{t('templates.title')}</div>
             <div className="modal-sub">{t('templates.subtitle')}</div>
           </div>
-          <button type="button" className="small-btn modal-close" onClick={onClose}>
+          <button
+            ref={closeRef}
+            type="button"
+            className="small-btn modal-close"
+            onClick={onClose}
+          >
             {t('templates.close')}
           </button>
         </div>

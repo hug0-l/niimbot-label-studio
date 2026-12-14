@@ -1,5 +1,9 @@
 import { useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from 'react';
 import type { ElementType, LabelElement } from '../types';
 import { elementEditorState } from '../editorState';
 import type { EditorStateMap } from '../editorState';
@@ -77,6 +81,48 @@ export function LayersPanel({
   // Display order is the reverse of the document order: topmost first.
   const rows = elements.slice().reverse();
   const fromVisual = dragId ? rows.findIndex((el) => el.id === dragId) : -1;
+
+  // Roving tabindex: the list is one tab stop, arrow keys move within it.
+  const activeId = rows.some((el) => el.id === selectedId) ? selectedId : rows[0]?.id;
+
+  const focusRow = (index: number) => {
+    if (rows.length === 0) return;
+    const target = rows[Math.max(0, Math.min(rows.length - 1, index))];
+    onSelect(target.id);
+    rowRefs.current.get(target.id)?.focus();
+  };
+
+  const onRowKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+    visualIndex: number,
+    id: string,
+  ) => {
+    if (event.target !== event.currentTarget) return;
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault();
+        focusRow(visualIndex + 1);
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        focusRow(visualIndex - 1);
+        break;
+      case 'Home':
+        event.preventDefault();
+        focusRow(0);
+        break;
+      case 'End':
+        event.preventDefault();
+        focusRow(rows.length - 1);
+        break;
+      case 'Enter':
+      case ' ':
+        event.preventDefault();
+        onSelect(id);
+        break;
+      default:
+    }
+  };
 
   const setInsertion = (index: number | null) => {
     insertAtRef.current = index;
@@ -182,15 +228,10 @@ export function LayersPanel({
                 className={className}
                 role="option"
                 aria-selected={selected}
-                tabIndex={0}
+                tabIndex={el.id === activeId ? 0 : -1}
                 title={t('layers.hint')}
                 onClick={() => onSelect(el.id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    onSelect(el.id);
-                  }
-                }}
+                onKeyDown={(event) => onRowKeyDown(event, visualIndex, el.id)}
                 onPointerDown={(event) => onPointerDown(event, el.id)}
                 onPointerMove={onPointerMove}
                 onPointerUp={endDrag}
@@ -209,6 +250,7 @@ export function LayersPanel({
                     title={hidden ? t('layers.show') : t('layers.hide')}
                     aria-label={hidden ? t('layers.show') : t('layers.hide')}
                     aria-pressed={hidden}
+                    tabIndex={el.id === activeId ? 0 : -1}
                     onClick={(event) => {
                       event.stopPropagation();
                       onToggleHidden(el.id);
@@ -221,6 +263,7 @@ export function LayersPanel({
                     title={locked ? t('layers.unlock') : t('layers.lock')}
                     aria-label={locked ? t('layers.unlock') : t('layers.lock')}
                     aria-pressed={locked}
+                    tabIndex={el.id === activeId ? 0 : -1}
                     onClick={(event) => {
                       event.stopPropagation();
                       onToggleLocked(el.id);
@@ -233,6 +276,7 @@ export function LayersPanel({
                     className="danger"
                     title={t('layers.delete')}
                     aria-label={t('layers.delete')}
+                    tabIndex={el.id === activeId ? 0 : -1}
                     onClick={(event) => {
                       event.stopPropagation();
                       onDelete(el.id);
