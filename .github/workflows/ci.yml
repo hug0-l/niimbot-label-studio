@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo test
+        working-directory: rust
+        run: cargo test --workspace
+
+  python:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: deps
+        run: pip install -r lab/requirements.txt openpyxl ppf-datamatrix python-barcode segno
+      - name: frame codec self-test
+        run: python analysis/niimbot_frame.py --selftest
+      - name: mock printer round-trip
+        run: python lab/mock_printer.py
+      - name: batch dry run
+        run: python lab/batch_print.py --values "CI-001,CI-002" --dpi 300 --dry-run --outdir "$env:RUNNER_TEMP\batch_out"
