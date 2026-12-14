@@ -36,6 +36,28 @@ Updated: 2026-12-14
 Account/login, cloud templates/goods/shop, VIP, cloud OCR, OSS assets, MQTT
 sessions, cloud fonts, cloud firmware download, push/ads.
 
+### 3. Grayscale (16-level) across the Rust stack
+- `niimbot-render`: 16-level gray output (Rec.601 luminance, `level = clamp(round(v/16), 0, 15)`,
+  error diffusion 5/16, 2/16, 6/16, 3/16, LUT `level*17`), matching the verified Python path.
+- `niimbot-protocol`: `0x8d` gray-row payload encoder (sub-commands `0x84` blank / `0x86` data,
+  16-bit length, run descriptors).
+- CLI/GUI: gray print option when the printer reports 16-gray support.
+
+### 4. Virtual standard printer bridge (IPP / RAW)
+- Goal: the NIIMBOT appears as a normal OS printer so any application can print
+  to it, not only our editor.
+- Design A (recommended): a local IPP Everywhere server inside the desktop app,
+  advertised with mDNS/Bonjour. macOS and Windows 10+ both add it as a network
+  printer with the built-in IPP class driver. Accept PDF, PNG/JPEG and PWG Raster.
+- Design B (fallback): a RAW TCP 9100 endpoint that accepts NIIMBOT frames /
+  packed rows for tooling that already speaks the protocol.
+- Pipeline: spool job -> rasterize (images natively; PDF via an external engine
+  such as pdfium or pdftoppm) -> 1-bit at printer dpi -> scale/crop to printhead
+  width -> one label per page -> BLE transport -> printer.
+- Risks: PDF rasterization dependency, driverless IPP compatibility matrices,
+  label length from page size, and no hardware for end-to-end validation yet
+  (mock transport tests only).
+
 ## Later (needs hardware)
 
 - Validate BLE discovery/GATT on the D11 Pro (142 dots, 300 dpi).
