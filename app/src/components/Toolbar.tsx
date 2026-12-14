@@ -93,6 +93,11 @@ export function Toolbar({
       <div className="spacer" />
 
       <div className="lang-switch" role="group" aria-label={t('toolbar.language')}>
+        <span
+          className="lang-indicator"
+          aria-hidden="true"
+          style={{ transform: `translateX(${Math.max(0, LANGS.findIndex((o) => o.id === lang)) * 100}%)` }}
+        />
         {LANGS.map((option) => (
           <button
             key={option.id}

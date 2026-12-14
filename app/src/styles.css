@@ -801,13 +801,28 @@ input[type="number"] {
 /* ------------------------------------------------------- language switch */
 
 .lang-switch {
+  position: relative;
   display: inline-flex;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 999px;
 }
 
+.lang-indicator {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 50%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: transform var(--motion-fast) var(--ease-out);
+  pointer-events: none;
+}
+
 .lang-switch button {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 44px;
   padding: 6px 9px;
   background: transparent;
   border: none;
@@ -821,7 +836,6 @@ input[type="number"] {
 }
 
 .lang-switch button.active {
-  background: var(--accent);
   color: var(--accent-ink);
   font-weight: 600;
 }
