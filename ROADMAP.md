@@ -92,6 +92,14 @@ Updated: 2026-12-14
   respect `prefers-reduced-motion: reduce` with an instant fallback.
 - i18n (en + zh-TW), Playwright coverage for the menu and a reduced-motion check.
 
+### 7. Canvas rotation and settings IA
+- Apply a template's `canvasRotate` when loading it (currently ignored - likely
+  why some NIIMBOT templates look wrong), and add a view-only rotation control
+  (0/90/180/270) that does not change the exported output.
+- Reorganise the right panel: Label (design geometry/paper/model), Print
+  (density/speed/copies/mode/half cut/test page/preview), Device (connection,
+  RFID, calibration, usage, firmware - the existing modal).
+
 ## Cloud policy
 
 - **Excluded**: telemetry, ads/push, account/login, cloud-dependent workflows,
