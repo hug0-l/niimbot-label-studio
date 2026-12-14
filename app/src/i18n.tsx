@@ -198,7 +198,7 @@ const en: Dict = {
   'consumable.queryOfficial': 'Query official',
   'consumable.querying': 'Querying…',
   'consumable.officialHint':
-    'Uses your NIIMBOT account token (NIIMBOT_TOKEN or ~/.niimbot_token).',
+    "Looks up the label size on NIIMBOT's public endpoint (no account token needed).",
   'consumable.readFailed': 'RFID read failed: {error}',
   'consumable.lookupFailed': 'Catalog lookup failed: {error}',
   'consumable.saveFailed': 'Could not save the label size: {error}',
@@ -503,7 +503,7 @@ const zhTW: Dict = {
   'consumable.deleted': '已刪除標籤尺寸',
   'consumable.queryOfficial': '查詢官方',
   'consumable.querying': '查詢中…',
-  'consumable.officialHint': '使用您的 NIIMBOT 帳號權杖（NIIMBOT_TOKEN 或 ~/.niimbot_token）。',
+  'consumable.officialHint': '使用官方公開端點查詢標籤尺寸（無需帳號權杖）。',
   'consumable.readFailed': 'RFID 讀取失敗：{error}',
   'consumable.lookupFailed': '目錄查詢失敗：{error}',
   'consumable.saveFailed': '無法儲存標籤尺寸：{error}',

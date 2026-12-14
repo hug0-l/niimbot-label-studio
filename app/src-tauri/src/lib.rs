@@ -896,59 +896,97 @@ fn delete_label_size(key: String) -> Result<bool, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Official label-size lookup (optional, token-gated)
+// Official label-size lookup (read-only, public helper)
 // ---------------------------------------------------------------------------
 
-/// Read the user's NIIMBOT token from `NIIMBOT_TOKEN` or `~/.niimbot_token`.
-fn niimbot_token() -> Option<String> {
-    if let Ok(token) = std::env::var("NIIMBOT_TOKEN") {
-        let token = token.trim();
-        if !token.is_empty() {
-            return Some(token.to_string());
+/// Documented by the NIIMBOT community wiki (CC-BY-SA-4.0):
+/// `POST https://print.niimbot.com/api/template/getCloudTemplateByOneCode`
+/// with `{"oneCode": "<rfid one code>"}` and a `niimbot-user-agent` header.
+const OFFICIAL_ONE_CODE_URL: &str =
+    "https://print.niimbot.com/api/template/getCloudTemplateByOneCode";
+
+/// First `{width, height}` numeric pair in a JSON tree, breadth first so the
+/// label's own size wins over the sizes of its elements.
+fn find_label_size(value: &serde_json::Value) -> Option<(f64, f64)> {
+    let mut queue = std::collections::VecDeque::from([value]);
+    while let Some(node) = queue.pop_front() {
+        match node {
+            serde_json::Value::Object(map) => {
+                let width = map.get("width").and_then(|v| v.as_f64());
+                let height = map.get("height").and_then(|v| v.as_f64());
+                if let (Some(w), Some(h)) = (width, height) {
+                    if w > 0.0 && h > 0.0 {
+                        return Some((w, h));
+                    }
+                }
+                queue.extend(map.values());
+            }
+            serde_json::Value::Array(items) => queue.extend(items),
+            _ => {}
         }
     }
-    let path = home_dir()?.join(".niimbot_token");
-    std::fs::read_to_string(path)
-        .ok()
-        .map(|token| token.trim().to_string())
-        .filter(|token| !token.is_empty())
+    None
 }
 
-/// Look up an official label size by consumable barcode (read-only).
+/// Look up an official label size by consumable one-code (read-only).
 ///
-/// Requires the user's own token. The app strings evidence three candidate
-/// REST paths but not their parameters, so no request is made yet; the
-/// request builder stays commented until the shape is confirmed.
+/// Uses the public endpoint documented by the community wiki; no account token
+/// is required.
 #[tauri::command]
-fn query_official_label_size(barcode: String) -> Result<LabelSizeEntry, String> {
-    let _token = niimbot_token()
-        .ok_or_else(|| "NIIMBOT token required (NIIMBOT_TOKEN or ~/.niimbot_token)".to_string())?;
-    let barcode = barcode.trim();
-    if barcode.is_empty() {
-        return Err("barcode is empty".to_string());
+async fn query_official_label_size(barcode: String) -> Result<LabelSizeEntry, String> {
+    let one_code = barcode.trim().to_string();
+    if one_code.is_empty() {
+        return Err("one code is empty".to_string());
     }
-    // Evidence from app_strings.txt (NIIMBOT app v6.7.2, Dart AOT strings):
-    //   /materialLib/                         (also /materialLib/page, /materialLib/get/vip-ids)
-    //   /product/customStorage/scanCode/v2
-    //   /template/getCloudTemplateByScanCode  (callers: fetchCloudTemplateByScanCode,
-    //                                          queryCloudTemplateByScanCode)
-    // Base URL: https://print.niimbot.com (analysis/protocol.md §3.4).
-    // None of these strings carries the query or body shape, and the REST
-    // client is DexVMP-protected, so the parameter names cannot be evidenced.
-    //
-    // Request builder for when the shape is confirmed (read-only GET, own account):
-    // let url = format!("https://print.niimbot.com/materialLib/{barcode}");
-    // let response = ureq::get(&url)
-    //     .set("Authorization", &token)
-    //     .call()
-    //     .map_err(|err| format!("official lookup failed: {err}"))?;
-    // let entry: LabelSizeEntry = response.into_json()...;
-    Err(format!(
-        "official label-size lookup is not available: endpoint not confirmed for barcode {barcode}. \
-         The app references /materialLib/, /product/customStorage/scanCode/v2 and \
-         /template/getCloudTemplateByScanCode, but their request parameters are not evidenced; \
-         no network request was made."
-    ))
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|err| format!("http client: {err}"))?;
+    let response = client
+        .post(OFFICIAL_ONE_CODE_URL)
+        .header("niimbot-user-agent", "AppVersionName/999.0.0")
+        .json(&serde_json::json!({ "oneCode": one_code }))
+        .send()
+        .await
+        .map_err(|err| format!("official lookup failed: {err}"))?;
+    let status = response.status();
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|err| format!("official lookup returned invalid JSON (HTTP {status}): {err}"))?;
+    if !status.is_success() {
+        return Err(format!("official lookup failed: HTTP {status}"));
+    }
+    let (width_mm, height_mm) = find_label_size(&body).ok_or_else(|| {
+        let preview: String = body.to_string().chars().take(300).collect();
+        format!("official lookup response has no label size: {preview}")
+    })?;
+    Ok(LabelSizeEntry {
+        width_mm,
+        height_mm,
+        label_type: String::new(),
+        material: String::new(),
+        note: "official".to_string(),
+        updated: iso_now(),
+    })
+}
+
+#[cfg(test)]
+mod official_tests {
+    use super::find_label_size;
+
+    #[test]
+    fn finds_the_first_label_size_pair() {
+        let v = serde_json::json!({
+            "data": { "template": {
+                "width": 12.0, "height": 22.0,
+                "elements": [{ "width": 3, "height": 3 }]
+            }}
+        });
+        assert_eq!(find_label_size(&v), Some((12.0, 22.0)));
+        assert_eq!(find_label_size(&serde_json::json!({ "x": 1 })), None);
+        assert_eq!(find_label_size(&serde_json::json!([{ "width": 0, "height": 5 }])), None);
+    }
 }
 
 #[cfg(test)]
