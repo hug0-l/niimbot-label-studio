@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Group, Image as KonvaImage, Line, Rect, Text as KonvaText } from 'react-konva';
 import type Konva from 'konva';
 import type { GraphKind, LabelElement, QrEc, TextAlign } from '../types';
@@ -9,6 +10,9 @@ import type { Lang, Translate } from '../i18n';
 import { useCodePreview } from '../hooks/useCodePreview';
 import { blankImageSrc, useHtmlImage } from '../hooks/useHtmlImage';
 import { snapClamp, snapRectToBounds } from '../snap';
+import type { RectMm } from '../snap';
+import { fitText, MIN_FIT_FONT_MM } from '../lib/fitText';
+import { measureTextWidth } from '../lib/measureText';
 import {
   formatDateText,
   parseGraphPoints,
@@ -23,6 +27,7 @@ export interface ElementPatch {
   h_mm?: number;
   text?: string;
   font_size_mm?: number;
+  auto_font_size?: boolean;
   font_family?: string;
   font_path?: string;
   align?: TextAlign;
@@ -58,11 +63,46 @@ interface Props {
   labelHeightMm: number;
   onSelect: (id: string, additive?: boolean) => void;
   onChange: (id: string, patch: ElementPatch) => void;
+  /** Called with the element id while it is dragged/resized, null afterwards. */
+  onManipulate?: (id: string | null) => void;
   onContextMenu: (x: number, y: number, id: string | null) => void;
 }
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+/**
+ * Coalesce high-frequency patches into one `onChange` per animation frame.
+ * `cancel` drops a pending patch (the end handler commits the final value).
+ */
+function useRafPatch(onChange: (id: string, patch: ElementPatch) => void) {
+  const pending = useRef<{ id: string; patch: ElementPatch } | null>(null);
+  const frame = useRef<number | null>(null);
+
+  const cancel = useCallback(() => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    pending.current = null;
+  }, []);
+
+  const schedule = useCallback(
+    (id: string, patch: ElementPatch) => {
+      pending.current = { id, patch: { ...pending.current?.patch, ...patch } };
+      if (frame.current !== null) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = null;
+        const next = pending.current;
+        pending.current = null;
+        if (next) onChange(next.id, next.patch);
+      });
+    },
+    [onChange],
+  );
+
+  useEffect(() => cancel, [cancel]);
+
+  return { schedule, cancel };
 }
 
 /** Ink colour used by every element preview. */
@@ -77,12 +117,17 @@ export function ElementNode({
   labelHeightMm,
   onSelect,
   onChange,
+  onManipulate,
   onContextMenu,
 }: Props) {
   const { t, lang } = useI18n();
-  const w = element.w_mm * BASE_PX_PER_MM;
-  const h = element.h_mm * BASE_PX_PER_MM;
+  // During a transformer gesture the Konva node keeps its start width/height:
+  // committing live document updates must not fight the node's scale.
+  const [frozenSize, setFrozenSize] = useState<{ w: number; h: number } | null>(null);
+  const w = (frozenSize?.w ?? element.w_mm) * BASE_PX_PER_MM;
+  const h = (frozenSize?.h ?? element.h_mm) * BASE_PX_PER_MM;
   const snapping = snapGridMm > 0;
+  const { schedule, cancel } = useRafPatch(onChange);
 
   /** Snap when enabled, otherwise keep the historical 0.1 mm rounding. */
   const quantize = (value: number, min: number, max = Number.POSITIVE_INFINITY): number =>
@@ -112,6 +157,27 @@ export function ElementNode({
       }
     : undefined;
 
+  /** Current rect in mm, quantized exactly like the end handlers. */
+  const liveRect = (node: Konva.Node): RectMm => {
+    const xMm = node.x() / BASE_PX_PER_MM;
+    const yMm = node.y() / BASE_PX_PER_MM;
+    const wMm = (node.width() * node.scaleX()) / BASE_PX_PER_MM;
+    const hMm = (node.height() * node.scaleY()) / BASE_PX_PER_MM;
+    if (snapping) {
+      return snapRectToBounds(
+        { x: xMm, y: yMm, w: wMm, h: hMm },
+        snapGridMm,
+        { width: labelWidthMm, height: labelHeightMm },
+      );
+    }
+    return {
+      x: Math.max(0, round1(xMm)),
+      y: Math.max(0, round1(yMm)),
+      w: Math.max(1, round1(wMm)),
+      h: Math.max(1, round1(hMm)),
+    };
+  };
+
   const common = {
     id: element.id,
     name: 'label-element',
@@ -122,16 +188,12 @@ export function ElementNode({
     onMouseDown: (e: Konva.KonvaEventObject<MouseEvent>) =>
       onSelect(element.id, e.evt.shiftKey || e.evt.ctrlKey || e.evt.metaKey),
     onTap: () => onSelect(element.id),
-    onDragStart: () => onSelect(element.id),
-    onContextMenu: (e: Konva.KonvaEventObject<MouseEvent>) => {
-      e.evt.preventDefault();
-      // Keep the stage's empty-canvas handler out of it.
-      e.cancelBubble = true;
+    onDragStart: () => {
       onSelect(element.id);
-      onContextMenu(e.evt.clientX, e.evt.clientY, element.id);
+      onManipulate?.(element.id);
     },
-    onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
-      onChange(element.id, {
+    onDragMove: (e: Konva.KonvaEventObject<DragEvent>) => {
+      schedule(element.id, {
         x_mm: quantize(
           e.target.x() / BASE_PX_PER_MM,
           0,
@@ -144,47 +206,83 @@ export function ElementNode({
         ),
       });
     },
+    onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
+      cancel();
+      onChange(element.id, {
+        x_mm: quantize(
+          e.target.x() / BASE_PX_PER_MM,
+          0,
+          snapping ? Math.max(0, labelWidthMm - element.w_mm) : Number.POSITIVE_INFINITY,
+        ),
+        y_mm: quantize(
+          e.target.y() / BASE_PX_PER_MM,
+          0,
+          snapping ? Math.max(0, labelHeightMm - element.h_mm) : Number.POSITIVE_INFINITY,
+        ),
+      });
+      onManipulate?.(null);
+    },
+    onTransformStart: () => {
+      setFrozenSize({ w: element.w_mm, h: element.h_mm });
+      onSelect(element.id);
+      onManipulate?.(element.id);
+    },
+    onTransform: (e: Konva.KonvaEventObject<Event>) => {
+      const rect = liveRect(e.target);
+      schedule(element.id, { x_mm: rect.x, y_mm: rect.y, w_mm: rect.w, h_mm: rect.h });
+    },
     onTransformEnd: (e: Konva.KonvaEventObject<Event>) => {
       const node = e.target;
-      const sx = node.scaleX();
-      const sy = node.scaleY();
+      const rect = liveRect(node);
       node.scaleX(1);
       node.scaleY(1);
-      const xMm = node.x() / BASE_PX_PER_MM;
-      const yMm = node.y() / BASE_PX_PER_MM;
-      const wMm = (node.width() * sx) / BASE_PX_PER_MM;
-      const hMm = (node.height() * sy) / BASE_PX_PER_MM;
-      if (snapping) {
-        const rect = snapRectToBounds(
-          { x: xMm, y: yMm, w: wMm, h: hMm },
-          snapGridMm,
-          { width: labelWidthMm, height: labelHeightMm },
-        );
-        onChange(element.id, { x_mm: rect.x, y_mm: rect.y, w_mm: rect.w, h_mm: rect.h });
-      } else {
-        onChange(element.id, {
-          x_mm: Math.max(0, round1(xMm)),
-          y_mm: Math.max(0, round1(yMm)),
-          w_mm: Math.max(1, round1(wMm)),
-          h_mm: Math.max(1, round1(hMm)),
-        });
-      }
+      // Apply the committed geometry immediately; the props below match it,
+      // so there is no one-frame jump before React re-renders.
+      node.x(rect.x * BASE_PX_PER_MM);
+      node.y(rect.y * BASE_PX_PER_MM);
+      node.width(rect.w * BASE_PX_PER_MM);
+      node.height(rect.h * BASE_PX_PER_MM);
+      cancel();
+      setFrozenSize(null);
+      onChange(element.id, { x_mm: rect.x, y_mm: rect.y, w_mm: rect.w, h_mm: rect.h });
+      onManipulate?.(null);
+    },
+    onContextMenu: (e: Konva.KonvaEventObject<MouseEvent>) => {
+      e.evt.preventDefault();
+      // Keep the stage's empty-canvas handler out of it.
+      e.cancelBubble = true;
+      onSelect(element.id);
+      onContextMenu(e.evt.clientX, e.evt.clientY, element.id);
     },
   };
 
   if (element.type === 'text') {
+    const family = fontFamilyCss(element.font_family, lang);
+    const resolved = resolveTemplate(element.text, values);
+    let display = resolved;
+    let sizeMm = element.font_size_mm;
+    if (element.auto_font_size) {
+      const fit = fitText(resolved, element.w_mm, element.h_mm, {
+        maxSize: element.font_size_mm,
+        minSize: MIN_FIT_FONT_MM,
+        measure: (line, size) =>
+          measureTextWidth(line, size * BASE_PX_PER_MM, family) / BASE_PX_PER_MM,
+      });
+      display = fit.lines.join('\n');
+      sizeMm = fit.size;
+    }
     return (
       <KonvaText
         {...common}
         width={w}
         height={h}
-        text={resolveTemplate(element.text, values)}
-        fontSize={element.font_size_mm * BASE_PX_PER_MM}
-        fontFamily={fontFamilyCss(element.font_family, lang)}
+        text={display}
+        fontSize={sizeMm * BASE_PX_PER_MM}
+        fontFamily={family}
         fill={INK}
         align={element.align}
         verticalAlign="top"
-        wrap="word"
+        wrap={element.auto_font_size ? 'none' : 'word'}
         lineHeight={1.15}
       />
     );

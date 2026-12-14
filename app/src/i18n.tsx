@@ -102,6 +102,8 @@ const en: Dict = {
   'props.textLabel': 'Text (use {key} placeholders)',
   'props.fontFamily': 'Font family',
   'props.fontSize': 'Font size',
+  'props.autoFontSize': 'Fit text to box',
+  'props.effectiveFontSize': 'Effective size: {size} mm',
   'props.align': 'Align',
   'props.fontPath': 'Font file path',
   'props.fontPathHint':
@@ -611,6 +613,8 @@ const zhTW: Dict = {
   'props.textLabel': '文字（可用 {key} 佔位符）',
   'props.fontFamily': '字型',
   'props.fontSize': '字級',
+  'props.autoFontSize': '自動縮放以符合方框',
+  'props.effectiveFontSize': '實際字級：{size} mm',
   'props.align': '對齊',
   'props.fontPath': '字型檔路徑',
   'props.fontPathHint': '自訂字型路徑會隨文件儲存，供印表機渲染使用；畫布預覽會使用所選字型。',

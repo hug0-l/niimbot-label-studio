@@ -72,6 +72,7 @@ fn draw_text_like(
         h_mm,
         text: text.to_string(),
         font_size_mm,
+        auto_font_size: false,
         align,
         font_path: None,
     };

@@ -67,6 +67,22 @@ describe('document model', () => {
     }
   });
 
+  it('keeps auto_font_size optional and only serializes it when true', () => {
+    const doc = parseDocument({
+      width_mm: 30,
+      height_mm: 20,
+      elements: [
+        { type: 'text', x_mm: 1, y_mm: 1, w_mm: 10, h_mm: 4, text: 'a', auto_font_size: true },
+        { type: 'text', x_mm: 1, y_mm: 5, w_mm: 10, h_mm: 4, text: 'b' },
+      ],
+    });
+    expect(doc.elements[0]).toMatchObject({ type: 'text', auto_font_size: true });
+    expect(doc.elements[1]).not.toHaveProperty('auto_font_size');
+    const json = serializeDocument(doc);
+    expect(json.elements[0]).toMatchObject({ auto_font_size: true });
+    expect(json.elements[1]).not.toHaveProperty('auto_font_size');
+  });
+
   it('clamps bad table and serial values', () => {
     const doc = parseDocument({
       width_mm: 30,

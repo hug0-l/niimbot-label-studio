@@ -303,6 +303,30 @@ code {
   pointer-events: none;
 }
 
+/* Live mm readout that follows the element while dragging/resizing. */
+.canvas-hud {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(20, 23, 29, 0.92);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.canvas-hud .hud-pos {
+  color: var(--muted);
+  font-size: 10px;
+}
+
 .zoom-bar {
   position: absolute;
   bottom: 14px;

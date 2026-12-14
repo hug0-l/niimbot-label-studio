@@ -1,7 +1,11 @@
 import type { LabelDocument, LabelElement, TextAlign } from '../types';
-import { BARCODE_SYMBOLOGIES, QR_EC_LEVELS } from '../document';
+import { BARCODE_SYMBOLOGIES, QR_EC_LEVELS, resolveTemplate } from '../document';
 import type { QrEc } from '../types';
-import { elementTypeKey, useT } from '../i18n';
+import { elementTypeKey, useI18n, useT } from '../i18n';
+import { fontFamilyCss } from '../fonts';
+import { BASE_PX_PER_MM } from '../constants';
+import { fitText, MIN_FIT_FONT_MM } from '../lib/fitText';
+import { measureTextWidth } from '../lib/measureText';
 import { NumberInput } from './NumberInput';
 import { FontPicker } from './FontPicker';
 import type { ElementPatch } from './ElementNode';
@@ -161,7 +165,7 @@ export function PropertiesPanel({
   onZOrder,
   onPickImage,
 }: Props) {
-  const t = useT();
+  const { t, lang } = useI18n();
 
   if (!element) {
     return (
@@ -183,6 +187,20 @@ export function PropertiesPanel({
   const fontFamily = element.type === 'text' ? (element.font_family ?? '') : '';
   const fontPath = element.type === 'text' ? (element.font_path ?? '') : '';
   const valueKeys = Object.keys(doc.values);
+  // Same fitter as the canvas preview and the Rust renderer, shown read-only.
+  const fittedText =
+    element.type === 'text' && element.auto_font_size
+      ? fitText(resolveTemplate(element.text, doc.values), element.w_mm, element.h_mm, {
+          maxSize: element.font_size_mm,
+          minSize: MIN_FIT_FONT_MM,
+          measure: (line, size) =>
+            measureTextWidth(
+              line,
+              size * BASE_PX_PER_MM,
+              fontFamilyCss(element.font_family, lang),
+            ) / BASE_PX_PER_MM,
+        })
+      : null;
 
   return (
     <div>
@@ -248,6 +266,23 @@ export function PropertiesPanel({
               suffix="mm"
               onChange={(v) => onChange(element.id, { font_size_mm: v })}
             />
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={element.auto_font_size === true}
+                onChange={(e) =>
+                  onChange(element.id, { auto_font_size: e.target.checked })
+                }
+              />
+              {t('props.autoFontSize')}
+            </label>
+            {fittedText && (
+              <p className="hint" data-testid="effective-font-size">
+                {t('props.effectiveFontSize', {
+                  size: Math.round(fittedText.size * 100) / 100,
+                })}
+              </p>
+            )}
             <FontPicker
               key={element.id}
               family={fontFamily}

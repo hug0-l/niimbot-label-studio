@@ -134,6 +134,10 @@ pub struct TextElement {
     pub text: String,
     /// Font size in millimetres (cap height scale, like the app's `fontSize`).
     pub font_size_mm: f64,
+    /// Shrink `font_size_mm` to fit `w_mm` × `h_mm`, wrapping lines (default
+    /// false). The app's "Fit text to box" toggle sets this.
+    #[serde(default)]
+    pub auto_font_size: bool,
     /// Horizontal alignment inside the box.
     #[serde(default)]
     pub align: TextAlign,

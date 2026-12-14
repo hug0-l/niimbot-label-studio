@@ -31,6 +31,8 @@ export interface TextElement extends BaseElement {
   text: string;
   font_size_mm: number;
   align: TextAlign;
+  /** Shrink the font to fit the element box, wrapping lines (default false). */
+  auto_font_size?: boolean;
   /** Optional font family name; absent means the editor default. */
   font_family?: string;
   /** Optional font file path for the printer renderer (not loaded by the webview). */

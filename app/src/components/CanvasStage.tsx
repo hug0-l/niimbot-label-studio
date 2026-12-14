@@ -189,6 +189,30 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   };
 
   const selected = doc.elements.find((e) => e.id === selectedIds[selectedIds.length - 1]) ?? null;
+  // Element currently dragged/resized, for the floating mm readout.
+  const [manipulatedId, setManipulatedId] = useState<string | null>(null);
+  const manipulated = manipulatedId
+    ? (doc.elements.find((e) => e.id === manipulatedId) ?? null)
+    : null;
+  const hud =
+    manipulated === null
+      ? null
+      : (() => {
+          const box = boundsOf(
+            [
+              { x: manipulated.x_mm, y: manipulated.y_mm },
+              { x: manipulated.x_mm + manipulated.w_mm, y: manipulated.y_mm },
+              { x: manipulated.x_mm + manipulated.w_mm, y: manipulated.y_mm + manipulated.h_mm },
+              { x: manipulated.x_mm, y: manipulated.y_mm + manipulated.h_mm },
+            ].map(labelMmToStage),
+          );
+          const above = box.y > 48;
+          return {
+            left: box.x + box.w / 2,
+            top: above ? box.y - 8 : box.y + box.h + 8,
+            transform: above ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+          };
+        })();
 
   useEffect(() => {
     const tr = trRef.current;
@@ -199,7 +223,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
       const node = stage.find('.label-element').find((n) => n.id() === id);
       return node ? [node] : [];
     });
-    tr.nodes(nodes);
+    // Live geometry updates re-run this effect every frame; re-attaching the
+    // same nodes would reset the transformer mid-gesture.
+    const current = tr.nodes();
+    const same =
+      current.length === nodes.length && nodes.every((node, i) => current[i] === node);
+    if (!same) tr.nodes(nodes);
     tr.getLayer()?.batchDraw();
   }, [selectedIds, doc.elements, pxPerMm, editorState]);
 
@@ -419,6 +448,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
                     labelHeightMm={doc.height_mm}
                     onSelect={onSelect}
                     onChange={onChangeElement}
+                    onManipulate={setManipulatedId}
                     onContextMenu={onContextMenu}
                   />
                 ),
@@ -484,6 +514,17 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
 
       {doc.elements.length === 0 && (
         <div className="canvas-hint">{t('canvas.empty')}</div>
+      )}
+
+      {hud && manipulated && (
+        <div className="canvas-hud" style={hud} data-testid="canvas-hud">
+          <span className="hud-size">
+            {manipulated.w_mm.toFixed(1)} × {manipulated.h_mm.toFixed(1)} mm
+          </span>
+          <span className="hud-pos">
+            x {manipulated.x_mm.toFixed(1)} · y {manipulated.y_mm.toFixed(1)}
+          </span>
+        </div>
       )}
 
       <div className="zoom-bar">

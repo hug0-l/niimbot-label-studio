@@ -269,6 +269,7 @@ function parseElement(raw: unknown): LabelElement | null {
         text: String(o.text ?? ''),
         font_size_mm: fontSize,
         align,
+        ...(o.auto_font_size === true ? { auto_font_size: true } : {}),
         ...(fontFamily ? { font_family: fontFamily } : {}),
         ...(fontPath ? { font_path: fontPath } : {}),
       };
@@ -416,6 +417,7 @@ export function serializeDocument(doc: LabelDocument): LabelDocumentJson {
             text: t.text,
             font_size_mm: round2(t.font_size_mm),
             align: t.align,
+            ...(t.auto_font_size ? { auto_font_size: true } : {}),
             ...(t.font_family ? { font_family: t.font_family } : {}),
             ...(t.font_path ? { font_path: t.font_path } : {}),
           };
