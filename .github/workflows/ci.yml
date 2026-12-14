@@ -47,3 +47,23 @@ jobs:
         working-directory: app
         run: npm run build
 
+  e2e:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: install
+        working-directory: app
+        run: npm ci
+      - name: install chromium
+        working-directory: app
+        run: npx playwright install chromium
+      - name: e2e
+        working-directory: app
+        run: npm run e2e
+
+
