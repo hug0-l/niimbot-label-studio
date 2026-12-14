@@ -1,0 +1,24 @@
+# proprietary app artifacts extracted from the XAPK - never commit
+libs/
+xapk/
+app_strings.txt
+*.apk
+*.xapk
+*.so
+*.dex
+
+# generated output
+analysis/out/
+analysis/djar_*.txt
+analysis/jcprintersdk_strings.txt
+analysis/printerList.json
+analysis/device_series_product_env.json
+analysis/print_json_*.txt
+analysis/printer_json_*.txt
+__pycache__/
+*.pyc
+rust/target/
+target/
+
+# local env
+.venv/
