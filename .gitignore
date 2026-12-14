@@ -2,6 +2,7 @@
 libs/
 xapk/
 app_strings.txt
+app/templates/
 *.apk
 *.xapk
 *.so

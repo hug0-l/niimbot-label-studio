@@ -5,11 +5,13 @@ import {
   IconOpen,
   IconPrint,
   IconSave,
+  IconTemplate,
 } from './icons';
 
 interface Props {
   onNew: () => void;
   onOpen: () => void;
+  onOpenTemplates: () => void;
   onSave: () => void;
   onExport: () => void;
   onOpenPrinter: () => void;
@@ -19,6 +21,7 @@ interface Props {
 export function Toolbar({
   onNew,
   onOpen,
+  onOpenTemplates,
   onSave,
   onExport,
   onOpenPrinter,
@@ -41,6 +44,14 @@ export function Toolbar({
       </button>
       <button type="button" className="tbtn" onClick={onOpen} data-tip={t('toolbar.openTip')}>
         <IconOpen /> {t('toolbar.open')}
+      </button>
+      <button
+        type="button"
+        className="tbtn"
+        onClick={onOpenTemplates}
+        data-tip={t('toolbar.templatesTip')}
+      >
+        <IconTemplate /> {t('toolbar.templates')}
       </button>
       <button type="button" className="tbtn" onClick={onSave} data-tip={t('toolbar.saveTip')}>
         <IconSave /> {t('toolbar.save')}

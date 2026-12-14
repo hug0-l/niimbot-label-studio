@@ -28,6 +28,7 @@ export interface ElementPatch {
 interface Props {
   element: LabelElement;
   values: Record<string, string>;
+  locked?: boolean;
   onSelect: (id: string) => void;
   onChange: (id: string, patch: ElementPatch) => void;
 }
@@ -36,7 +37,7 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-export function ElementNode({ element, values, onSelect, onChange }: Props) {
+export function ElementNode({ element, values, locked = false, onSelect, onChange }: Props) {
   const { t, lang } = useI18n();
   const w = element.w_mm * BASE_PX_PER_MM;
   const h = element.h_mm * BASE_PX_PER_MM;
@@ -46,7 +47,7 @@ export function ElementNode({ element, values, onSelect, onChange }: Props) {
     name: 'label-element',
     x: element.x_mm * BASE_PX_PER_MM,
     y: element.y_mm * BASE_PX_PER_MM,
-    draggable: true,
+    draggable: !locked,
     onMouseDown: () => onSelect(element.id),
     onTap: () => onSelect(element.id),
     onDragStart: () => onSelect(element.id),

@@ -11,6 +11,8 @@ import { Group, Layer, Line, Rect, Stage, Text, Transformer } from 'react-konva'
 import type { LabelDocument } from '../types';
 import { BASE_PX_PER_MM } from '../constants';
 import { MM_PER_INCH } from '../document';
+import { isElementHidden, isElementLocked } from '../editorState';
+import type { EditorStateMap } from '../editorState';
 import { useT } from '../i18n';
 import { ElementNode } from './ElementNode';
 import type { ElementPatch } from './ElementNode';
@@ -22,6 +24,7 @@ export interface CanvasStageHandle {
 interface Props {
   doc: LabelDocument;
   selectedId: string | null;
+  editorState: EditorStateMap;
   onSelect: (id: string | null) => void;
   onChangeElement: (id: string, patch: ElementPatch) => void;
 }
@@ -30,7 +33,7 @@ const PAD = 64;
 const MAX_FIT = 40;
 
 export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasStage(
-  { doc, selectedId, onSelect, onChangeElement },
+  { doc, selectedId, editorState, onSelect, onChangeElement },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -71,12 +74,14 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const oy = (size.h - labelH) / 2;
 
   const selected = doc.elements.find((e) => e.id === selectedId) ?? null;
+  const selectedHidden = selected ? isElementHidden(editorState, selected.id) : false;
+  const selectedLocked = selected ? isElementLocked(editorState, selected.id) : false;
 
   useEffect(() => {
     const tr = trRef.current;
     const stage = stageRef.current;
     if (!tr || !stage) return;
-    if (!selectedId) {
+    if (!selectedId || selectedHidden || selectedLocked) {
       tr.nodes([]);
       tr.getLayer()?.batchDraw();
       return;
@@ -84,7 +89,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
     const node = stage.find('.label-element').find((n) => n.id() === selectedId) ?? null;
     tr.nodes(node ? [node] : []);
     tr.getLayer()?.batchDraw();
-  }, [selectedId, doc.elements, pxPerMm]);
+  }, [selectedId, doc.elements, pxPerMm, selectedHidden, selectedLocked]);
 
   useImperativeHandle(
     ref,
@@ -224,15 +229,18 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
 
         <Layer>
           <Group ref={groupRef} x={ox} y={oy} scaleX={scale} scaleY={scale}>
-            {doc.elements.map((el) => (
-              <ElementNode
-                key={el.id}
-                element={el}
-                values={doc.values}
-                onSelect={onSelect}
-                onChange={onChangeElement}
-              />
-            ))}
+            {doc.elements.map((el) =>
+              isElementHidden(editorState, el.id) ? null : (
+                <ElementNode
+                  key={el.id}
+                  element={el}
+                  values={doc.values}
+                  locked={isElementLocked(editorState, el.id)}
+                  onSelect={onSelect}
+                  onChange={onChangeElement}
+                />
+              ),
+            )}
           </Group>
         </Layer>
 

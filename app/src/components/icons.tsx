@@ -133,3 +133,60 @@ export const IconLayersDown = ({ size }: IconProps) => (
     <path d="M4 7.5l4 4 4-4" />
   </Svg>
 );
+
+export const IconLayers = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M8 2L2 5l6 3 6-3z" />
+    <path d="M2 8l6 3 6-3" />
+    <path d="M2 11l6 3 6-3" />
+  </Svg>
+);
+
+export const IconTemplate = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="2" y="2" width="5" height="5" rx="1" />
+    <rect x="9" y="2" width="5" height="5" rx="1" />
+    <rect x="2" y="9" width="5" height="5" rx="1" />
+    <rect x="9" y="9" width="5" height="5" rx="1" />
+  </Svg>
+);
+
+export const IconEye = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" />
+    <circle cx="8" cy="8" r="2" />
+  </Svg>
+);
+
+export const IconEyeOff = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <path d="M2 3l12 10" />
+    <path d="M6.3 4.1A6.6 6.6 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-2.6 3" />
+    <path d="M4.2 5.4A11.6 11.6 0 0 0 1.5 8S3.9 12.5 8 12.5c1 0 1.9-.3 2.7-.7" />
+  </Svg>
+);
+
+export const IconLock = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="3.5" y="7" width="9" height="7" rx="1" />
+    <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+  </Svg>
+);
+
+export const IconUnlock = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <rect x="3.5" y="7" width="9" height="7" rx="1" />
+    <path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1" />
+  </Svg>
+);
+
+export const IconGrip = ({ size }: IconProps) => (
+  <Svg size={size}>
+    <circle cx="6" cy="4" r=".9" fill="currentColor" stroke="none" />
+    <circle cx="10" cy="4" r=".9" fill="currentColor" stroke="none" />
+    <circle cx="6" cy="8" r=".9" fill="currentColor" stroke="none" />
+    <circle cx="10" cy="8" r=".9" fill="currentColor" stroke="none" />
+    <circle cx="6" cy="12" r=".9" fill="currentColor" stroke="none" />
+    <circle cx="10" cy="12" r=".9" fill="currentColor" stroke="none" />
+  </Svg>
+);

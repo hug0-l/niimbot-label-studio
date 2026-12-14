@@ -104,3 +104,38 @@ export async function printerStatus(): Promise<PrinterInfo | null> {
   const raw = await invokeCommand<unknown>('printer_status');
   return normalizePrinter(raw);
 }
+
+/** A template file from `list_templates` (Rust `TemplateEntry`). */
+export interface TemplateEntry {
+  name: string;
+  path: string;
+  size: number;
+}
+
+function normalizeTemplate(raw: unknown): TemplateEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const path = String(o.path ?? '');
+  if (!path) return null;
+  const size = Number(o.size);
+  return {
+    name: String(o.name ?? path),
+    path,
+    size: Number.isFinite(size) ? size : 0,
+  };
+}
+
+/** Template files under `app/templates/`. Empty outside the desktop app. */
+export async function listTemplates(): Promise<TemplateEntry[]> {
+  if (!isTauri()) return [];
+  const raw = await invokeCommand<unknown>('list_templates');
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(normalizeTemplate)
+    .filter((entry): entry is TemplateEntry => entry !== null);
+}
+
+/** Read one template JSON file (path from `listTemplates`). */
+export async function readTemplate(path: string): Promise<string> {
+  return invokeCommand<string>('read_template', { path });
+}

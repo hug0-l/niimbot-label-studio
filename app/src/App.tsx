@@ -17,6 +17,13 @@ import {
 import { printLabel } from './lib/tauri';
 import { elementTypeKey, useI18n } from './i18n';
 import { usePrinter } from './hooks/usePrinter';
+import {
+  isElementHidden,
+  isElementLocked,
+  patchElementEditorState,
+  removeElementEditorState,
+} from './editorState';
+import type { EditorStateMap } from './editorState';
 import { CanvasStage } from './components/CanvasStage';
 import type { CanvasStageHandle } from './components/CanvasStage';
 import type { ElementPatch } from './components/ElementNode';
@@ -25,8 +32,10 @@ import { Palette } from './components/Palette';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { ValuesEditor } from './components/ValuesEditor';
 import { LabelSettings } from './components/LabelSettings';
+import { LayersPanel } from './components/LayersPanel';
+import { TemplatesGallery } from './components/TemplatesGallery';
 
-type Tab = 'element' | 'values' | 'label';
+type Tab = 'element' | 'layers' | 'values' | 'label';
 type ToastKind = 'info' | 'success' | 'error';
 
 interface Toast {
@@ -42,6 +51,9 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('element');
   const [toast, setToast] = useState<Toast | null>(null);
   const [backendBusy, setBackendBusy] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  // Editor-only element metadata (name / hidden / locked), keyed by element id.
+  const [editorState, setEditorState] = useState<EditorStateMap>({});
   const stageRef = useRef<CanvasStageHandle>(null);
 
   const selected = doc.elements.find((e) => e.id === selectedId) ?? null;
@@ -59,6 +71,9 @@ export default function App() {
     if (id) setTab('element');
   };
 
+  /** Layers-list selection: keep the layers tab open. */
+  const selectLayer = (id: string | null) => setSelectedId(id);
+
   const updateElement = useCallback((id: string, patch: ElementPatch) => {
     setDoc((d) => ({
       ...d,
@@ -69,6 +84,44 @@ export default function App() {
   const deleteElement = useCallback((id: string) => {
     setDoc((d) => ({ ...d, elements: d.elements.filter((e) => e.id !== id) }));
     setSelectedId((current) => (current === id ? null : current));
+    setEditorState((state) => removeElementEditorState(state, id));
+  }, []);
+
+  const toggleHidden = useCallback((id: string) => {
+    setEditorState((state) =>
+      patchElementEditorState(state, id, { hidden: !(state[id]?.hidden === true) }),
+    );
+  }, []);
+
+  const toggleLocked = useCallback((id: string) => {
+    setEditorState((state) =>
+      patchElementEditorState(state, id, { locked: !(state[id]?.locked === true) }),
+    );
+  }, []);
+
+  /** Move one element up/down in the stack (up = towards the front). */
+  const moveLayer = useCallback((id: string, dir: 'up' | 'down') => {
+    setDoc((d) => {
+      const index = d.elements.findIndex((e) => e.id === id);
+      const target = dir === 'up' ? index + 1 : index - 1;
+      if (index < 0 || target < 0 || target >= d.elements.length) return d;
+      const elements = [...d.elements];
+      const [el] = elements.splice(index, 1);
+      elements.splice(target, 0, el);
+      return { ...d, elements };
+    });
+  }, []);
+
+  /** Apply a new document order coming from the layers panel (bottom-most first). */
+  const reorderLayers = useCallback((idsBottomFirst: string[]) => {
+    setDoc((d) => {
+      const byId = new Map(d.elements.map((e) => [e.id, e]));
+      const elements = idsBottomFirst
+        .map((id) => byId.get(id))
+        .filter((e): e is LabelElement => e !== undefined);
+      if (elements.length !== d.elements.length) return d;
+      return { ...d, elements };
+    });
   }, []);
 
   const duplicate = (id: string) => {
@@ -130,6 +183,7 @@ export default function App() {
     }
     setDoc(createBlankDocument());
     setSelectedId(null);
+    setEditorState({});
     setTab('element');
   };
 
@@ -140,6 +194,7 @@ export default function App() {
       const parsed = parseDocument(JSON.parse(file.text));
       setDoc(parsed);
       setSelectedId(null);
+      setEditorState({});
       notify(t('app.opened', { name: file.name }), 'success');
     } catch (err) {
       notify(
@@ -150,6 +205,14 @@ export default function App() {
         'error',
       );
     }
+  };
+
+  const loadTemplate = (template: LabelDocument, name: string) => {
+    setDoc(template);
+    setSelectedId(null);
+    setEditorState({});
+    setTab('element');
+    notify(t('app.templateLoaded', { name }), 'success');
   };
 
   const saveDocument = () => {
@@ -207,6 +270,11 @@ export default function App() {
         return;
       }
       if (!selectedId) return;
+      if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault();
+        moveLayer(selectedId, event.key === 'ArrowUp' ? 'up' : 'down');
+        return;
+      }
       if (event.key === 'Delete' || event.key === 'Backspace') {
         event.preventDefault();
         deleteElement(selectedId);
@@ -239,6 +307,7 @@ export default function App() {
       <Toolbar
         onNew={newDocument}
         onOpen={() => void openDocument()}
+        onOpenTemplates={() => setTemplatesOpen(true)}
         onSave={saveDocument}
         onExport={exportPng}
         onOpenPrinter={() => setTab('label')}
@@ -252,6 +321,7 @@ export default function App() {
           ref={stageRef}
           doc={doc}
           selectedId={selectedId}
+          editorState={editorState}
           onSelect={selectElement}
           onChangeElement={updateElement}
         />
@@ -265,6 +335,14 @@ export default function App() {
               onClick={() => setTab('element')}
             >
               {t('app.tabElement')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className={tab === 'layers' ? 'tab active' : 'tab'}
+              onClick={() => setTab('layers')}
+            >
+              {t('app.tabLayers')}
             </button>
             <button
               type="button"
@@ -293,6 +371,18 @@ export default function App() {
                 onDuplicate={duplicate}
                 onZOrder={zOrder}
                 onPickImage={(id) => void pickImageFor(id)}
+              />
+            )}
+            {tab === 'layers' && (
+              <LayersPanel
+                elements={doc.elements}
+                selectedId={selectedId}
+                editorState={editorState}
+                onSelect={selectLayer}
+                onReorder={reorderLayers}
+                onToggleHidden={toggleHidden}
+                onToggleLocked={toggleLocked}
+                onDelete={deleteElement}
               />
             )}
             {tab === 'values' && (
@@ -325,7 +415,9 @@ export default function App() {
         <span className="sep">·</span>
         <span>
           {selected
-            ? t('footer.selected', { type: t(elementTypeKey(selected.type)) })
+            ? `${t('footer.selected', { type: t(elementTypeKey(selected.type)) })}${
+                isElementHidden(editorState, selected.id) ? ` · ${t('layers.hidden')}` : ''
+              }${isElementLocked(editorState, selected.id) ? ` · ${t('layers.locked')}` : ''}`
             : t('footer.nothingSelected')}
         </span>
         <div className="spacer" />
@@ -339,6 +431,12 @@ export default function App() {
       </footer>
 
       {toast && <div className={`toast ${toast.kind}`}>{toast.text}</div>}
+
+      <TemplatesGallery
+        open={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        onLoad={loadTemplate}
+      />
     </div>
   );
 }

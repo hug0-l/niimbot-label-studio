@@ -4,6 +4,7 @@
 //! disconnects through the commands below; the byte-level protocol lives in
 //! `niimbot-transport` (`PrinterSession` over `BtleTransport`).
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -226,6 +227,96 @@ async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<Str
     }
 }
 
+/// A template JSON file found under `app/templates/`.
+#[derive(Debug, Clone, Serialize)]
+pub struct TemplateEntry {
+    /// File stem, used as the display name.
+    pub name: String,
+    /// Path of the template file.
+    pub path: String,
+    /// File size in bytes.
+    pub size: u64,
+}
+
+/// Locate the local template directory.
+///
+/// Development builds run from `app/src-tauri`, so `../templates` next to the
+/// crate is the primary location; `templates` / `../templates` relative to the
+/// process cwd cover other launch styles. Returns `None` when none exists.
+fn templates_dir() -> Option<PathBuf> {
+    [
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../templates"),
+        PathBuf::from("templates"),
+        PathBuf::from("../templates"),
+    ]
+    .into_iter()
+    .find(|dir| dir.is_dir())
+}
+
+fn collect_templates(dir: &Path, out: &mut Vec<TemplateEntry>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_templates(&path, out);
+            continue;
+        }
+        let is_json = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !is_json || !meta.is_file() {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("template")
+            .to_string();
+        out.push(TemplateEntry {
+            name,
+            path: path.to_string_lossy().into_owned(),
+            size: meta.len(),
+        });
+    }
+}
+
+/// List the local NIIMBOT template JSON files. Empty when the folder is absent.
+#[tauri::command]
+fn list_templates() -> Vec<TemplateEntry> {
+    let Some(dir) = templates_dir() else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    collect_templates(&dir, &mut entries);
+    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    entries
+}
+
+/// Read one template file (path from [`list_templates`]).
+///
+/// The path is canonicalized and must stay inside the template directory, so
+/// the command cannot be used to read arbitrary files.
+#[tauri::command]
+fn read_template(path: String) -> Result<String, String> {
+    let dir = templates_dir().ok_or_else(|| "template directory not found".to_string())?;
+    let dir = dir
+        .canonicalize()
+        .map_err(|err| format!("template directory: {err}"))?;
+    let file = PathBuf::from(&path)
+        .canonicalize()
+        .map_err(|err| format!("{path}: {err}"))?;
+    if !file.starts_with(&dir) {
+        return Err("template path is outside the template directory".to_string());
+    }
+    std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +341,32 @@ mod tests {
         assert!(message.contains("max write 20 bytes"));
         assert!(message.contains("packet interval 10 ms"));
     }
+
+    #[test]
+    fn template_scan_collects_json_files_recursively() {
+        let dir = std::env::temp_dir().join(format!(
+            "niimbot-templates-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nested = dir.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(dir.join("a.json"), "{}").unwrap();
+        std::fs::write(nested.join("b.JSON"), "{}").unwrap();
+        std::fs::write(nested.join("c.png"), "x").unwrap();
+
+        let mut entries = Vec::new();
+        collect_templates(&dir, &mut entries);
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+
+        assert_eq!(entries.len(), 2, "only the two JSON files are listed");
+        assert!(entries.iter().any(|entry| entry.name == "a" && entry.size == 2));
+        assert!(entries.iter().any(|entry| entry.name == "b"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -261,7 +378,9 @@ pub fn run() {
             scan_printers,
             connect_printer,
             disconnect_printer,
-            printer_status
+            printer_status,
+            list_templates,
+            read_template
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
