@@ -11,33 +11,30 @@ Updated: 2026-12-14
 
 ## In progress (subagents)
 
-- Tauri backend: BLE `scan_printers` / `connect_printer` / `disconnect_printer` / `printer_status`
-- Frontend: i18n (en + zh-TW) and font settings UI
+- App: Layers panel with drag reordering + Templates gallery
+- Lab: local command expansion (copies, RFID, heartbeat, grayscale, error codes, calibration, usage)
+- Rust: `niimbot-cli` (render/print/batch/scan/status/image, mock + BLE)
+- Analysis: deep local-feature inventory with cloud features excluded (`analysis/local_features.md`)
 
 ## Queued
 
-### 1. Layers panel with drag reordering
-- List shows topmost element first (reverse of `elements[]`).
-- Drag-and-drop reorder (HTML5 DnD, no new deps), selection kept in sync.
-- Per-row: type icon, name, visibility, lock, delete.
-- `hidden` / `locked` / `name` are editor-only state, never serialized (the Rust
-  renderer uses `deny_unknown_fields`).
+### 1. GUI local features
+- Date, serial, table, graph, material and bind-value elements.
+- Batch printing inside the app (Excel/CSV -> labels).
+- Local font manager (bundled + user fonts).
+- Print settings: copies, density, speed, print mode, half cut, test page.
+- Device settings: calibration, paper info, auto-shutdown, key functions, usage.
 
-### 2. Templates gallery
-- Load the NIIMBOT app's bundled templates locally: copy the extracted JSON
-  (商品模板, 医药价签模板, c1_default_template_file, state_grid_electric_power,
-  data.json, ...) into a gitignored local folder, e.g. `app/templates/`.
-- Tauri command `list_templates(dir)` returning name/path/size; gallery modal with
-  preview thumbnails; click to load into the editor.
-- Import arbitrary template JSON via the existing Open JSON action.
-- Proprietary templates stay local and are never committed; only our own
-  `app/examples/sample.label.json` ships in the repo.
-
-### 3. UI/UX audit
+### 2. UI/UX audit
 - Visual hierarchy, spacing, alignment, component states (hover/focus/disabled/
   loading/empty), feedback (toasts, errors, connection status), accessibility
   (contrast, keyboard, focus ring, target size), i18n overflow with zh-TW, dark
   theme contrast, icon consistency, editor flow (insert -> edit -> save -> print).
+
+## Explicitly out of scope: NIIMBOT cloud
+
+Account/login, cloud templates/goods/shop, VIP, cloud OCR, OSS assets, MQTT
+sessions, cloud fonts, cloud firmware download, push/ads.
 
 ## Later (needs hardware)
 
