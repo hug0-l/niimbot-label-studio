@@ -29,17 +29,19 @@ PageEnd      0xe3 [1]                -> 0xe4 01
 Poll PrintStatus 0xa3 until data[2] == 100 and data[3] == 100
 PrintEnd     0xf3 [1]                -> 0xf4 01
 Heartbeat    0xdc [1]   (one-way)
+PrinterFree  0xc3 [1]                -> 0xc4 01
 ```
 
 - `cols` must be a multiple of 8 and equal the printhead width (144), not the label width.
 - Row pacing matters: 10 ms per row produced blank labels; **50 ms per row printed correctly**.
+- **`PrinterFree` is required after every job**: without it the next print advances the paper but prints nothing. Sending it allows consecutive prints without a power cycle.
 - Paper: T14x40-155 white, 14 mm x 40 mm, oneCode `08152233` (official size query returns 40 x 14 mm).
 
 ## Alignment result (144 x 472 chart)
 
-- Top edge: exactly at the label edge.
-- TL/TR/BL/BR, centre cross and border: correct positions.
-- Bottom border spills slightly past the label end -> reduce the page height by a few dots or use MarginTopHeight `0x1f`.
+- The page height of 472 dots (40 mm at 300 dpi) is correct; the ruler printed `0`..`470`.
+- The label is a **rounded rectangle**, so the extreme corners are clipped: `0` is cut in half.
+- Keep content inside a ~1.5-2 mm margin on rounded labels (the editor safe-area guide defaults to 0.5 mm; raise it for rounded stock).
 
 ## Open items
 
