@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
+import { formatBleDevice, formatSerialDevice } from '../lib/deviceName';
 import { DeviceSettingsModal } from './DeviceSettingsModal';
 
 interface Props {
@@ -12,24 +13,31 @@ type ConnectionKind = 'ble' | 'serial';
 /**
  * Printer discovery / connection controls, shown in the Label tab.
  *
- * Two links are offered on the desktop: Bluetooth LE (scan + pick a device)
- * and classic serial (pick a COM port). Both share the connected status and
- * the Disconnect button.
+ * Two links are offered on the desktop: Bluetooth LE (scan + pick a device,
+ * with remembered devices shown before the first scan) and classic serial
+ * (ports with OS description and NIIMBOT handshake names). Both share the
+ * connected status, the link state and the Disconnect button.
  */
 export function PrinterPanel({ printer }: Props) {
   const t = useT();
   const [deviceOpen, setDeviceOpen] = useState(false);
-  const [connection, setConnection] = useState<ConnectionKind>('ble');
+  const [connection, setConnection] = useState<ConnectionKind>(
+    () => printer.lastLink?.link ?? 'ble',
+  );
   const [selectedPort, setSelectedPort] = useState('');
   const {
     desktop,
     devices,
     connected,
+    displayName,
+    linkState,
+    reconnectAttempt,
+    lastLink,
     scanning,
     connecting,
     disconnecting,
     notice,
-    ports,
+    serialDevices,
     portsLoading,
     serialConnecting,
     scan,
@@ -39,23 +47,49 @@ export function PrinterPanel({ printer }: Props) {
     disconnect,
   } = printer;
 
-  // Keep the dropdown valid when ports appear or disappear after a refresh.
-  const port = ports.includes(selectedPort) ? selectedPort : ports[0] || '';
+  // Prefer the last used port when it is still present; otherwise keep the
+  // dropdown valid as ports appear or disappear after a refresh.
+  const availablePorts = serialDevices.map((device) => device.port);
+  const lastPort = lastLink?.link === 'serial' ? lastLink.port : '';
+  const port = availablePorts.includes(selectedPort)
+    ? selectedPort
+    : availablePorts.includes(lastPort)
+      ? lastPort
+      : (availablePorts[0] ?? '');
+
+  const busy = connecting !== null || serialConnecting !== null;
+  const active = connected !== null || linkState === 'reconnecting';
+  const pillClass =
+    linkState === 'connected' ? 'status-pill ok' : linkState !== 'disconnected' ? 'status-pill warn' : 'status-pill';
+  const pillText =
+    linkState === 'connected'
+      ? t('printer.connected')
+      : linkState === 'reconnecting'
+        ? t('printer.reconnectingAttempt', { attempt: reconnectAttempt || 1 })
+        : linkState === 'connecting'
+          ? t('printer.connecting')
+          : t('printer.notConnected');
   const linkLabel =
     connected?.link === 'serial'
       ? t('printer.linkSerial')
       : connected?.link === 'ble'
         ? t('printer.linkBle')
-        : '–';
+        : lastLink?.link === 'serial'
+          ? t('printer.linkSerial')
+          : lastLink?.link === 'ble'
+            ? t('printer.linkBle')
+            : '–';
+  const unknownSerial = t('device.unknownSerial');
+  const unnamedBle = t('device.unnamedBle');
 
   return (
     <div className="printer-panel">
       <div className="printer-row">
-        <span className={connected ? 'status-pill ok' : 'status-pill'}>
-          <span className={connected ? 'status-dot ok' : 'status-dot'} />
-          {connected ? t('printer.connected') : t('printer.notConnected')}
+        <span className={pillClass}>
+          <span className={linkState === 'connected' ? 'status-dot ok' : 'status-dot'} />
+          {pillText}
         </span>
-        {connected && (
+        {active && (
           <button
             type="button"
             className="btn ghost"
@@ -70,13 +104,19 @@ export function PrinterPanel({ printer }: Props) {
       {connected && (
         <dl className="printer-meta">
           <div>
+            <dt>{t('printer.printer')}</dt>
+            <dd>{displayName ?? connected.address}</dd>
+          </div>
+          <div>
             <dt>{t('printer.connection')}</dt>
             <dd>{linkLabel}</dd>
           </div>
-          <div>
-            <dt>{t('printer.address')}</dt>
-            <dd>{connected.address}</dd>
-          </div>
+          {connected.serial_number && (
+            <div>
+              <dt>{t('printer.serialNumber')}</dt>
+              <dd>{connected.serial_number}</dd>
+            </div>
+          )}
           <div>
             <dt>{t('printer.protocol')}</dt>
             <dd>{connected.protocol_version !== null ? `v${connected.protocol_version}` : '–'}</dd>
@@ -89,6 +129,11 @@ export function PrinterPanel({ printer }: Props) {
       )}
 
       {connected?.message && <p className="hint">{connected.message}</p>}
+      {linkState === 'reconnecting' && (
+        <p className="hint">
+          {t('printer.reconnectingAttempt', { attempt: reconnectAttempt || 1 })}
+        </p>
+      )}
 
       {desktop && (
         <div className="btn-row">
@@ -151,20 +196,23 @@ export function PrinterPanel({ printer }: Props) {
                 {devices.map((device) => {
                   const isConnected =
                     connected?.link === 'ble' && connected.address === device.address;
+                  const meta = [
+                    device.rssi !== null ? `${device.rssi} dBm` : null,
+                    device.rssi === null ? t('printer.remembered') : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
                   return (
                     <li key={device.address} className="device-row">
                       <div className="device-info">
-                        <span className="device-name">{device.name ?? device.address}</span>
-                        <span className="device-meta">
-                          {device.address}
-                          {device.rssi !== null ? ` · ${device.rssi} dBm` : ''}
-                        </span>
+                        <span className="device-name">{formatBleDevice(device, unnamedBle)}</span>
+                        {meta && <span className="device-meta">{meta}</span>}
                       </div>
                       <button
                         type="button"
                         className="small-btn"
-                        disabled={connecting !== null || isConnected}
-                        onClick={() => void connect(device.address)}
+                        disabled={busy || isConnected}
+                        onClick={() => void connect(device.address, device.name)}
                       >
                         {connecting === device.address
                           ? t('printer.connecting')
@@ -191,13 +239,15 @@ export function PrinterPanel({ printer }: Props) {
             <select
               aria-label={t('printer.serialPort')}
               value={port}
-              disabled={portsLoading || ports.length === 0}
+              disabled={portsLoading || serialDevices.length === 0}
               onChange={(event) => setSelectedPort(event.target.value)}
             >
-              {ports.length === 0 && <option value="">{t('printer.noPortsOption')}</option>}
-              {ports.map((name) => (
-                <option key={name} value={name}>
-                  {name}
+              {serialDevices.length === 0 && (
+                <option value="">{t('printer.noPortsOption')}</option>
+              )}
+              {serialDevices.map((device) => (
+                <option key={device.port} value={device.port}>
+                  {formatSerialDevice(device, { unknownSerial })}
                 </option>
               ))}
             </select>
@@ -216,7 +266,7 @@ export function PrinterPanel({ printer }: Props) {
               className="btn"
               disabled={
                 !port ||
-                serialConnecting !== null ||
+                busy ||
                 (connected?.link === 'serial' && connected.address === port)
               }
               onClick={() => void connectSerial(port)}
@@ -224,7 +274,7 @@ export function PrinterPanel({ printer }: Props) {
               {serialConnecting ? t('printer.connecting') : t('printer.connect')}
             </button>
           </div>
-          {ports.length === 0 && !portsLoading && (
+          {serialDevices.length === 0 && !portsLoading && (
             <p className="hint">{t('printer.noPorts')}</p>
           )}
         </>

@@ -16,9 +16,10 @@ import {
   readTextFile,
 } from './lib/files';
 import { openProjectFile, saveProjectFile } from './lib/projectFiles';
-import { printBatch, printLabel } from './lib/tauri';
+import { printLabel } from './lib/tauri';
 import { elementTypeKey, useI18n } from './i18n';
 import { usePrinter } from './hooks/usePrinter';
+import { usePrintQueue } from './hooks/usePrintQueue';
 import { DEFAULT_PAPER_FORM } from './paper';
 import type { PaperForm } from './paper';
 import {
@@ -338,6 +339,13 @@ export default function App() {
     setToastClosing(false);
     setToast({ text, kind });
   };
+
+  // Jobs run one at a time while the printer is connected; the queue waits
+  // across link drops and app restarts and is shown on the Print tab.
+  const printQueue = usePrintQueue(
+    printer.linkState === 'connected' && printer.connected !== null,
+    notify,
+  );
 
   /** Apply an edit and mark the document as unsaved. */
   const editDoc = useCallback((updater: (d: LabelDocument) => LabelDocument) => {
@@ -955,27 +963,21 @@ export default function App() {
     [doc.dpi, doc.values, t],
   );
 
-  /** Mail merge print: serialize one document per row and send the batch. */
+  /** Mail merge print: queue one document per row and send the batch. */
   const printRows = useCallback(
     async (rows: Array<Record<string, string>>, copies: number) => {
-      try {
-        // The Rust renderer substitutes values literally, so evaluate value
-        // expressions here: the printed label matches the canvas preview.
-        const labels = rows.map((values) =>
-          JSON.stringify(
-            serializeDocument({ ...doc, values: resolveValues(values).resolved }),
-          ),
-        );
-        const results = await printBatch(labels, copies);
-        notify(t('data.printed', { count: results.length }), 'success');
-      } catch (err) {
-        notify(
-          t('data.printFailed', { error: err instanceof Error ? err.message : String(err) }),
-          'error',
-        );
-      }
+      // The Rust renderer substitutes values literally, so evaluate value
+      // expressions here: the printed label matches the canvas preview.
+      const labels = rows.map((values) =>
+        JSON.stringify(
+          serializeDocument({ ...doc, values: resolveValues(values).resolved }),
+        ),
+      );
+      const title = t('queue.batchTitle', { count: rows.length });
+      printQueue.enqueueBatch(labels, copies, title);
+      notify(t('queue.queuedToast', { title }), 'info');
     },
-    [doc, t],
+    [doc, t, printQueue, notify],
   );
 
   const testBackend = async () => {
@@ -1115,7 +1117,8 @@ export default function App() {
         onSaveProject={() => void saveProject()}
         onExport={exportPng}
         onOpenPrinter={() => setTab('print')}
-        printerName={printer.connected?.name ?? (printer.connected ? printer.connected.address : null)}
+        printerName={printer.displayName}
+    printerState={printer.linkState}
       />
 
       <div className="workspace">
@@ -1247,6 +1250,7 @@ export default function App() {
                 modelId={modelId}
                 paperType={paperType}
                 printer={printer}
+                queue={printQueue}
                 onTestBackend={() => void testBackend()}
                 backendBusy={backendBusy}
                 onOpenBatch={() => setTab('data')}
@@ -1293,8 +1297,10 @@ export default function App() {
         <button type="button" className="printer-chip" onClick={() => setTab('print')}>
           <span className={printer.connected ? 'printer-dot connected' : 'printer-dot'} />
           {printer.connected
-            ? t('footer.printerConnected', { name: printer.connected.name ?? printer.connected.address })
-            : t('footer.printerNone')}
+            ? t('footer.printerConnected', { name: printer.displayName ?? printer.connected.address })
+            : printer.linkState === 'reconnecting'
+              ? t('footer.printerReconnecting')
+              : t('footer.printerNone')}
         </button>
         <span className="version">v0.1</span>
       </footer>

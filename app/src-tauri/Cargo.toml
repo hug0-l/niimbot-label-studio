@@ -20,6 +20,7 @@ niimbot-render = { path = "../../rust/crates/niimbot-render" }
 calamine = "0.40"
 csv = "1"
 tokio = { version = "1", features = ["sync", "time"] }
+futures = "0.3"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }

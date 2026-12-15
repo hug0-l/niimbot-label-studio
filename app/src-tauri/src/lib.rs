@@ -18,14 +18,19 @@ use tokio::sync::Mutex;
 use niimbot_render::{render, Document, Rendered};
 use niimbot_transport::ble::{scan, BleError, BtleConfig, BtleTransport};
 use niimbot_transport::serial::{
+    list_serial_port_details as available_serial_port_details,
     list_serial_ports as available_serial_ports, SerialError, SerialTransport,
 };
-use niimbot_transport::{PrintOptions, PrinterSession, SessionError, Transport};
+use niimbot_transport::{PrintOptions, PrinterSession, SessionConfig, SessionError, Transport};
 
 /// How long a scan listens for advertisements before returning.
 const SCAN_DURATION: Duration = Duration::from_secs(5);
 /// GATT connect and service-discovery timeout (WinRT discovery can hang).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the serial-port NIIMBOT probe waits for the handshake and info.
+const SERIAL_PROBE_TIMEOUT: Duration = Duration::from_millis(1800);
+/// Per-request timeout inside the serial-port probe.
+const SERIAL_PROBE_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// A printer advertisement seen during a BLE scan.
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +58,33 @@ pub struct PrinterStatus {
     pub message: String,
     /// Active link: `ble` or `serial`.
     pub link: String,
+    /// Hardware model code from PrinterInfo `0x08` (e.g. 531 = D11 Pro).
+    pub model: Option<u16>,
+    /// Serial number from PrinterInfo `0x0b`, when the printer reports it.
+    pub serial_number: Option<String>,
+}
+
+/// One serial port with its OS description and NIIMBOT handshake result.
+#[derive(Debug, Clone, Serialize)]
+pub struct SerialDeviceInfo {
+    /// OS port name (`COM11`, `/dev/tty.*`, ...).
+    pub port: String,
+    /// Link kind: `usb`, `bluetooth`, `pci` or `unknown`.
+    pub kind: String,
+    /// OS description (Windows PnP friendly name, USB product, ...).
+    pub description: Option<String>,
+    /// USB vendor id, when the port is a USB device.
+    pub vid: Option<u16>,
+    /// USB product id, when the port is a USB device.
+    pub pid: Option<u16>,
+    /// USB manufacturer string, when reported.
+    pub manufacturer: Option<String>,
+    /// USB product string, when reported.
+    pub product: Option<String>,
+    /// Model code answered by the NIIMBOT handshake, when it answered.
+    pub niimbot_model: Option<u16>,
+    /// Serial number answered by the NIIMBOT handshake, when reported.
+    pub niimbot_serial: Option<String>,
 }
 
 /// The live printer connection: transport, session state machine and the
@@ -121,6 +153,42 @@ fn status_message(status: &niimbot_transport::PrinterStatus) -> String {
     )
 }
 
+/// Best-effort model code (`PrinterInfo` `0x08`) and serial number (`0x0b`).
+///
+/// The PrinterInfo request is sent one-way and a status query then pumps the
+/// link, so the answer is collected from the unsolicited event queue (the
+/// same mechanism as device commands).
+async fn query_model_and_serial<T: Transport>(
+    session: &mut PrinterSession<T>,
+) -> (Option<u16>, Option<String>) {
+    let mut model = None;
+    let mut serial = None;
+    session.drain_events();
+    if session.send(PRINTER_INFO, &[0x08]).await.is_ok() && session.status().await.is_ok() {
+        if let Some(frame) = session
+            .drain_events()
+            .into_iter()
+            .find(|frame| frame.cmd == PRINTER_INFO + 0x08)
+        {
+            model = be_u16_at(&frame.data, 0);
+        }
+    }
+    session.drain_events();
+    if session.send(PRINTER_INFO, &[0x0b]).await.is_ok() && session.status().await.is_ok() {
+        if let Some(frame) = session
+            .drain_events()
+            .into_iter()
+            .find(|frame| frame.cmd == PRINTER_INFO + 0x0b)
+        {
+            let text = serial_value(&frame.data);
+            if !text.is_empty() {
+                serial = Some(text);
+            }
+        }
+    }
+    (model, serial)
+}
+
 impl<B: Transport, S: Transport> Link<B, S> {
     /// Cached status snapshot.
     fn status(&self) -> &PrinterStatus {
@@ -152,6 +220,16 @@ impl<B: Transport, S: Transport> Link<B, S> {
             Link::Ble(connected) => connected.session.status().await,
             Link::Serial(connected) => connected.session.status().await,
         }
+    }
+
+    /// Send a heartbeat over whichever link is active; returns the response
+    /// opcode (`dd`, `de`, `df` or `d9`).
+    async fn heartbeat(&mut self) -> Result<u8, SessionError> {
+        let frame = match self {
+            Link::Ble(connected) => connected.session.heartbeat().await?,
+            Link::Serial(connected) => connected.session.heartbeat().await?,
+        };
+        Ok(frame.cmd)
     }
 
     /// Send one request over whichever link is active.
@@ -278,6 +356,8 @@ async fn connect_printer(
         .transport_mut()
         .set_packet_interval(Duration::from_millis(status.packet_interval as u64));
 
+    let (model, serial_number) = query_model_and_serial(&mut session).await;
+
     let snapshot = PrinterStatus {
         address: address.clone(),
         name,
@@ -285,6 +365,8 @@ async fn connect_printer(
         max_send_size: Some(status.max_send_size),
         message: status_message(&status),
         link: "ble".to_string(),
+        model,
+        serial_number,
     };
 
     store_link(
@@ -302,6 +384,107 @@ async fn connect_printer(
 #[tauri::command]
 fn list_serial_ports() -> Result<Vec<String>, String> {
     available_serial_ports().map_err(serial_error_message)
+}
+
+/// Result of probing a serial port with the NIIMBOT handshake.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct SerialProbe {
+    model: Option<u16>,
+    serial_number: Option<String>,
+}
+
+/// Open `port`, run the NIIMBOT handshake and read model + serial number.
+/// Returns `None` when the port cannot be opened or does not answer.
+async fn probe_serial_printer(port: &str) -> Option<SerialProbe> {
+    let transport = SerialTransport::open(port).ok()?;
+    let config = SessionConfig {
+        timeout: SERIAL_PROBE_REQUEST_TIMEOUT,
+        retries: 0,
+        ..SessionConfig::default()
+    };
+    let mut session = PrinterSession::with_config(transport, config);
+    let probe = async {
+        session.connect().await.ok()?;
+        let (model, serial_number) = query_model_and_serial(&mut session).await;
+        (model.is_some() || serial_number.is_some()).then_some(SerialProbe {
+            model,
+            serial_number,
+        })
+    };
+    let result = tokio::time::timeout(SERIAL_PROBE_TIMEOUT, probe)
+        .await
+        .ok()
+        .flatten();
+    let _ = session.transport_mut().close().await;
+    result
+}
+
+/// List serial ports with their OS description and NIIMBOT handshake result.
+///
+/// Probing runs concurrently with a short per-port timeout. The port that is
+/// already open uses its cached model/serial instead of being reopened.
+#[tauri::command]
+async fn list_serial_devices(
+    state: State<'_, PrinterState>,
+) -> Result<Vec<SerialDeviceInfo>, String> {
+    list_serial_devices_in(&state).await
+}
+
+async fn list_serial_devices_in(state: &PrinterState) -> Result<Vec<SerialDeviceInfo>, String> {
+    let details = available_serial_port_details().map_err(serial_error_message)?;
+    let live = {
+        let guard = state.printer.lock().await;
+        match guard.as_ref() {
+            Some(Link::Serial(connected)) => Some((
+                connected.status.address.clone(),
+                SerialProbe {
+                    model: connected.status.model,
+                    serial_number: connected.status.serial_number.clone(),
+                },
+            )),
+            _ => None,
+        }
+    };
+    let probes = details.into_iter().map(|detail| {
+        let live = live.clone();
+        async move {
+            let probe = match live {
+                Some((ref port, ref probe)) if port == &detail.port_name => Some(probe.clone()),
+                _ => probe_serial_printer(&detail.port_name).await,
+            };
+            let (niimbot_model, niimbot_serial) = match probe {
+                Some(probe) => (probe.model, probe.serial_number),
+                None => (None, None),
+            };
+            SerialDeviceInfo {
+                port: detail.port_name,
+                kind: detail.kind,
+                description: detail.description,
+                vid: detail.vid,
+                pid: detail.pid,
+                manufacturer: detail.manufacturer,
+                product: detail.product,
+                niimbot_model,
+                niimbot_serial,
+            }
+        }
+    });
+    Ok(futures::future::join_all(probes).await)
+}
+
+/// Send a heartbeat over the active link to check that the printer still
+/// answers. Errors when nothing is connected or the printer stays silent.
+#[tauri::command]
+async fn printer_heartbeat(state: State<'_, PrinterState>) -> Result<String, String> {
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    connected
+        .heartbeat()
+        .await
+        .map(|cmd| format!("ok (0x{cmd:02x})"))
+        .map_err(|err| format!("printer did not answer the heartbeat: {err}"))
 }
 
 /// Connect to a printer over a classic serial port, handshake, read its status
@@ -335,6 +518,8 @@ async fn connect_serial_in(state: &PrinterState, port: &str) -> Result<PrinterSt
         }
     };
 
+    let (model, serial_number) = query_model_and_serial(&mut session).await;
+
     let snapshot = PrinterStatus {
         address: port.clone(),
         name: Some(format!("Serial {port}")),
@@ -342,6 +527,8 @@ async fn connect_serial_in(state: &PrinterState, port: &str) -> Result<PrinterSt
         max_send_size: Some(status.max_send_size),
         message: status_message(&status),
         link: "serial".to_string(),
+        model,
+        serial_number,
     };
 
     store_link(
@@ -2617,6 +2804,8 @@ mod tests {
                 max_send_size: None,
                 message: String::new(),
                 link: "ble".to_string(),
+                model: None,
+                serial_number: None,
             },
         };
         let result = run_device_command(&mut connected, &DeviceAction::Firmware)
@@ -2644,6 +2833,8 @@ mod tests {
                 max_send_size: None,
                 message: String::new(),
                 link: tag.to_string(),
+                model: None,
+                serial_number: None,
             },
         }
     }
@@ -2655,6 +2846,8 @@ mod tests {
         let status = link.query_status().await.unwrap();
         assert_eq!(status.protocol_version.raw(), 302);
         assert_eq!(link.status().address, "mock-serial");
+        let heartbeat = link.heartbeat().await.unwrap();
+        assert!(matches!(heartbeat, 0xdd | 0xde | 0xdf | 0xd9));
 
         let result = link
             .run_device_command(&DeviceAction::Firmware)
@@ -2696,6 +2889,47 @@ mod tests {
         match list_serial_ports() {
             Ok(ports) => assert!(ports.iter().all(|port| !port.is_empty())),
             Err(err) => assert!(!err.is_empty()),
+        }
+    }
+
+    #[tokio::test]
+    async fn serial_device_listing_never_panics() {
+        let state = PrinterState::default();
+        match list_serial_devices_in(&state).await {
+            Ok(devices) => {
+                for device in devices {
+                    assert!(!device.port.is_empty());
+                    assert!(!device.kind.is_empty());
+                }
+            }
+            Err(err) => assert!(!err.is_empty()),
+        }
+    }
+
+    /// Hardware check against a real D11 Pro on COM11 (run with
+    /// `cargo test hardware_serial_probe -- --ignored --nocapture`).
+    #[tokio::test]
+    #[ignore]
+    async fn hardware_serial_probe_and_heartbeat() {
+        let probe = probe_serial_printer("COM11").await;
+        println!("probe: {probe:?}");
+        assert!(probe.is_some(), "no NIIMBOT printer answered on COM11");
+        let state = PrinterState::default();
+        let snapshot = connect_serial_in(&state, "COM11").await.unwrap();
+        println!("connected: {snapshot:?}");
+        assert!(snapshot.model.is_some());
+        assert!(snapshot.serial_number.is_some());
+        let mut guard = state.printer.lock().await;
+        let cmd = guard.as_mut().unwrap().heartbeat().await.unwrap();
+        println!("heartbeat response: 0x{cmd:02x}");
+        drop(guard);
+        let devices = list_serial_devices_in(&state).await.unwrap();
+        let com11 = devices.iter().find(|device| device.port == "COM11").unwrap();
+        println!("live listing: {com11:?}");
+        assert_eq!(com11.niimbot_model, snapshot.model);
+        let mut guard = state.printer.lock().await;
+        if let Some(mut link) = guard.take() {
+            println!("disconnect: {}", link.disconnect().await);
         }
     }
 
@@ -2754,9 +2988,11 @@ pub fn run() {
             scan_printers,
             connect_printer,
             list_serial_ports,
+            list_serial_devices,
             connect_serial,
             disconnect_printer,
             printer_status,
+            printer_heartbeat,
             read_rfid,
             get_label_size,
             save_label_size,

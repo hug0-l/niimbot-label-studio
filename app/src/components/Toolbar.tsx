@@ -20,6 +20,7 @@ interface Props {
   onExport: () => void;
   onOpenPrinter: () => void;
   printerName: string | null;
+  printerState?: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 }
 
 export function Toolbar({
@@ -32,6 +33,7 @@ export function Toolbar({
   onExport,
   onOpenPrinter,
   printerName,
+  printerState,
 }: Props) {
   const { t, lang, setLang } = useI18n();
 
@@ -118,7 +120,10 @@ export function Toolbar({
         data-tip={t('printer.title')}
       >
         <span className={printerName ? 'printer-dot connected' : 'printer-dot'} />
-        {printerName ?? t('printer.chipNone')}
+        {printerName ??
+          (printerState === 'reconnecting'
+            ? t('printer.reconnectingShort')
+            : t('printer.chipNone'))}
       </button>
       <span className="tip-wrap" data-tip={t('toolbar.printTip')}>
         <button type="button" className="tbtn primary" disabled>

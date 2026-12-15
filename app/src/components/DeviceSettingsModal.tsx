@@ -54,7 +54,7 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
   const { mounted, closing } = usePresence(open);
   const desktop = printer.desktop;
   const address = printer.connected?.address ?? null;
-  const connectedName = printer.connected?.name ?? address;
+  const connectedName = printer.displayName ?? address;
   const [firmware, setFirmware] = useState<string | null>(null);
   const [serial, setSerial] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);

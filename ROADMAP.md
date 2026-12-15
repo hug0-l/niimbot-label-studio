@@ -1,6 +1,6 @@
 # Roadmap / work queue
 
-Updated: 2026-12-14
+Updated: 2026-12-15
 
 ## Done
 
@@ -22,11 +22,12 @@ Updated: 2026-12-14
 - Print geometry guides: head-axis non-printable strip, bleed hatch between
   safe area and paper edge, content-overflow outline, cut preview with
   configurable radius, 0.9 mm default safe margin (`docs/print_geometry.md`)
-
-## In progress (subagents)
-
-- Rust: 16-level grayscale render path + CLI `--gray`
-- App: local font manager + device settings page
+- Connection lifecycle and comms: startup serial-port discovery (OS description
+  + NIIMBOT handshake probe) and remembered BLE devices, friendly device names
+  in every list (`NIIMBOT D11 Pro (COM11)`, `name (address)`), last link
+  remembered, heartbeat keep-alive, disconnect detection, auto-reconnect with
+  backoff, visible link state, sequential print queue with retry/cancel and
+  persistence (`app/src/lib/deviceName.ts`, `app/src/lib/printQueue.ts`)
 
 ## Queued
 
@@ -102,23 +103,6 @@ Updated: 2026-12-14
 - Reorganise the right panel: Label (design geometry/paper/model), Print
   (density/speed/copies/mode/half cut/test page/preview), Device (connection,
   RFID, calibration, usage, firmware - the existing modal).
-
-### 8. Connection lifecycle and comms (app)
-- Discovery: on startup list serial ports and remembered BLE devices; remember
-  the last used link (BLE or COM port).
-- Friendly device names in every device list:
-  - serial ports: NIIMBOT handshake first (`NIIMBOT D11 Pro (COM11)`), then
-    the OS description (Windows PnP / macOS / Linux sysfs), else
-    `unknown device (COM10)`;
-  - BLE scan results: `name (address)`, with a clear fallback for unnamed
-    devices;
-  - the printer panel always shows the resolved name with the technical id in
-    brackets.
-- Connect wizard: BLE scan vs classic serial, with clear status and errors.
-- Comms health: heartbeat keep-alive, disconnect detection, auto-reconnect with
-  backoff, and visible link state in the UI.
-- Print queue: per-job status (queued / printing / done / failed), retry and
-  cancel; survives a printer sleep or reboot.
 
 ## Cloud policy
 

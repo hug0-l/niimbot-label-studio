@@ -893,6 +893,11 @@ button.printer-chip:hover {
   color: var(--success);
 }
 
+.status-pill.warn {
+  border-color: rgba(251, 191, 36, 0.35);
+  color: var(--warning, #fbbf24);
+}
+
 .status-dot.ok {
   background: var(--success);
 }
@@ -977,6 +982,90 @@ button.printer-chip:hover {
   color: var(--danger);
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* ---------------------------------------------------------- print queue */
+
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+}
+
+.queue-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.queue-title {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-meta {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.queue-info .hint,
+.queue-info .error-text {
+  margin: 0;
+  font-size: 11px;
+}
+
+.queue-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.queue-status {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.queue-status.printing {
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #60a5fa;
+}
+
+.queue-status.done {
+  border-color: rgba(52, 211, 153, 0.35);
+  color: var(--success);
+}
+
+.queue-status.failed {
+  border-color: rgba(248, 113, 113, 0.4);
+  color: var(--danger);
+}
+
+.queue-actions {
+  display: flex;
+  gap: 4px;
 }
 
 /* --------------------------------------------------- device settings modal */

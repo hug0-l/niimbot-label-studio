@@ -83,6 +83,109 @@ impl std::error::Error for SerialError {
     }
 }
 
+/// One serial port with the OS description, when the platform reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SerialPortDetails {
+    /// OS port name (`COM11`, `/dev/tty.*`, `/dev/rfcomm0`, ...).
+    pub port_name: String,
+    /// Link kind: `usb`, `bluetooth`, `pci` or `unknown`.
+    pub kind: String,
+    /// Human-readable OS description (Windows PnP friendly name, USB product,
+    /// macOS IOKit / Linux sysfs product), without the port suffix.
+    pub description: Option<String>,
+    /// USB vendor id, when the port is a USB device.
+    pub vid: Option<u16>,
+    /// USB product id, when the port is a USB device.
+    pub pid: Option<u16>,
+    /// USB manufacturer string, when reported.
+    pub manufacturer: Option<String>,
+    /// USB product string, when reported.
+    pub product: Option<String>,
+}
+
+/// Clean an OS port description: trim it and drop a trailing `(COM11)` suffix
+/// so callers can append the port once.
+fn clean_description(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let without_suffix = match trimmed.rfind('(') {
+        Some(index)
+            if trimmed.ends_with(')')
+                && trimmed[index + 1..trimmed.len() - 1].starts_with(|c: char| c.is_ascii_alphabetic()) =>
+        {
+            trimmed[..index].trim_end()
+        }
+        _ => trimmed,
+    };
+    (!without_suffix.is_empty()).then(|| without_suffix.to_string())
+}
+
+/// Every serial port with its OS description, sorted by port name.
+///
+/// `description` comes from the platform enumeration (Windows PnP friendly
+/// names, macOS IOKit, Linux sysfs). Only what the OS reports is included;
+/// NIIMBOT identification happens separately via the protocol handshake.
+pub fn list_serial_port_details() -> Result<Vec<SerialPortDetails>, SerialError> {
+    let mut ports: Vec<SerialPortDetails> = serialport::available_ports()
+        .map_err(SerialError::List)?
+        .into_iter()
+        .map(|info| {
+            let name = info.port_name.trim().to_string();
+            let (kind, description, vid, pid, manufacturer, product) = match info.port_type {
+                serialport::SerialPortType::UsbPort(usb) => {
+                    let product = usb
+                        .product
+                        .as_deref()
+                        .and_then(clean_description)
+                        .filter(|text| !text.eq_ignore_ascii_case(&name));
+                    let manufacturer = usb
+                        .manufacturer
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_string);
+                    let description = product
+                        .clone()
+                        .or_else(|| manufacturer.clone())
+                        .or_else(|| {
+                            Some(format!(
+                                "USB serial {:04x}:{:04x}",
+                                usb.vid, usb.pid
+                            ))
+                        });
+                    (
+                        "usb".to_string(),
+                        description,
+                        Some(usb.vid),
+                        Some(usb.pid),
+                        manufacturer,
+                        product,
+                    )
+                }
+                serialport::SerialPortType::BluetoothPort => {
+                    ("bluetooth".to_string(), None, None, None, None, None)
+                }
+                serialport::SerialPortType::PciPort => {
+                    ("pci".to_string(), None, None, None, None, None)
+                }
+                serialport::SerialPortType::Unknown => {
+                    ("unknown".to_string(), None, None, None, None, None)
+                }
+            };
+            SerialPortDetails {
+                port_name: name,
+                kind,
+                description,
+                vid,
+                pid,
+                manufacturer,
+                product,
+            }
+        })
+        .collect();
+    ports.sort_by(|a, b| a.port_name.cmp(&b.port_name));
+    Ok(ports)
+}
+
 /// Names of the serial ports available on this machine, sorted.
 ///
 /// Returns an empty list when no port exists; an error only when the OS
@@ -256,6 +359,41 @@ mod tests {
             // Enumeration may be unavailable (sandbox, no OS backend): the
             // error must still be a readable message, not a panic.
             Err(err) => assert!(!err.to_string().is_empty()),
+        }
+    }
+
+    #[test]
+    fn os_descriptions_drop_the_port_suffix_and_blanks() {
+        assert_eq!(
+            clean_description("Standard Serial over Bluetooth link (COM11)"),
+            Some("Standard Serial over Bluetooth link".to_string())
+        );
+        assert_eq!(
+            clean_description("  USB Serial Port (COM3)  "),
+            Some("USB Serial Port".to_string())
+        );
+        assert_eq!(clean_description("Plain label"), Some("Plain label".to_string()));
+        assert_eq!(clean_description("(COM4)"), None);
+        assert_eq!(clean_description("   "), None);
+    }
+
+    #[test]
+    fn detailed_serial_listing_matches_the_port_list() {
+        match (list_serial_ports(), list_serial_port_details()) {
+            (Ok(names), Ok(details)) => {
+                let detail_names: Vec<String> =
+                    details.iter().map(|d| d.port_name.clone()).collect();
+                assert_eq!(names, detail_names);
+                for detail in details {
+                    assert!(!detail.kind.is_empty());
+                    if let Some(description) = detail.description {
+                        assert!(!description.is_empty());
+                        assert!(!description.ends_with(')'));
+                    }
+                }
+            }
+            (Err(_), Err(_)) => {}
+            other => panic!("port listings disagree: {other:?}"),
         }
     }
 

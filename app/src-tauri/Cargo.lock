@@ -2183,6 +2183,7 @@ version = "0.1.0"
 dependencies = [
  "calamine",
  "csv",
+ "futures",
  "niimbot-render",
  "niimbot-transport",
  "reqwest 0.12.28",

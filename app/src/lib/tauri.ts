@@ -84,6 +84,27 @@ export interface PrinterInfo {
   max_send_size: number | null;
   message: string;
   link: PrinterLink | null;
+  /** Hardware model code from PrinterInfo 0x08 (e.g. 531 = D11 Pro). */
+  model: number | null;
+  /** Serial number from PrinterInfo 0x0b, when reported. */
+  serial_number: string | null;
+}
+
+/** One serial port with its OS description and NIIMBOT handshake result
+ * (Rust `SerialDeviceInfo`, from `list_serial_devices`). */
+export interface SerialDeviceInfo {
+  port: string;
+  /** `usb`, `bluetooth`, `pci` or `unknown`. */
+  kind: string;
+  description: string | null;
+  vid: number | null;
+  pid: number | null;
+  manufacturer: string | null;
+  product: string | null;
+  /** Hardware model code answered by the NIIMBOT handshake. */
+  niimbot_model: number | null;
+  /** Serial number answered by the NIIMBOT handshake. */
+  niimbot_serial: string | null;
 }
 
 function normalizeDevice(raw: unknown): PrinterDevice | null {
@@ -106,6 +127,7 @@ function normalizePrinter(raw: unknown): PrinterInfo | null {
   if (!address) return null;
   const protocol = Number(o.protocol_version);
   const maxSend = Number(o.max_send_size);
+  const model = Number(o.model);
   return {
     address,
     name: typeof o.name === 'string' && o.name ? o.name : null,
@@ -113,6 +135,37 @@ function normalizePrinter(raw: unknown): PrinterInfo | null {
     max_send_size: Number.isFinite(maxSend) ? maxSend : null,
     message: String(o.message ?? ''),
     link: o.link === 'ble' || o.link === 'serial' ? o.link : null,
+    model: Number.isFinite(model) && model > 0 ? model : null,
+    serial_number:
+      typeof o.serial_number === 'string' && o.serial_number ? o.serial_number : null,
+  };
+}
+
+function asOptionalText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function asOptionalNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+function normalizeSerialDevice(raw: unknown): SerialDeviceInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const port = String(o.port ?? '').trim();
+  if (!port) return null;
+  return {
+    port,
+    kind: asOptionalText(o.kind) ?? 'unknown',
+    description: asOptionalText(o.description),
+    vid: asOptionalNumber(o.vid),
+    pid: asOptionalNumber(o.pid),
+    manufacturer: asOptionalText(o.manufacturer),
+    product: asOptionalText(o.product),
+    niimbot_model: asOptionalNumber(o.niimbot_model),
+    niimbot_serial: asOptionalText(o.niimbot_serial),
   };
 }
 
@@ -140,6 +193,15 @@ export async function listSerialPorts(): Promise<string[]> {
   return raw.map((port) => String(port ?? '')).filter((port) => port.length > 0);
 }
 
+/** Serial ports with OS description and NIIMBOT handshake results. */
+export async function listSerialDevices(): Promise<SerialDeviceInfo[]> {
+  const raw = await invokeCommand<unknown>('list_serial_devices');
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(normalizeSerialDevice)
+    .filter((device): device is SerialDeviceInfo => device !== null);
+}
+
 /** Connect, handshake and read the printer limits over a serial port. */
 export async function connectSerialPrinter(port: string): Promise<PrinterInfo> {
   const raw = await invokeCommand<unknown>('connect_serial', { port });
@@ -157,6 +219,11 @@ export async function disconnectPrinter(): Promise<string> {
 export async function printerStatus(): Promise<PrinterInfo | null> {
   const raw = await invokeCommand<unknown>('printer_status');
   return normalizePrinter(raw);
+}
+
+/** Send a heartbeat over the active link; rejects when the printer stays silent. */
+export async function printerHeartbeat(): Promise<string> {
+  return invokeCommand<string>('printer_heartbeat');
 }
 
 /** Print settings sent to the printer by `configure_printer`. */

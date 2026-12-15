@@ -44,6 +44,19 @@ def num(value, default=0):
             return default
 
 
+def hardware_codes(raw) -> list[int]:
+    """Normalize the catalog `codes` field to a list of integer hardware codes."""
+    if raw is None or raw == "":
+        return []
+    values = raw if isinstance(raw, list) else [raw]
+    out = []
+    for value in values:
+        code = num(value)
+        if isinstance(code, int) and code > 0 and code not in out:
+            out.append(code)
+    return out
+
+
 def ascii_name(name: str) -> str:
     """Keep the identifier ASCII; fall back to a placeholder otherwise."""
     return name if re.fullmatch(r"[A-Za-z0-9_.+/-]+", name or "") else ""
@@ -68,6 +81,7 @@ def main() -> None:
         rows.append({
             "id": str(it.get("id", "")),
             "name": ascii_name(str(it.get("name", ""))),
+            "hardwareCodes": hardware_codes(it.get("codes")),
             "series": num(it.get("seriesId")),
             "dpi": num(it.get("paccuracyName")),
             "maxPrintWidthMm": num(it.get("maxPrintWidth")),
@@ -117,10 +131,12 @@ def main() -> None:
         "}",
         "",
         "export interface DeviceSpec {",
-        "  /** NIIMBOT model id (PrinterInfo 0x08). */",
+        "  /** Catalog row id (a database id, not the hardware model code). */",
         "  id: string;",
         "  /** ASCII model name, e.g. D11_Pro. */",
         "  name: string;",
+        "  /** Hardware model codes reported by PrinterInfo 0x08 (e.g. 531 = D11 Pro). */",
+        "  hardwareCodes: number[];",
         "  series: number;",
         "  dpi: number;",
         "  maxPrintWidthMm: number;",

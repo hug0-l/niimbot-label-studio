@@ -1,5 +1,6 @@
 import type { LabelDocument } from '../types';
 import type { PrinterController } from '../hooks/usePrinter';
+import type { PrintQueueController } from '../hooks/usePrintQueue';
 import { useT } from '../i18n';
 import { remainingOnRoll } from '../lib/roll';
 import type { RollSnapshot } from '../lib/roll';
@@ -8,6 +9,7 @@ import { printMetrics } from '../lib/printMetrics';
 import { normalizeRotation } from '../rotation';
 import type { PaperForm } from '../paper';
 import { PrinterPanel } from './PrinterPanel';
+import { PrintQueuePanel } from './PrintQueuePanel';
 import { PrintSettings } from './PrintSettings';
 import { TemplatePreview } from './TemplatePreview';
 
@@ -17,6 +19,7 @@ interface Props {
   modelId: string;
   paperType: PaperForm;
   printer: PrinterController;
+  queue: PrintQueueController;
   onTestBackend: () => void;
   backendBusy: boolean;
   /** Open the mail-merge / batch tab. */
@@ -36,6 +39,7 @@ export function PrintPanel({
   modelId,
   paperType,
   printer,
+  queue,
   onTestBackend,
   backendBusy,
   onOpenBatch,
@@ -56,6 +60,8 @@ export function PrintPanel({
           {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
         </button>
       </section>
+
+      <PrintQueuePanel queue={queue} />
 
       <section className="section">
         <h3>{t('printSettings.title')}</h3>
