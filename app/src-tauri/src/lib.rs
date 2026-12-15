@@ -785,13 +785,23 @@ async fn print_job_with_timeout(
     rows: &[Vec<u8>],
     width: u16,
 ) -> Result<(), String> {
-    match tokio::time::timeout(
+    let started = std::time::Instant::now();
+    let outcome = tokio::time::timeout(
         PRINT_JOB_TIMEOUT,
         link.print_job(rows, width, &PrintOptions::default()),
     )
-    .await
-    {
-        Ok(Ok(())) => Ok(()),
+    .await;
+    match outcome {
+        Ok(Ok(())) => {
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[niimbot] print job finished in {} ms ({} rows, {} dots wide)",
+                started.elapsed().as_millis(),
+                rows.len(),
+                width
+            );
+            Ok(())
+        }
         Ok(Err(err)) => Err(format!("print failed: {err}")),
         Err(_) => Err(format!(
             "print timed out after {} s; check the printer, then disconnect and reconnect",

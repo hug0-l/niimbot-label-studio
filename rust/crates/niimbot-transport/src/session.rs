@@ -32,6 +32,10 @@ pub const DEFAULT_MAX_POLLS: u32 = 50;
 pub const DEFAULT_PRINTHEAD_WIDTH: u16 = 144;
 /// How long PageEnd may take: the printer starts printing before it answers.
 pub const PAGE_END_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bytes per batched row write. 16 rows (~24 bytes each) keep one serial
+/// WriteFile under the 100 ms write timeout at 115200 baud, while cutting a
+/// 472-row label from 472 writes (slow on Windows Bluetooth SPP) to ~30.
+const ROW_BATCH_BYTES: usize = 384;
 
 /// Session tuning knobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -626,23 +630,12 @@ impl<T: Transport> PrinterSession<T> {
         }
     }
 
-    /// Encode a frame and write it, split into printer-sized chunks.
+    /// Encode a frame and write it. Transports split large buffers themselves
+    /// (BLE chunks to the GATT write size); serial streams take the whole frame
+    /// in one WriteFile, which matters because each Bluetooth SPP write costs a
+    /// round-trip on Windows.
     async fn write_frame(&mut self, frame: &Frame) -> Result<(), TransportError> {
-        let bytes = frame.to_bytes();
-        let chunk = self.write_chunk_size();
-        for part in bytes.chunks(chunk) {
-            self.transport.write(part).await?;
-        }
-        Ok(())
-    }
-
-    /// Conservative 20-byte chunks until the printer reports its limit.
-    fn write_chunk_size(&self) -> usize {
-        if self.max_send_size >= 20 {
-            self.max_send_size as usize
-        } else {
-            20
-        }
+        self.transport.write(&frame.to_bytes()).await
     }
 
     // -----------------------------------------------------------------
@@ -738,11 +731,33 @@ impl<T: Transport> PrinterSession<T> {
             .await?;
         expect_ok(&response, opcodes::SET_PAGE_SIZE)?;
 
-        // 5. Rows, paced by the printer packet interval.
-        for (index, row) in rows.iter().enumerate() {
-            let frame = payload::row_frame(index as u16, row, 1, options.count_mode);
-            self.write_frame(&frame).await?;
-            if !options.row_delay.is_zero() {
+        // 5. Rows, paced by the printer packet interval. With no pacing (the
+        //    default) rows are batched into a few larger writes: a WriteFile
+        //    per 24-byte row over Windows Bluetooth SPP is far too slow.
+        if options.row_delay.is_zero() {
+            let mut batch: Vec<u8> = Vec::with_capacity(ROW_BATCH_BYTES * 2);
+            for (index, row) in rows.iter().enumerate() {
+                let frame = payload::row_frame(index as u16, row, 1, options.count_mode);
+                let bytes = frame.to_bytes();
+                if !batch.is_empty() && batch.len() + bytes.len() > ROW_BATCH_BYTES {
+                    self.transport
+                        .write(&batch)
+                        .await
+                        .map_err(SessionError::Transport)?;
+                    batch.clear();
+                }
+                batch.extend_from_slice(&bytes);
+            }
+            if !batch.is_empty() {
+                self.transport
+                    .write(&batch)
+                    .await
+                    .map_err(SessionError::Transport)?;
+            }
+        } else {
+            for (index, row) in rows.iter().enumerate() {
+                let frame = payload::row_frame(index as u16, row, 1, options.count_mode);
+                self.write_frame(&frame).await?;
                 tokio::time::sleep(options.row_delay).await;
             }
         }
