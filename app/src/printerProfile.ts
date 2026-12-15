@@ -1,5 +1,6 @@
 import { CONSUMABLE_NAMES, DEVICE_BY_ID, DEVICES } from './deviceCatalog';
 import type { DeviceSpec } from './deviceCatalog';
+import { quarterTurn, round2 } from './document';
 import type { LabelDocument } from './types';
 
 /**
@@ -123,35 +124,41 @@ export function writeModelId(modelId: string): void {
 /**
  * Check a document against a printer model.
  *
- * - width beyond the settable width → error (does not fit the printhead)
- * - width below the settable range → warn
- * - height beyond the maximum print length → error
+ * The print head spans the label's short side: with a quarter-turn
+ * `print_rotation` the checked width is the document height.
+ *
+ * - printable width beyond the settable width → error (does not fit the printhead)
+ * - printable width below the settable range → warn
+ * - length beyond the maximum print length → error
  * - resolution differs from the printer → info (fixable in one click)
  */
 export function validateDocument(doc: LabelDocument, spec: DeviceSpec): Warning[] {
   const warnings: Warning[] = [];
   const maxWidth = effectiveMaxWidthMm(spec);
   const [minWidth] = widthRangeMm(spec);
+  const turned = quarterTurn(doc.print_rotation) % 180 !== 0;
+  const acrossMm = turned ? doc.height_mm : doc.width_mm;
+  const alongMm = turned ? doc.width_mm : doc.height_mm;
 
-  if (doc.width_mm > maxWidth) {
+  if (acrossMm > maxWidth) {
     warnings.push({
       level: 'error',
       messageKey: 'model.warn.tooWide',
-      params: { width: doc.width_mm, max: maxWidth },
+      params: { width: acrossMm, max: maxWidth },
     });
-  } else if (doc.width_mm < minWidth) {
+  } else if (acrossMm < minWidth) {
     warnings.push({
       level: 'warn',
       messageKey: 'model.warn.widthOutOfRange',
-      params: { width: doc.width_mm, min: minWidth, max: maxWidth },
+      params: { width: acrossMm, min: minWidth, max: maxWidth },
     });
   }
 
-  if (doc.height_mm > spec.maxPrintHeightMm) {
+  if (alongMm > spec.maxPrintHeightMm) {
     warnings.push({
       level: 'error',
       messageKey: 'model.warn.tooLong',
-      params: { height: doc.height_mm, max: spec.maxPrintHeightMm },
+      params: { height: alongMm, max: spec.maxPrintHeightMm },
     });
   }
 
@@ -166,11 +173,21 @@ export function validateDocument(doc: LabelDocument, spec: DeviceSpec): Warning[
   return warnings;
 }
 
-/** Apply the model's resolution and clamp the width; height is untouched. */
+/**
+ * Apply the model's resolution and put the document in the physical label
+ * orientation: the length runs along x and the printable width along y, with
+ * a 90-degree print rotation so the raster still fits the print head.
+ *
+ * The current length (the longer side) is kept; a document without a usable
+ * size falls back to 40 mm.
+ */
 export function applyModelDefaults(doc: LabelDocument, spec: DeviceSpec): LabelDocument {
+  const length = Math.max(doc.width_mm, doc.height_mm);
   return {
     ...doc,
     dpi: spec.dpi,
-    width_mm: Math.min(doc.width_mm, effectiveMaxWidthMm(spec)),
+    width_mm: round2(Number.isFinite(length) && length > 0 ? length : 40),
+    height_mm: round2(printableWidthMm(spec)),
+    print_rotation: 90,
   };
 }

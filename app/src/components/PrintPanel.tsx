@@ -5,6 +5,7 @@ import { remainingOnRoll } from '../lib/roll';
 import type { RollSnapshot } from '../lib/roll';
 import { effectiveMaxWidthMm, profileForModel } from '../printerProfile';
 import { printMetrics } from '../lib/printMetrics';
+import { normalizeRotation } from '../rotation';
 import type { PaperForm } from '../paper';
 import { PrinterPanel } from './PrinterPanel';
 import { PrintSettings } from './PrintSettings';
@@ -70,6 +71,10 @@ export function PrintPanel({
             <dd>
               {doc.width_mm} × {doc.height_mm} mm
             </dd>
+          </div>
+          <div>
+            <dt>{t('print.previewRotation')}</dt>
+            <dd>{`${normalizeRotation(doc.print_rotation)}°`}</dd>
           </div>
           <div>
             <dt>{t('print.previewDots')}</dt>

@@ -200,6 +200,12 @@ const en: Dict = {
   'label.geometryHint2': '203 dpi ≈ 8 dots/mm, 300 dpi ≈ 11.8 dots/mm.',
   'label.document': 'Document',
   'label.docSummary': '{elements} · {values} · schema v{version}',
+  'label.orientation': 'Orientation',
+  'label.orientation.portrait': 'Portrait',
+  'label.orientation.landscape': 'Landscape',
+  'label.orientation.swap': 'Swap',
+  'label.orientation.swapHint': 'Swap width and height (adds a 90° print turn)',
+  'label.orientationHint': '{width} × {height} mm · print rotation {rotation}° clockwise',
 
   'paper.title': 'Paper',
   'paper.presetsAria': 'Paper size presets',
@@ -316,6 +322,7 @@ const en: Dict = {
 
   'print.previewTitle': 'Print preview',
   'print.previewSize': 'Label size',
+  'print.previewRotation': 'Print rotation',
   'print.previewDots': 'Raster',
   'print.previewRows': 'Dot rows',
   'print.previewRowsValue_one': '{count} dot row',
@@ -325,7 +332,7 @@ const en: Dict = {
   'print.previewTooWide':
     'The label raster is {width} dots wide but the print head only has {head} dots.',
   'print.previewHint':
-    'The label is rasterized at the printer resolution; one dot row is sent per vertical dot.',
+    'The label is rasterized at the printer resolution and turned by the print rotation: the raster width spans the print head and one dot row is sent per dot along the label.',
   'print.batchTitle': 'Batch',
   'print.batchHint': 'Print or export many labels from an imported table in the Data tab.',
   'print.batchRemaining_one': '{count} label remains on the current roll.',
@@ -724,6 +731,12 @@ const zhTW: Dict = {
   'label.geometryHint2': '203 dpi ≈ 8 點/毫米，300 dpi ≈ 11.8 點/毫米。',
   'label.document': '文件',
   'label.docSummary': '{elements} · {values} · 結構版本 v{version}',
+  'label.orientation': '方向',
+  'label.orientation.portrait': '直式',
+  'label.orientation.landscape': '橫式',
+  'label.orientation.swap': '互換',
+  'label.orientation.swapHint': '互換寬與高（列印旋轉再加 90°）',
+  'label.orientationHint': '{width} × {height} mm · 列印旋轉 {rotation}°（順時針）',
 
   'paper.title': '紙材',
   'paper.presetsAria': '紙張尺寸預設',
@@ -837,6 +850,7 @@ const zhTW: Dict = {
 
   'print.previewTitle': '列印預覽',
   'print.previewSize': '標籤尺寸',
+  'print.previewRotation': '列印旋轉',
   'print.previewDots': '點陣大小',
   'print.previewRows': '點列數',
   'print.previewRowsValue_one': '{count} 列點',
@@ -844,7 +858,7 @@ const zhTW: Dict = {
   'print.previewHead': '列印頭',
   'print.previewResolution': '印表機解析度',
   'print.previewTooWide': '標籤點陣寬 {width} 點，但列印頭只有 {head} 點。',
-  'print.previewHint': '標籤會以印表機解析度點陣化，每個垂直點會送出一個點列。',
+  'print.previewHint': '標籤會以印表機解析度點陣化，並依列印旋轉轉向：點陣寬度對應列印頭，沿標籤每點送出一個點列。',
   'print.batchTitle': '批次',
   'print.batchHint': '在「資料」分頁匯入表格後，即可批次列印或匯出多張標籤。',
   'print.batchRemaining_one': '目前紙卷還剩 {count} 張標籤。',

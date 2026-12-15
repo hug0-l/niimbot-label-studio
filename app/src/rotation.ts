@@ -12,10 +12,10 @@
  *  90: (H - y, x)   180: (W - x, H - y)   270: (y, W - x)
  * and a box keeps its top-left corner after the same mapping.
  */
-import type { LabelDocument } from './types';
+import type { LabelDocument, PrintRotation } from './types';
 import { round2 } from './document';
 
-export type Rotation = 0 | 90 | 180 | 270;
+export type Rotation = PrintRotation;
 
 export const ROTATIONS: Rotation[] = [0, 90, 180, 270];
 

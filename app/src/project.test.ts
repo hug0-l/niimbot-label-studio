@@ -130,6 +130,20 @@ describe('project file', () => {
     expect(sanitizePaperForm(invalid.ui.paperType)).toBe('gap');
   });
 
+  it('round-trips the print rotation through the project file', () => {
+    const { doc, editorState, project } = sampleProject();
+    const built = buildProjectFile(
+      { ...doc, print_rotation: 270 },
+      editorState,
+      project.ui,
+      project.meta,
+    );
+    expect(built.document.print_rotation).toBe(270);
+    const loaded = parseProjectFile(JSON.parse(JSON.stringify(built)));
+    expect(loaded.document.print_rotation).toBe(270);
+    expect(serializeDocument(loaded.document)).toEqual(built.document);
+  });
+
   it('derives project file names', () => {
     const meta = { name: 'my label', created: '', modified: '' };
     expect(projectFileName(meta)).toBe(`my label.${PROJECT_EXTENSION}`);

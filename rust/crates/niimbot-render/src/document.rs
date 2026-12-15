@@ -52,6 +52,12 @@ pub struct Document {
     /// Draw order: first element is drawn first (bottom), later ones on top.
     #[serde(default)]
     pub elements: Vec<Element>,
+    /// Clockwise rotation applied to the rendered raster before printing
+    /// (0, 90, 180 or 270; default 0). The document keeps the physical label
+    /// orientation, so a label designed landscape (long side horizontal) is
+    /// rotated 90 or 270 to fit the print head across its short side.
+    #[serde(default)]
+    pub print_rotation: u16,
 }
 
 impl Document {

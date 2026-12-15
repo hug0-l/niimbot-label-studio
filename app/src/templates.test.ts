@@ -52,6 +52,9 @@ describe('template canvas rotation', () => {
       const swap = rotation === 90 || rotation === 270;
       expect(doc.width_mm).toBe(swap ? H : W);
       expect(doc.height_mm).toBe(swap ? W : H);
+      // Without an explicit print `rotate`, the view turn becomes the print
+      // rotation so the loaded label still fits the print head.
+      expect(doc.print_rotation ?? 0).toBe(rotation);
 
       // Every converted element stays inside the label.
       for (const element of doc.elements) {
@@ -91,6 +94,20 @@ describe('template canvas rotation', () => {
       width_mm: H,
       height_mm: W,
     });
+  });
+
+  it('prefers the template print orientation over the canvas view turn', () => {
+    // The cloud templates for the D11 Pro are 40 x 12 mm with rotate 90.
+    const doc = parseNiimbotTemplate({
+      ...TEMPLATE,
+      canvasRotate: 0,
+      rotate: 90,
+    });
+    expect(doc.print_rotation).toBe(90);
+    // rotate 0 is explicit: no print turn even when the view was turned.
+    expect(
+      parseNiimbotTemplate({ ...TEMPLATE, canvasRotate: 90, rotate: 0 }).print_rotation,
+    ).toBeUndefined();
   });
 
   it('rotating four times returns the original geometry', () => {

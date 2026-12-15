@@ -83,8 +83,7 @@ describe('document model', () => {
     expect(json.elements[1]).not.toHaveProperty('auto_font_size');
   });
 
-  it('clamps bad table and serial values', () => {
-    const doc = parseDocument({
+  it('clamps bad table and serial values', () => {    const doc = parseDocument({
       width_mm: 30,
       height_mm: 20,
       elements: [
@@ -107,5 +106,26 @@ describe('document model', () => {
         ['1', '2'],
       ],
     });
+  });
+
+  it('keeps print_rotation optional and round-trips it', () => {
+    // Documents without the field stay without it.
+    const plain = parseDocument({ width_mm: 30, height_mm: 20 });
+    expect(plain.print_rotation).toBeUndefined();
+    expect(serializeDocument(plain)).not.toHaveProperty('print_rotation');
+
+    const rotated = parseDocument({ width_mm: 40, height_mm: 12, print_rotation: 90 });
+    expect(rotated.print_rotation).toBe(90);
+    const json = serializeDocument(rotated);
+    expect(json.print_rotation).toBe(90);
+    expect(parseDocument(JSON.parse(JSON.stringify(json))).print_rotation).toBe(90);
+
+    // Arbitrary angles snap to a quarter turn; junk becomes 0 (dropped).
+    expect(
+      parseDocument({ width_mm: 10, height_mm: 10, print_rotation: 450 }).print_rotation,
+    ).toBe(90);
+    expect(
+      parseDocument({ width_mm: 10, height_mm: 10, print_rotation: 'nope' }).print_rotation,
+    ).toBeUndefined();
   });
 });

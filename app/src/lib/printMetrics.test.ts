@@ -45,4 +45,28 @@ describe('print metrics', () => {
     expect(metrics.heightDots).toBe(1);
     expect(metrics.rows).toBe(1);
   });
+
+  it('measures the raster after the print rotation', () => {
+    // A 40 x 12 mm landscape label turned 90 degrees: 12 mm across the head,
+    // 40 mm of dot rows along the label.
+    const metrics = printMetrics(
+      { width_mm: 40, height_mm: 12, print_rotation: 90 },
+      d11Pro,
+    );
+    expect(metrics).toEqual({
+      widthDots: 142,
+      heightDots: 472,
+      rows: 472,
+      headDots: 142,
+      fitsHead: true,
+    });
+    // 180 keeps the axes (the raster is just upside down).
+    expect(printMetrics({ width_mm: 12, height_mm: 22, print_rotation: 180 }, d11Pro)).toMatchObject(
+      { widthDots: 142, heightDots: 260, rows: 260 },
+    );
+    // 270 is the other quarter turn.
+    expect(printMetrics({ width_mm: 40, height_mm: 12, print_rotation: 270 }, d11Pro)).toMatchObject(
+      { widthDots: 142, heightDots: 472, fitsHead: true },
+    );
+  });
 });

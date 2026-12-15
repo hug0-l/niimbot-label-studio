@@ -20,6 +20,22 @@ fn parses_a_minimal_document() {
 }
 
 #[test]
+fn print_rotation_is_optional_and_backward_compatible() {
+    // Documents written before the field existed still parse (default 0).
+    let legacy = Document::from_json_str(r#"{"width_mm": 12, "height_mm": 10}"#).unwrap();
+    assert_eq!(legacy.print_rotation, 0);
+    // The field is part of the schema: an explicit value is kept.
+    let rotated =
+        Document::from_json_str(r#"{"width_mm": 40, "height_mm": 12, "print_rotation": 90}"#)
+            .unwrap();
+    assert_eq!(rotated.print_rotation, 90);
+    // deny_unknown_fields still rejects typos next to the new field.
+    let err = Document::from_json_str(r#"{"width_mm": 12, "height_mm": 10, "print_rotaton": 90}"#)
+        .unwrap_err();
+    assert!(err.to_string().contains("unknown field"), "{err}");
+}
+
+#[test]
 fn unknown_element_type_is_rejected() {
     let err = Document::from_json_str(
         r#"{"width_mm": 10, "height_mm": 10, "elements": [{"type": "hologram"}]}"#,

@@ -131,15 +131,44 @@ describe('printer profile', () => {
     ]);
   });
 
-  it('applies the model dpi and clamps the width', () => {
+  it('applies the model dpi and turns the label landscape', () => {
     const applied = applyModelDefaults(
       doc({ width_mm: 30, height_mm: 150, dpi: 203 }),
       d11Pro,
     );
-    expect(applied.width_mm).toBe(12);
-    expect(applied.height_mm).toBe(150);
+    expect(applied.width_mm).toBe(150);
+    expect(applied.height_mm).toBe(12);
     expect(applied.dpi).toBe(300);
-    // Narrower labels are left alone.
-    expect(applyModelDefaults(doc({ width_mm: 8 }), d11Pro).width_mm).toBe(8);
+    expect(applied.print_rotation).toBe(90);
+    // The length (longer side) is kept whichever orientation the document had.
+    const portrait = applyModelDefaults(doc({ width_mm: 12, height_mm: 40 }), d11Pro);
+    expect(portrait.width_mm).toBe(40);
+    expect(portrait.height_mm).toBe(12);
+    expect(portrait.print_rotation).toBe(90);
+    // A document without a usable size falls back to the 40 mm default.
+    expect(applyModelDefaults(doc({ width_mm: 0, height_mm: 0 }), d11Pro).width_mm).toBe(40);
+  });
+
+  it('checks the print head across the rotated width', () => {
+    // Landscape 40 x 12: the short side faces the head, so it fits.
+    expect(
+      validateDocument(doc({ width_mm: 40, height_mm: 12, print_rotation: 90 }), d11Pro),
+    ).toEqual([]);
+    // The same document without the turn is 40 mm across the head.
+    expect(validateDocument(doc({ width_mm: 40, height_mm: 12 }), d11Pro)).toEqual([
+      {
+        level: 'error',
+        messageKey: 'model.warn.tooWide',
+        params: { width: 40, max: 12 },
+      },
+    ]);
+    // A quarter turn applies the length limit to the long side too.
+    expect(
+      validateDocument(doc({ width_mm: 250, height_mm: 12, print_rotation: 90 }), d11Pro),
+    ).toContainEqual({
+      level: 'error',
+      messageKey: 'model.warn.tooLong',
+      params: { height: 250, max: 200 },
+    });
   });
 });

@@ -160,5 +160,10 @@ export function parseNiimbotTemplate(raw: unknown): LabelDocument {
   });
   // The app stores element geometry in the unrotated canvas; canvasRotate is
   // the editor view turn. Bake it in so the document matches what the user saw.
-  return rotateDocument(doc, normalizeRotation(o.canvasRotate));
+  const canvasRotate = normalizeRotation(o.canvasRotate);
+  // `rotate` is the template's print orientation (the raster turn that fits the
+  // print head); fall back to the view turn when the template has none.
+  const printRotation = normalizeRotation(o.rotate ?? canvasRotate);
+  const rotated = rotateDocument(doc, canvasRotate);
+  return printRotation ? { ...rotated, print_rotation: printRotation } : rotated;
 }

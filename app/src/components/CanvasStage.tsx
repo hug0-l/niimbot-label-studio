@@ -20,7 +20,7 @@ import type { PaperForm } from '../paper';
 import { safeMarginRect } from '../safeArea';
 import { SNAP_GRID_OPTIONS_MM, snapRectToBounds } from '../snap';
 import type { SnapSettings } from '../snap';
-import { nextRotation, quarterTurn } from '../rotation';
+import { nextRotation, normalizeRotation, quarterTurn } from '../rotation';
 import type { Rotation } from '../rotation';
 import { ElementNode } from './ElementNode';
 import type { ElementPatch } from './ElementNode';
@@ -46,6 +46,8 @@ interface Props {
   paperType: PaperForm;
   /** Widest printable width of the selected model, in mm. */
   printableWidthMm: number;
+  /** Clockwise print rotation of the document (0/90/180/270). */
+  printRotation: number;
   /** Show the printable-area and safe-margin guides (preview only). */
   safeArea: boolean;
   /** Margin between the label edge and the safe area, in mm. */
@@ -94,6 +96,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
     calibration,
     paperType,
     printableWidthMm,
+    printRotation,
     safeArea,
     safeMarginMm,
     onSafeAreaChange,
@@ -165,7 +168,11 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const safeMargin = safeArea
     ? safeMarginRect(doc.width_mm, doc.height_mm, safeMarginMm)
     : null;
-  const overflowMm = Math.max(0, doc.width_mm - printableWidthMm);
+  // The head spans the short side: a quarter-turn print rotation swaps which
+  // document axis is checked (and which edge the not-printable strip marks).
+  const printTurned = normalizeRotation(printRotation) % 180 !== 0;
+  const acrossMm = printTurned ? doc.height_mm : doc.width_mm;
+  const overflowMm = Math.max(0, acrossMm - printableWidthMm);
 
   // View rotation turns the whole label view around its centre. The paper,
   // grid and element layers share the same transform, so what you see stays
@@ -493,26 +500,53 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
               )}
               {overflowMm > 0.001 && (
                 <>
-                  <Rect
-                    x={ox + printableWidthMm * pxPerMm}
-                    y={oy}
-                    width={overflowMm * pxPerMm}
-                    height={labelH}
-                    fill="rgba(239, 68, 68, 0.16)"
-                    listening={false}
-                  />
-                  <Line
-                    points={[
-                      ox + printableWidthMm * pxPerMm,
-                      oy,
-                      ox + printableWidthMm * pxPerMm,
-                      oy + labelH,
-                    ]}
-                    stroke="rgba(248, 113, 113, 0.85)"
-                    strokeWidth={1}
-                    dash={[4, 3]}
-                    listening={false}
-                  />
+                  {printTurned ? (
+                    <>
+                      <Rect
+                        x={ox}
+                        y={oy + printableWidthMm * pxPerMm}
+                        width={labelW}
+                        height={overflowMm * pxPerMm}
+                        fill="rgba(239, 68, 68, 0.16)"
+                        listening={false}
+                      />
+                      <Line
+                        points={[
+                          ox,
+                          oy + printableWidthMm * pxPerMm,
+                          ox + labelW,
+                          oy + printableWidthMm * pxPerMm,
+                        ]}
+                        stroke="rgba(248, 113, 113, 0.85)"
+                        strokeWidth={1}
+                        dash={[4, 3]}
+                        listening={false}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Rect
+                        x={ox + printableWidthMm * pxPerMm}
+                        y={oy}
+                        width={overflowMm * pxPerMm}
+                        height={labelH}
+                        fill="rgba(239, 68, 68, 0.16)"
+                        listening={false}
+                      />
+                      <Line
+                        points={[
+                          ox + printableWidthMm * pxPerMm,
+                          oy,
+                          ox + printableWidthMm * pxPerMm,
+                          oy + labelH,
+                        ]}
+                        stroke="rgba(248, 113, 113, 0.85)"
+                        strokeWidth={1}
+                        dash={[4, 3]}
+                        listening={false}
+                      />
+                    </>
+                  )}
                   <Text
                     x={ox}
                     y={oy - 36}

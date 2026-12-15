@@ -78,6 +78,15 @@ element types and unknown enum values are rejected with the serde error
 printers, either as `"dpi": 203` in the document or with `--dpi 203` on the
 command line.
 
+### Print rotation
+
+`print_rotation` (0/90/180/270, default 0) is the clockwise turn applied to
+the rendered raster before printing. The document keeps the physical label
+orientation: a landscape label (long side horizontal) uses 90 or 270 so its
+short side spans the print head. `render` returns the unturned design;
+`Rendered::rotate(degrees)` applies the turn and the CLI turns its output by
+the document's value (override with `--rotate`).
+
 ## Library
 
 ```rust
@@ -108,11 +117,12 @@ Main API:
 
 ```powershell
 cargo run -p niimbot-render --bin render -- --template examples\example.json --out out\label
-cargo run -p niimbot-render --bin render -- -t label.json -o out\label --dpi 203
+cargo run -p niimbot-render --bin render -- -t label.json -o out\label --dpi 203 --rotate 90
 ```
 
 Writes `<prefix>.png` (preview) and `<prefix>.bin` (packed rows), creating the
-parent directory if needed.
+parent directory if needed. The raster is turned by the document's
+`print_rotation` unless `--rotate` overrides it.
 
 ## Fonts
 

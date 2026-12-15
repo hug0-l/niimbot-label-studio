@@ -117,6 +117,78 @@ impl Rendered {
         std::fs::write(path, self.packed())?;
         Ok(())
     }
+
+    /// Rotate the raster clockwise by a quarter-turn multiple (0/90/180/270).
+    ///
+    /// 90 and 270 swap the width and height; the packed rows are rebuilt
+    /// MSB-first for the new width, so the result is a regular [`Rendered`].
+    pub fn rotate(&self, degrees: u16) -> Result<Rendered, RenderError> {
+        let degrees = degrees % 360;
+        if !matches!(degrees, 0 | 90 | 180 | 270) {
+            return Err(RenderError::InvalidDocument(format!(
+                "print rotation must be 0, 90, 180 or 270 degrees, got {degrees}"
+            )));
+        }
+        if degrees == 0 {
+            return Ok(self.clone());
+        }
+        let swap = degrees != 180;
+        let width_px = if swap { self.height_px } else { self.width_px };
+        let height_px = if swap { self.width_px } else { self.height_px };
+        let stride = row_stride(width_px);
+        let mut rows = vec![vec![0u8; stride]; height_px as usize];
+        for y in 0..height_px {
+            for x in 0..width_px {
+                // Inverse of the clockwise mapping: destination (x, y) <- source.
+                let (sx, sy) = match degrees {
+                    90 => (y, self.height_px - 1 - x),
+                    180 => (self.width_px - 1 - x, self.height_px - 1 - y),
+                    _ => (self.width_px - 1 - y, x),
+                };
+                if self.pixel(sx, sy) {
+                    rows[y as usize][(x / 8) as usize] |= 0x80 >> (x % 8);
+                }
+            }
+        }
+        Ok(Rendered {
+            width_px,
+            height_px,
+            rows,
+        })
+    }
+
+    /// Pad the raster on the right with white dots up to `width_px`.
+    ///
+    /// The printer expects rows spanning the whole print head
+    /// (`docs/d11pro_print_playbook.md`), so a label narrower than the head is
+    /// extended instead of rejected. Padding below the current width is an
+    /// error: use [`Rendered::rotate`] to change the orientation first.
+    pub fn padded_to_width(&self, width_px: u32) -> Result<Rendered, RenderError> {
+        if width_px < self.width_px {
+            return Err(RenderError::InvalidDocument(format!(
+                "cannot pad a {} dot raster down to {width_px} dots",
+                self.width_px
+            )));
+        }
+        if width_px == self.width_px {
+            return Ok(self.clone());
+        }
+        let stride = row_stride(width_px);
+        let rows = self
+            .rows
+            .iter()
+            .map(|row| {
+                let mut padded = vec![0u8; stride];
+                padded[..row.len()].copy_from_slice(row);
+                padded
+            })
+            .collect();
+        Ok(Rendered {
+            width_px,
+            height_px: self.height_px,
+            rows,
+        })
+    }
 }
 
 /// 8-bit grayscale drawing surface; white is 255, full black is 0.
@@ -210,5 +282,106 @@ impl Canvas {
             height_px: self.height,
             rows,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A raster with the given black dots (everything else white).
+    fn bitmap(width: u32, height: u32, black: &[(u32, u32)]) -> Rendered {
+        let stride = row_stride(width);
+        let mut rows = vec![vec![0u8; stride]; height as usize];
+        for &(x, y) in black {
+            rows[y as usize][(x / 8) as usize] |= 0x80 >> (x % 8);
+        }
+        Rendered {
+            width_px: width,
+            height_px: height,
+            rows,
+        }
+    }
+
+    fn black_dots(raster: &Rendered) -> Vec<(u32, u32)> {
+        let mut dots = Vec::new();
+        for y in 0..raster.height_px {
+            for x in 0..raster.width_px {
+                if raster.pixel(x, y) {
+                    dots.push((x, y));
+                }
+            }
+        }
+        dots
+    }
+
+    /// Asymmetric mark: a diagonal on a 5 x 3 bitmap (width is not a byte multiple).
+    fn diagonal() -> Rendered {
+        bitmap(5, 3, &[(0, 0), (1, 1), (2, 2)])
+    }
+
+    #[test]
+    fn rotate_90_is_clockwise_and_swaps_dimensions() {
+        let rotated = diagonal().rotate(90).unwrap();
+        assert_eq!((rotated.width_px, rotated.height_px), (3, 5));
+        // Clockwise: the top-left dot walks to the top-right corner.
+        assert_eq!(black_dots(&rotated), vec![(2, 0), (1, 1), (0, 2)]);
+        // Exact packed rows for the 3-dot-wide result.
+        assert_eq!(
+            rotated.rows,
+            vec![vec![0x20], vec![0x40], vec![0x80], vec![0], vec![0]]
+        );
+    }
+
+    #[test]
+    fn rotate_270_is_counter_clockwise() {
+        let rotated = diagonal().rotate(270).unwrap();
+        assert_eq!((rotated.width_px, rotated.height_px), (3, 5));
+        // Counter-clockwise: the top-left dot walks to the bottom-left corner.
+        assert_eq!(black_dots(&rotated), vec![(2, 2), (1, 3), (0, 4)]);
+    }
+
+    #[test]
+    fn rotate_180_mirrors_both_axes() {
+        let rotated = diagonal().rotate(180).unwrap();
+        assert_eq!((rotated.width_px, rotated.height_px), (5, 3));
+        assert_eq!(black_dots(&rotated), vec![(2, 0), (3, 1), (4, 2)]);
+    }
+
+    #[test]
+    fn four_quarter_turns_are_identity() {
+        let original = diagonal();
+        let mut rotated = original.clone();
+        for _ in 0..4 {
+            rotated = rotated.rotate(90).unwrap();
+        }
+        assert_eq!(rotated, original);
+    }
+
+    #[test]
+    fn rotate_round_trips() {
+        let original = bitmap(9, 4, &[(0, 0), (8, 0), (4, 2), (0, 3), (8, 3)]);
+        assert_eq!(original.rotate(90).unwrap().rotate(270).unwrap(), original);
+        assert_eq!(original.rotate(180).unwrap().rotate(180).unwrap(), original);
+        assert_eq!(original.rotate(0).unwrap(), original);
+        assert_eq!(original.rotate(360).unwrap(), original);
+    }
+
+    #[test]
+    fn rotate_rejects_non_quarter_turns() {
+        let err = diagonal().rotate(45).unwrap_err();
+        assert!(err.to_string().contains("0, 90, 180 or 270"), "{err}");
+    }
+
+    #[test]
+    fn padded_to_width_extends_rows_with_white_dots() {
+        let original = bitmap(12, 2, &[(0, 0), (11, 1)]);
+        let padded = original.padded_to_width(16).unwrap();
+        assert_eq!((padded.width_px, padded.height_px), (16, 2));
+        assert_eq!(padded.rows, vec![vec![0x80, 0x00], vec![0x00, 0x10]]);
+        assert_eq!(black_dots(&padded), vec![(0, 0), (11, 1)]);
+        // Same width is a no-op; narrower is an error.
+        assert_eq!(original.padded_to_width(12).unwrap(), original);
+        assert!(original.padded_to_width(8).is_err());
     }
 }

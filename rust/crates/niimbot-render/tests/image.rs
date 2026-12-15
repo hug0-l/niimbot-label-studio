@@ -25,6 +25,7 @@ fn image_doc(path: PathBuf) -> Document {
             h_mm: 5.0,
             path,
         })],
+        print_rotation: 0,
     }
 }
 

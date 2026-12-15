@@ -15,6 +15,8 @@ export type ElementType =
 export type TextAlign = 'left' | 'center' | 'right';
 export type QrEc = 'L' | 'M' | 'Q' | 'H';
 export type GraphKind = 'line' | 'bar';
+/** Quarter-turn angle in degrees, clockwise. */
+export type PrintRotation = 0 | 90 | 180 | 270;
 
 export interface BaseElement {
   /** Editor-only identity; stripped when the document is serialized. */
@@ -142,6 +144,13 @@ export interface LabelDocument {
   dpi: number;
   values: Record<string, string>;
   elements: LabelElement[];
+  /**
+   * Clockwise rotation applied to the rendered label before printing
+   * (default 0). The document keeps the physical label orientation, so a
+   * landscape label (long side horizontal) is turned 90/270 to fit the
+   * print head across its short side.
+   */
+  print_rotation?: PrintRotation;
 }
 
 /** Serialized form: exactly the document schema, without editor-only ids. */

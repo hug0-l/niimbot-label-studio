@@ -130,6 +130,14 @@ impl<B: Transport, S: Transport> Link<B, S> {
         }
     }
 
+    /// Printhead width in dots (144 on the D11 Pro until capabilities say otherwise).
+    fn printhead_width(&self) -> u16 {
+        match self {
+            Link::Ble(connected) => connected.session.printhead_width(),
+            Link::Serial(connected) => connected.session.printhead_width(),
+        }
+    }
+
     /// Mutable cached status snapshot.
     fn status_mut(&mut self) -> &mut PrinterStatus {
         match self {
@@ -548,17 +556,36 @@ async fn read_rfid(
     Ok(parse_rfid(&data))
 }
 
-/// Render a label JSON document into packed 1-bit rows and the print width.
-fn prepare_label(json: &str) -> Result<(Rendered, u16), String> {
+/// Render a label JSON document into the packed 1-bit rows the printer takes.
+///
+/// The document is in physical label orientation; its `print_rotation`
+/// (clockwise) turns it into the printer raster, where rows go along the label
+/// and the row width spans the print head. The rotated width must fit the
+/// head: narrower rasters are padded with white dots up to `head_width`
+/// (the printer expects full-head rows, see `docs/d11pro_print_playbook.md`),
+/// wider ones are a clear error.
+fn prepare_label(json: &str, head_width: u16) -> Result<(Rendered, u16), String> {
     let document = Document::from_json_str(json).map_err(|err| err.to_string())?;
     let rendered = render(&document).map_err(|err| err.to_string())?;
-    let width = u16::try_from(rendered.width_px).map_err(|_| {
+    let rotated = rendered
+        .rotate(document.print_rotation)
+        .map_err(|err| format!("print rotation: {err}"))?;
+    let width = u16::try_from(rotated.width_px).map_err(|_| {
         format!(
             "label is {} px wide, more than the printer protocol supports",
-            rendered.width_px
+            rotated.width_px
         )
     })?;
-    Ok((rendered, width))
+    if width > head_width {
+        return Err(format!(
+            "the label is {width} dots wide after rotation, but the printhead is only {head_width} dots wide. \
+             Rotate the design (the short side must run across the printhead) or lower the print resolution."
+        ));
+    }
+    let padded = rotated
+        .padded_to_width(u32::from(head_width))
+        .map_err(|err| err.to_string())?;
+    Ok((padded, head_width))
 }
 
 /// Describe a finished print job.
@@ -591,7 +618,15 @@ fn partial_results(messages: &[String]) -> String {
 /// when no printer is connected.
 #[tauri::command]
 async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<String, String> {
-    let (rendered, width) = prepare_label(&json)?;
+    // Read the head width first so rendering stays off the printer lock.
+    let head_width = {
+        let guard = state.printer.lock().await;
+        let Some(link) = guard.as_ref() else {
+            return Err("not connected".to_string());
+        };
+        link.printhead_width()
+    };
+    let (rendered, width) = prepare_label(&json, head_width)?;
 
     let mut guard = state.printer.lock().await;
     let Some(connected) = guard.as_mut() else {
@@ -619,9 +654,19 @@ async fn print_batch(
         return Ok(Vec::new());
     }
     let copies = copies.unwrap_or(1).max(1);
+    // Read the head width first so rendering stays off the printer lock.
+    let head_width = {
+        let guard = state.printer.lock().await;
+        let Some(link) = guard.as_ref() else {
+            return Err("not connected".to_string());
+        };
+        link.printhead_width()
+    };
     // Rendering does not touch the printer: do it before taking the lock.
-    let prepared: Vec<Result<(Rendered, u16), String>> =
-        labels.iter().map(|json| prepare_label(json)).collect();
+    let prepared: Vec<Result<(Rendered, u16), String>> = labels
+        .iter()
+        .map(|json| prepare_label(json, head_width))
+        .collect();
 
     let mut guard = state.printer.lock().await;
     let Some(connected) = guard.as_mut() else {
@@ -2043,16 +2088,62 @@ mod tests {
                  "data": "{value}", "ec": "M"}
             ]
         }"#;
-        let (rendered, width) = prepare_label(json).unwrap();
-        assert_eq!((rendered.width_px, rendered.height_px), (142, 118));
-        assert_eq!(width, 142);
+        let (rendered, width) = prepare_label(json, 144).unwrap();
+        // 142 dots of content, padded to the 144-dot print head.
+        assert_eq!((rendered.width_px, rendered.height_px), (144, 118));
+        assert_eq!(width, 144);
         assert_eq!(rendered.rows.len(), 118);
+        assert_eq!(rendered.row_stride(), 18);
         assert!(rendered.ink_count() > 0);
     }
 
     #[test]
+    fn prepare_label_rotates_landscape_documents_to_the_printhead() {
+        // A 40 x 12 mm landscape label: 40 mm runs along the label, 12 mm across
+        // the head. The 4 mm filled square marks the top-left corner.
+        let json = r#"{
+            "version": 1, "width_mm": 40.0, "height_mm": 12.0, "dpi": 300,
+            "print_rotation": 90,
+            "elements": [
+                {"type": "material", "x_mm": 0, "y_mm": 0, "w_mm": 4, "h_mm": 4,
+                 "material": "", "fill": true, "radius_mm": 0}
+            ]
+        }"#;
+        let (rendered, width) = prepare_label(json, 144).unwrap();
+        assert_eq!((rendered.width_px, rendered.height_px), (144, 472));
+        assert_eq!(width, 144);
+        assert_eq!(rendered.rows.len(), 472);
+        // A clockwise turn sends the top-left mark to the top-right corner.
+        assert!(rendered.pixel(141, 0), "marker missing from the top-right");
+        assert!(
+            !rendered.pixel(0, 0),
+            "a counter-clockwise turn would land here"
+        );
+        assert!(!rendered.pixel(100, 300));
+    }
+
+    #[test]
+    fn prepare_label_rejects_a_raster_wider_than_the_printhead() {
+        let json = r#"{
+            "version": 1, "width_mm": 30.0, "height_mm": 20.0, "dpi": 300,
+            "elements": []
+        }"#;
+        let err = prepare_label(json, 144).unwrap_err();
+        assert!(err.contains("printhead"), "{err}");
+        // The same label turned 90 degrees fits: 10 mm across the head.
+        let fits = r#"{
+            "version": 1, "width_mm": 30.0, "height_mm": 10.0, "dpi": 300,
+            "print_rotation": 90,
+            "elements": []
+        }"#;
+        let (rendered, width) = prepare_label(fits, 144).unwrap();
+        assert_eq!((rendered.width_px, width), (144, 144));
+        assert_eq!(rendered.height_px, 354);
+    }
+
+    #[test]
     fn prepare_label_reports_malformed_json() {
-        let err = prepare_label("{ not json").unwrap_err();
+        let err = prepare_label("{ not json", 144).unwrap_err();
         assert!(err.contains("JSON"), "{err}");
     }
 

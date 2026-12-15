@@ -1078,6 +1078,7 @@ export default function App() {
           calibration={calibration}
           paperType={paperType}
           printableWidthMm={printableWidthMm(model.spec)}
+          printRotation={doc.print_rotation ?? 0}
           safeArea={safeArea}
           safeMarginMm={safeMarginMm}
           onSafeAreaChange={updateSafeArea}

@@ -10,6 +10,7 @@ import type {
   LabelDocumentJson,
   LabelElement,
   MaterialElement,
+  PrintRotation,
   QrEc,
   QrElement,
   SerialElement,
@@ -58,6 +59,18 @@ function num(v: unknown, fallback: number): number {
 
 export function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+/**
+ * Snap any angle to a quarter turn (0/90/180/270, clockwise); malformed
+ * values become 0. Mirrors `normalizeRotation` in rotation.ts, kept local so
+ * the document module has no runtime dependency on the rotation helpers.
+ */
+export function quarterTurn(value: unknown): PrintRotation {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return 0;
+  const quarter = ((Math.round(n / 90) % 4) + 4) % 4;
+  return (quarter * 90) as PrintRotation;
 }
 
 /**
@@ -383,6 +396,7 @@ export function parseDocument(raw: unknown): LabelDocument {
   const elements = Array.isArray(o.elements)
     ? o.elements.map(parseElement).filter((e): e is LabelElement => e !== null)
     : [];
+  const printRotation = quarterTurn(o.print_rotation);
   return {
     version: 1,
     width_mm: clamp(num(o.width_mm, 30), 1, 500),
@@ -390,6 +404,7 @@ export function parseDocument(raw: unknown): LabelDocument {
     dpi: clamp(Math.round(num(o.dpi, 300)), 72, 1200),
     values,
     elements,
+    ...(printRotation ? { print_rotation: printRotation } : {}),
   };
 }
 
@@ -400,6 +415,7 @@ export function serializeDocument(doc: LabelDocument): LabelDocumentJson {
     width_mm: round2(doc.width_mm),
     height_mm: round2(doc.height_mm),
     dpi: Math.round(doc.dpi),
+    ...(doc.print_rotation ? { print_rotation: doc.print_rotation } : {}),
     values: { ...doc.values },
     elements: doc.elements.map((el) => {
       const base = {

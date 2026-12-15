@@ -3,6 +3,7 @@ import type { LabelDocument } from '../types';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
 import type { RollSnapshot } from '../lib/roll';
+import { normalizeRotation } from '../rotation';
 import {
   modelDisplayName,
   profileForModel,
@@ -21,7 +22,9 @@ import { ConsumablePanel } from './ConsumablePanel';
 
 interface Props {
   doc: LabelDocument;
-  onChange: (patch: Partial<Pick<LabelDocument, 'width_mm' | 'height_mm' | 'dpi'>>) => void;
+  onChange: (
+    patch: Partial<Pick<LabelDocument, 'width_mm' | 'height_mm' | 'dpi' | 'print_rotation'>>,
+  ) => void;
   /** Selected printer model id (catalog DeviceSpec id). */
   modelId: string;
   onModelChange: (modelId: string) => void;
@@ -57,6 +60,20 @@ export function LabelSettings({
   const [calibrationHint, setCalibrationHint] = useState(false);
   // Any size that is not a preset is custom; the chip also opens the fields.
   const showCustom = customOpen || activePreset === null;
+  const rotation = normalizeRotation(doc.print_rotation);
+  const landscape = doc.width_mm >= doc.height_mm;
+  /** Swap the label axes and turn the print raster a quarter clockwise. */
+  const swapOrientation = () => {
+    onChange({
+      width_mm: doc.height_mm,
+      height_mm: doc.width_mm,
+      print_rotation: normalizeRotation(rotation + 90),
+    });
+  };
+  const setOrientation = (target: 'portrait' | 'landscape') => {
+    if ((target === 'landscape') === landscape) return;
+    swapOrientation();
+  };
 
   return (
     <div>
@@ -153,6 +170,39 @@ export function LabelSettings({
 
       <section className="section">
         <h3>{t('paper.title')}</h3>
+        <div className="paper-chips" role="group" aria-label={t('label.orientation')}>
+          <button
+            type="button"
+            className="paper-chip"
+            aria-pressed={!landscape}
+            onClick={() => setOrientation('portrait')}
+          >
+            {t('label.orientation.portrait')}
+          </button>
+          <button
+            type="button"
+            className="paper-chip"
+            aria-pressed={landscape}
+            onClick={() => setOrientation('landscape')}
+          >
+            {t('label.orientation.landscape')}
+          </button>
+          <button
+            type="button"
+            className="paper-chip"
+            title={t('label.orientation.swapHint')}
+            onClick={swapOrientation}
+          >
+            ⇄ {t('label.orientation.swap')}
+          </button>
+        </div>
+        <p className="hint">
+          {t('label.orientationHint', {
+            width: doc.width_mm,
+            height: doc.height_mm,
+            rotation,
+          })}
+        </p>
         <div className="paper-chips" role="group" aria-label={t('paper.presetsAria')}>
           {presets.map((preset) => {
             const fits = presetFitsModel(profile.spec, preset);
