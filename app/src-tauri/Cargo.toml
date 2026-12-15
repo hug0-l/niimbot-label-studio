@@ -15,7 +15,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-niimbot-transport = { path = "../../rust/crates/niimbot-transport", features = ["ble"] }
+niimbot-transport = { path = "../../rust/crates/niimbot-transport", features = ["ble", "serial"] }
 niimbot-render = { path = "../../rust/crates/niimbot-render" }
 calamine = "0.40"
 csv = "1"

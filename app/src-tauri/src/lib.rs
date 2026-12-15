@@ -1,8 +1,9 @@
 //! Tauri shell for the NIIMBOT label editor.
 //!
-//! Holds at most one BLE printer connection. The frontend scans, connects and
-//! disconnects through the commands below; the byte-level protocol lives in
-//! `niimbot-transport` (`PrinterSession` over `BtleTransport`).
+//! Holds at most one printer connection, over BLE or a classic serial port.
+//! The frontend scans or picks a port, connects and disconnects through the
+//! commands below; the byte-level protocol lives in `niimbot-transport`
+//! (`PrinterSession` over `BtleTransport` or `SerialTransport`).
 
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -16,6 +17,9 @@ use tokio::sync::Mutex;
 
 use niimbot_render::{render, Document, Rendered};
 use niimbot_transport::ble::{scan, BleError, BtleConfig, BtleTransport};
+use niimbot_transport::serial::{
+    list_serial_ports as available_serial_ports, SerialError, SerialTransport,
+};
 use niimbot_transport::{PrintOptions, PrinterSession, SessionError, Transport};
 
 /// How long a scan listens for advertisements before returning.
@@ -37,7 +41,7 @@ pub struct PrinterDevice {
 /// Snapshot of the connected printer.
 #[derive(Debug, Clone, Serialize)]
 pub struct PrinterStatus {
-    /// Address the connection was opened to.
+    /// Address the connection was opened to (BLE address or COM port).
     pub address: String,
     /// Advertised name, when known.
     pub name: Option<String>,
@@ -47,25 +51,36 @@ pub struct PrinterStatus {
     pub max_send_size: Option<u16>,
     /// Human-readable state or error detail.
     pub message: String,
+    /// Active link: `ble` or `serial`.
+    pub link: String,
 }
 
 /// The live printer connection: transport, session state machine and the
 /// last status snapshot.
 ///
 /// The transport is generic so tests can drive it with `MockTransport`; the
-/// app always uses `BtleTransport`.
+/// app uses `BtleTransport` or `SerialTransport`.
 pub struct ConnectedPrinter<T: Transport = BtleTransport> {
     session: PrinterSession<T>,
     status: PrinterStatus,
 }
 
+/// The one live printer link: Bluetooth LE or classic serial.
+///
+/// Generic over both transports so tests can hold `MockTransport` in either
+/// variant and exercise the dispatch.
+pub enum Link<B: Transport = BtleTransport, S: Transport = SerialTransport> {
+    Ble(ConnectedPrinter<B>),
+    Serial(ConnectedPrinter<S>),
+}
+
 /// Tauri-managed application state: one printer at a time.
 ///
-/// The mutex is async because BLE operations (connect, status, disconnect) are
-/// awaited while it is held.
+/// The mutex is async because printer operations (connect, status, disconnect)
+/// are awaited while it is held.
 #[derive(Default)]
 pub struct PrinterState {
-    printer: Mutex<Option<ConnectedPrinter>>,
+    printer: Mutex<Option<Link>>,
 }
 
 /// Turn a BLE error into an actionable message for the UI.
@@ -85,12 +100,111 @@ fn ble_error_message(err: BleError) -> String {
     }
 }
 
+/// Turn a serial error into an actionable message for the UI.
+fn serial_error_message(err: SerialError) -> String {
+    match err {
+        SerialError::Open { port, source } => format!(
+            "Could not open serial port {port}: {source}. Check that the printer is paired (Windows Bluetooth settings) and that no other app is using the port."
+        ),
+        SerialError::List(source) => format!("Could not list serial ports: {source}"),
+        SerialError::Reader { port, source } => {
+            format!("Could not start reading from {port}: {source}")
+        }
+    }
+}
+
 /// Describe a printer status for the `message` field.
 fn status_message(status: &niimbot_transport::PrinterStatus) -> String {
     format!(
         "Connected: protocol {}, max write {} bytes, packet interval {} ms",
         status.protocol_version, status.max_send_size, status.packet_interval
     )
+}
+
+impl<B: Transport, S: Transport> Link<B, S> {
+    /// Cached status snapshot.
+    fn status(&self) -> &PrinterStatus {
+        match self {
+            Link::Ble(connected) => &connected.status,
+            Link::Serial(connected) => &connected.status,
+        }
+    }
+
+    /// Mutable cached status snapshot.
+    fn status_mut(&mut self) -> &mut PrinterStatus {
+        match self {
+            Link::Ble(connected) => &mut connected.status,
+            Link::Serial(connected) => &mut connected.status,
+        }
+    }
+
+    /// Query the printer status over whichever link is active.
+    async fn query_status(&mut self) -> Result<niimbot_transport::PrinterStatus, SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.status().await,
+            Link::Serial(connected) => connected.session.status().await,
+        }
+    }
+
+    /// Send one request over whichever link is active.
+    async fn request(&mut self, cmd: u8, data: &[u8]) -> Result<Vec<u8>, SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.request(cmd, data).await.map(|f| f.data),
+            Link::Serial(connected) => connected.session.request(cmd, data).await.map(|f| f.data),
+        }
+    }
+
+    /// Send one one-way command over whichever link is active.
+    async fn send(&mut self, cmd: u8, data: &[u8]) -> Result<(), SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.send(cmd, data).await,
+            Link::Serial(connected) => connected.session.send(cmd, data).await,
+        }
+    }
+
+    /// Print one page over whichever link is active.
+    async fn print_job(
+        &mut self,
+        rows: &[Vec<u8>],
+        width: u16,
+        options: &PrintOptions,
+    ) -> Result<(), SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.print_job(rows, width, options).await,
+            Link::Serial(connected) => connected.session.print_job(rows, width, options).await,
+        }
+    }
+
+    /// Run one device action over whichever link is active.
+    async fn run_device_command(&mut self, action: &DeviceAction) -> Result<DeviceResult, String> {
+        match self {
+            Link::Ble(connected) => run_device_command(connected, action).await,
+            Link::Serial(connected) => run_device_command(connected, action).await,
+        }
+    }
+
+    /// Close the link and describe the outcome.
+    async fn disconnect(&mut self) -> String {
+        match self {
+            Link::Ble(connected) => match connected.session.transport_mut().close().await {
+                Ok(()) => "disconnected".to_string(),
+                Err(err) => format!("disconnected, but Bluetooth reported: {err}"),
+            },
+            Link::Serial(connected) => match connected.session.transport_mut().close().await {
+                Ok(()) => "disconnected".to_string(),
+                Err(err) => format!("disconnected, but the serial port reported: {err}"),
+            },
+        }
+    }
+}
+
+/// Cache a freshly connected link, closing any previous connection first.
+async fn store_link(state: &PrinterState, link: Link) {
+    let mut guard = state.printer.lock().await;
+    if let Some(mut previous) = guard.take() {
+        let _ = previous.disconnect().await;
+    }
+    *guard = Some(link);
 }
 
 /// Scan for nearby NIIMBOT printers.
@@ -162,16 +276,74 @@ async fn connect_printer(
         protocol_version: Some(status.protocol_version.major),
         max_send_size: Some(status.max_send_size),
         message: status_message(&status),
+        link: "ble".to_string(),
     };
 
-    let mut guard = state.printer.lock().await;
-    if let Some(mut previous) = guard.take() {
-        let _ = previous.session.transport_mut().disconnect().await;
+    store_link(
+        &state,
+        Link::Ble(ConnectedPrinter {
+            session,
+            status: snapshot.clone(),
+        }),
+    )
+    .await;
+    Ok(snapshot)
+}
+
+/// List the serial ports on this machine (`COM11`, `/dev/tty.*`, ...).
+#[tauri::command]
+fn list_serial_ports() -> Result<Vec<String>, String> {
+    available_serial_ports().map_err(serial_error_message)
+}
+
+/// Connect to a printer over a classic serial port, handshake, read its status
+/// and cache the connection (replacing any previous one).
+#[tauri::command]
+async fn connect_serial(
+    port: String,
+    state: State<'_, PrinterState>,
+) -> Result<PrinterStatus, String> {
+    connect_serial_in(&state, &port).await
+}
+
+/// Core of [`connect_serial`], separate from Tauri state so it is testable.
+async fn connect_serial_in(state: &PrinterState, port: &str) -> Result<PrinterStatus, String> {
+    let port = port.trim().to_string();
+    if port.is_empty() {
+        return Err("serial port is empty; choose a port first".to_string());
     }
-    *guard = Some(ConnectedPrinter {
-        session,
-        status: snapshot.clone(),
-    });
+    let transport = SerialTransport::open(&port).map_err(serial_error_message)?;
+    let mut session = PrinterSession::new(transport);
+
+    if let Err(err) = session.connect().await {
+        let _ = session.transport_mut().close().await;
+        return Err(format!("Printer handshake failed over {port}: {err}"));
+    }
+    let status = match session.status().await {
+        Ok(status) => status,
+        Err(err) => {
+            let _ = session.transport_mut().close().await;
+            return Err(format!("Could not read printer status over {port}: {err}"));
+        }
+    };
+
+    let snapshot = PrinterStatus {
+        address: port.clone(),
+        name: Some(format!("Serial {port}")),
+        protocol_version: Some(status.protocol_version.major),
+        max_send_size: Some(status.max_send_size),
+        message: status_message(&status),
+        link: "serial".to_string(),
+    };
+
+    store_link(
+        state,
+        Link::Serial(ConnectedPrinter {
+            session,
+            status: snapshot.clone(),
+        }),
+    )
+    .await;
     Ok(snapshot)
 }
 
@@ -183,10 +355,7 @@ async fn connect_printer(
 async fn disconnect_printer(state: State<'_, PrinterState>) -> Result<String, String> {
     let mut guard = state.printer.lock().await;
     Ok(match guard.take() {
-        Some(mut connected) => match connected.session.transport_mut().disconnect().await {
-            Ok(()) => "disconnected".to_string(),
-            Err(err) => format!("disconnected, but Bluetooth reported: {err}"),
-        },
+        Some(mut link) => link.disconnect().await,
         None => "not connected".to_string(),
     })
 }
@@ -199,19 +368,20 @@ async fn printer_status(state: State<'_, PrinterState>) -> Result<Option<Printer
     let Some(connected) = guard.as_mut() else {
         return Ok(None);
     };
-    match connected.session.status().await {
+    match connected.query_status().await {
         Ok(status) => {
-            connected.status.protocol_version = Some(status.protocol_version.major);
-            connected.status.max_send_size = Some(status.max_send_size);
-            connected.status.message = status_message(&status);
+            let cached = connected.status_mut();
+            cached.protocol_version = Some(status.protocol_version.major);
+            cached.max_send_size = Some(status.max_send_size);
+            cached.message = status_message(&status);
         }
         Err(err) => {
-            connected.status.message = format!(
+            connected.status_mut().message = format!(
                 "Printer did not answer the status query: {err}. The last known values are shown."
             );
         }
     }
-    Ok(Some(connected.status.clone()))
+    Ok(Some(connected.status().clone()))
 }
 
 // ---------------------------------------------------------------------------
@@ -367,7 +537,7 @@ async fn read_rfid(
     } else {
         (RFID_INFO, "paper")
     };
-    let response = connected.session.request(cmd, &[0x01]).await.map_err(|err| {
+    let data = connected.request(cmd, &[0x01]).await.map_err(|err| {
         match err {
             SessionError::NoResponseMapping(code) => format!(
                 "no response opcode is mapped for 0x{code:02x}: the {what} RFID tag cannot be read by this transport build"
@@ -375,7 +545,7 @@ async fn read_rfid(
             other => format!("{what} RFID read failed: {other}"),
         }
     })?;
-    Ok(parse_rfid(&response.data))
+    Ok(parse_rfid(&data))
 }
 
 /// Render a label JSON document into packed 1-bit rows and the print width.
@@ -428,7 +598,6 @@ async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<Str
         return Err("not connected".to_string());
     };
     connected
-        .session
         .print_job(&rendered.rows, width, &PrintOptions::default())
         .await
         .map_err(|err| format!("print failed: {err}"))?;
@@ -470,7 +639,6 @@ async fn print_batch(
         };
         for copy in 0..copies {
             if let Err(err) = connected
-                .session
                 .print_job(&rendered.rows, *width, &PrintOptions::default())
                 .await
             {
@@ -574,15 +742,14 @@ fn configure_plan(settings: &ConfigureSettings) -> Vec<PrinterCommand> {
 /// Commands whose response opcode is mapped go through the request API. The
 /// protocol crate does not map responses for SetPrintMode, HalfCut or
 /// PrintTestPage, so those are sent one-way (the failed request wrote nothing).
-async fn send_printer_command(
-    connected: &mut ConnectedPrinter,
+async fn send_printer_command<B: Transport, S: Transport>(
+    connected: &mut Link<B, S>,
     command: &PrinterCommand,
 ) -> Result<(), String> {
     let opcode = command.opcode;
-    match connected.session.request(opcode, &command.payload).await {
+    match connected.request(opcode, &command.payload).await {
         Ok(_) => Ok(()),
         Err(SessionError::NoResponseMapping(_)) => connected
-            .session
             .send(opcode, &command.payload)
             .await
             .map_err(|err| format!("0x{opcode:02x}: {err}")),
@@ -869,7 +1036,7 @@ async fn device_settings_in(
     let Some(connected) = guard.as_mut() else {
         return Err("not connected".to_string());
     };
-    run_device_command(connected, &action).await
+    connected.run_device_command(&action).await
 }
 
 /// Query or change a device setting on the connected printer.
@@ -2358,6 +2525,7 @@ mod tests {
                 protocol_version: None,
                 max_send_size: None,
                 message: String::new(),
+                link: "ble".to_string(),
             },
         };
         let result = run_device_command(&mut connected, &DeviceAction::Firmware)
@@ -2367,6 +2535,116 @@ mod tests {
         assert_eq!(result.action, "firmware");
         // The mock answers PrinterInfo with [type, 0].
         assert_eq!(result.values.get("firmware").map(String::as_str), Some("9.0"));
+    }
+
+    // ------------------------------------------------- link enum dispatch
+
+    /// A connected mock printer wrapped in a status snapshot.
+    async fn mock_connected(tag: &str) -> ConnectedPrinter<niimbot_transport::MockTransport> {
+        use niimbot_transport::MockTransport;
+        let mut session = PrinterSession::new(MockTransport::default_printer());
+        session.connect().await.unwrap();
+        ConnectedPrinter {
+            session,
+            status: PrinterStatus {
+                address: format!("mock-{tag}"),
+                name: None,
+                protocol_version: None,
+                max_send_size: None,
+                message: String::new(),
+                link: tag.to_string(),
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn link_dispatch_queries_status_and_runs_device_commands() {
+        let mut link: Link<niimbot_transport::MockTransport, niimbot_transport::MockTransport> =
+            Link::Serial(mock_connected("serial").await);
+        let status = link.query_status().await.unwrap();
+        assert_eq!(status.protocol_version.raw(), 302);
+        assert_eq!(link.status().address, "mock-serial");
+
+        let result = link
+            .run_device_command(&DeviceAction::Firmware)
+            .await
+            .unwrap();
+        assert!(result.responded);
+        assert_eq!(
+            result.values.get("firmware").map(String::as_str),
+            Some("9.0")
+        );
+
+        let mut link: Link<niimbot_transport::MockTransport, niimbot_transport::MockTransport> =
+            Link::Ble(mock_connected("ble").await);
+        let result = link
+            .run_device_command(&DeviceAction::Serial)
+            .await
+            .unwrap();
+        assert!(result.responded);
+        assert_eq!(link.status().link, "ble");
+    }
+
+    #[tokio::test]
+    async fn link_dispatch_prints_over_either_variant() {
+        let rows = vec![vec![0xffu8; 8]; 4];
+        let mut link: Link<niimbot_transport::MockTransport, niimbot_transport::MockTransport> =
+            Link::Ble(mock_connected("ble").await);
+        link.print_job(&rows, 64, &PrintOptions::default())
+            .await
+            .unwrap();
+        let mut link: Link<niimbot_transport::MockTransport, niimbot_transport::MockTransport> =
+            Link::Serial(mock_connected("serial").await);
+        link.print_job(&rows, 64, &PrintOptions::default())
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn serial_port_listing_never_panics() {
+        match list_serial_ports() {
+            Ok(ports) => assert!(ports.iter().all(|port| !port.is_empty())),
+            Err(err) => assert!(!err.is_empty()),
+        }
+    }
+
+    #[tokio::test]
+    async fn serial_connect_rejects_an_empty_port() {
+        let state = PrinterState::default();
+        // The command body guards the empty name before touching the OS.
+        let err = connect_serial_in(&state, "   ").await.unwrap_err();
+        assert!(err.contains("empty"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn serial_connect_reports_an_unopenable_port() {
+        let state = PrinterState::default();
+        let err = connect_serial_in(&state, "NIIMBOT-TEST-NO-SUCH-PORT")
+            .await
+            .unwrap_err();
+        assert!(err.contains("NIIMBOT-TEST-NO-SUCH-PORT"), "{err}");
+        assert!(err.contains("Could not open serial port"), "{err}");
+    }
+
+    /// Opt-in hardware check (connect + status, never prints):
+    ///
+    /// ```powershell
+    /// $env:NIIMBOT_SERIAL_PORT = 'COM11'
+    /// cargo test serial_connect_reads_the_status -- --ignored
+    /// ```
+    #[tokio::test]
+    #[ignore = "needs a printer: set NIIMBOT_SERIAL_PORT and run with --ignored"]
+    async fn serial_connect_reads_the_status() {
+        let port = std::env::var("NIIMBOT_SERIAL_PORT")
+            .expect("set NIIMBOT_SERIAL_PORT to the printer's COM port");
+        let state = PrinterState::default();
+        let status = connect_serial_in(&state, &port).await.unwrap();
+        assert_eq!(status.link, "serial");
+        assert_eq!(status.address, port);
+        assert!(
+            status.protocol_version.is_some(),
+            "printer reported no protocol"
+        );
     }
 }
 
@@ -2384,6 +2662,8 @@ pub fn run() {
             read_table,
             scan_printers,
             connect_printer,
+            list_serial_ports,
+            connect_serial,
             disconnect_printer,
             printer_status,
             read_rfid,
