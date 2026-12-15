@@ -35,6 +35,10 @@ PrinterFree  0xc3 [1]                -> 0xc4 01
 - `cols` must be a multiple of 8 and equal the printhead width (144), not the label width.
 - Row pacing matters: 10 ms per row produced blank labels; **50 ms per row printed correctly**.
 - **`PrinterFree` is required after every job**: without it the next print advances the paper but prints nothing. Sending it allows consecutive prints without a power cycle.
+- The tail is shared by **both** raster paths: the mono `print_job` and the 16-level
+  grayscale `print_gray_job` (`end_page` -> heartbeat -> `PrinterFree`). Forgetting it
+  in the grayscale path would break consecutive grayscale prints the same way.
+- `PageEnd` and `PrintEnd` carry `[0x01]`, matching hardware.
 - Paper: T14x40-155 white, 14 mm x 40 mm, oneCode `08152233` (official size query returns 40 x 14 mm).
 
 ## Alignment result (144 x 472 chart)
