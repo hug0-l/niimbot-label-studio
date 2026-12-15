@@ -43,8 +43,23 @@ PrinterFree  0xc3 [1]                -> 0xc4 01
 - The label is a **rounded rectangle**, so the extreme corners are clipped: `0` is cut in half.
 - Keep content inside a ~1.5-2 mm margin on rounded labels (the editor safe-area guide defaults to 0.5 mm; raise it for rounded stock).
 
+## Diagnostics that distinguish protocol from hardware
+
+- The RFID `usedPaper` counter increments for **every job the printer accepts**,
+  even when nothing visible is printed (observed 3 -> 12 while labels came out
+  blank). So a rising counter plus a blank label means the printer thinks the
+  job succeeded: look at paper orientation, head contact and head cleanliness,
+  not at the packet sequence.
+- `PrintStatus` reaching `64 64` (100 % print, 100 % feed) also proves the
+  printer accepted the whole job; it does not prove the head fired.
+- The printer's own self-test (double-click the power button) bypasses the
+  protocol entirely. If the self-test prints, the hardware is fine.
+
 ## Open items
 
+- Horizontal head offset: a 144 x 240 column ruler (ticks every 8 dots, solid
+  bars at both extremes) has been printed to measure where the head lands
+  inside the 14 mm paper.
 - Bottom offset calibration (page rows vs physical label length).
 - Faster pacing than 50 ms/row without data loss.
-- Rust `PrinterSession::print_job` port of this sequence (in progress).
+- Rust `PrinterSession::print_job` port of this sequence (done, verified).
