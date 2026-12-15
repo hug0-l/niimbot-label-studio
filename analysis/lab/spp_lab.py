@@ -70,6 +70,7 @@ RESPONSES = {
     PRINT_END: 0xF4,
     PRINT_STATUS: 0xB3,
     0x2C: 0x3C,
+    0xC3: 0xC4,
 }
 
 
@@ -180,6 +181,7 @@ def main() -> None:
                     help="send PrintStatus one-way before SetPageSize (D110M_V4 task)")
     pr.add_argument("--send-all", type=int, default=0, help="13-byte PageSize sendAll flag")
     pr.add_argument("--no-heartbeat", action="store_true")
+    pr.add_argument("--no-free", action="store_true")
     pr.add_argument("--solid-rows", type=int, default=0,
                     help="print a solid black block of N rows instead of an image")
     pr.add_argument("--page-rows", type=int, default=0,
@@ -276,6 +278,8 @@ def main() -> None:
             if not args.no_heartbeat:
                 link.one_way(0xDC, b"\x01")
                 time.sleep(0.1)
+            if not args.no_free:
+                link.request(0xC3, b"\x01")
             print("print finished")
     finally:
         link.close()
