@@ -30,6 +30,8 @@ pub struct MockPrinter {
     pub printing: bool,
     /// Whether PrintStart has been seen.
     pub print_started: bool,
+    /// Whether PageEnd has been seen for the current job.
+    pub page_ended: bool,
     /// Received bitmap rows, keyed by row index.
     pub rows: BTreeMap<u16, Vec<u8>>,
     /// Received grayscale rows (decoded 4-bit levels), keyed by row index.
@@ -62,6 +64,7 @@ impl MockPrinter {
             page_cols: width,
             printing: false,
             print_started: false,
+            page_ended: false,
             rows: BTreeMap::new(),
             gray_rows: BTreeMap::new(),
             log: Vec::new(),
@@ -115,8 +118,18 @@ impl MockPrinter {
                 let t = data.first().copied().unwrap_or(0);
                 vec![Frame::new(0x40u8.saturating_add(t), [t, 0x00])]
             }
+            opcodes::GET_PRINTER_CAPABILITIES => {
+                // TLV: field 0x0a is the printhead width (u16, dots).
+                let mut tlv = vec![0x0A, 0x02];
+                tlv.extend_from_slice(&self.width.to_be_bytes());
+                vec![Frame::new(opcodes::PRINTER_CAPABILITIES_RESP, tlv)]
+            }
+            opcodes::SET_LABEL_TYPE => vec![Frame::new(opcodes::SET_LABEL_TYPE_RESP, [0x01])],
+            opcodes::SET_DENSITY => vec![Frame::new(opcodes::SET_DENSITY_RESP, [0x01])],
             opcodes::PRINT_START => {
                 self.print_started = true;
+                self.printing = true;
+                self.page_ended = false;
                 self.rows.clear();
                 vec![Frame::new(opcodes::PRINT_START_RESP, [0x01])]
             }
@@ -158,12 +171,25 @@ impl MockPrinter {
                 }
                 Vec::new()
             }
-            opcodes::PAGE_END => vec![Frame::new(opcodes::PAGE_END_RESP, [0x01])],
+            opcodes::PAGE_END => {
+                self.page_ended = true;
+                vec![Frame::new(opcodes::PAGE_END_RESP, [0x01])]
+            }
             opcodes::PRINT_END => {
                 self.printing = false;
                 vec![Frame::new(opcodes::PRINT_END_RESP, [0x01])]
             }
-            opcodes::PRINT_STATUS => vec![Frame::new(opcodes::PRINT_STATUS_RESP, [0, 0, 100, 100])],
+            opcodes::PRINTER_FREE => vec![Frame::new(opcodes::PRINTER_FREE_RESP, [0x01])],
+            opcodes::PRINT_STATUS => {
+                // Mid-job the D110M_V4 task sends 0xa3 [01] one-way as a
+                // progress probe; the printer only answers the poll after
+                // PageEnd. Outside a job it answers like hardware does.
+                if self.print_started && !self.page_ended {
+                    Vec::new()
+                } else {
+                    vec![Frame::new(opcodes::PRINT_STATUS_RESP, [0, 0, 100, 100])]
+                }
+            }
             opcodes::HEARTBEAT => {
                 vec![Frame::new(opcodes::HEARTBEAT_RESP[0], vec![0u8; 10])]
             }

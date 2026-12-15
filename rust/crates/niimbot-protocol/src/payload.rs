@@ -3,9 +3,11 @@
 //! Port of the helpers in `lab/niimbot_lab.py`:
 //!
 //! * [`print_start_payload`] - 1/2/7/9-byte PrintStart variants,
-//! * [`page_size_payload`] - 2/4/6-byte SetPageSize variants,
+//! * [`page_size_payload`] - 2/4/6/13-byte SetPageSize variants,
+//! * [`pack_row_msb`] - MSB-first dot row packing with byte-aligned padding,
 //! * [`count_segment`] - the three black-dot counters carried by row commands,
-//! * [`row_payload`] / [`empty_row_payload`] - `0x85` / `0x84` row payloads.
+//! * [`row_payload`] / [`empty_row_payload`] - `0x85` / `0x84` row payloads,
+//! * [`tlv_field`] - TLV lookup for GetPrinterCapabilities responses.
 
 use std::fmt;
 
@@ -78,6 +80,39 @@ pub fn print_start_payload(
     })
 }
 
+/// Extra fields of the 13-byte SetPageSize payload.
+///
+/// The D110M_V4 print task sends
+/// `rows:u16 cols:u16 copies:u16 cut_height:u16 cut_type:u8 0x00 send_all:u8 part_height:u16`.
+/// All fields default to zero, which is what the verified D11 Pro job used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PageSizeExtras {
+    /// Cutter height (0 when the model has no cutter).
+    pub cut_height: u16,
+    /// Cutter type.
+    pub cut_type: u8,
+    /// Send-all flag (0 = stream the rows).
+    pub send_all: u8,
+    /// Partial page height.
+    pub part_height: u16,
+}
+
+/// 13-byte SetPageSize payload.
+///
+/// `rows | cols | copies | cut_height | cut_type | 00 | send_all | part_height`
+pub fn page_size_payload_13(rows: u16, cols: u16, copies: u16, extras: PageSizeExtras) -> Vec<u8> {
+    let mut v = Vec::with_capacity(13);
+    v.extend_from_slice(&rows.to_be_bytes());
+    v.extend_from_slice(&cols.to_be_bytes());
+    v.extend_from_slice(&copies.to_be_bytes());
+    v.extend_from_slice(&extras.cut_height.to_be_bytes());
+    v.push(extras.cut_type);
+    v.push(0x00);
+    v.push(extras.send_all);
+    v.extend_from_slice(&extras.part_height.to_be_bytes());
+    v
+}
+
 /// SetPageSize payload.
 ///
 /// | variant | bytes | layout |
@@ -85,6 +120,10 @@ pub fn print_start_payload(
 /// | 2 | 2 | `rows:u16` |
 /// | 4 | 4 | `rows:u16 cols:u16` |
 /// | 6 | 6 | `rows:u16 cols:u16 copies:u16` |
+/// | 13 | 13 | `rows:u16 cols:u16 copies:u16 cut_height:u16 cut_type:u8 00 send_all:u8 part_height:u16` |
+///
+/// Variant 13 uses zero for the cutter/send-all fields; call
+/// [`page_size_payload_13`] to set them.
 pub fn page_size_payload(
     variant: u8,
     rows: u16,
@@ -104,8 +143,56 @@ pub fn page_size_payload(
             v.extend_from_slice(&copies.to_be_bytes());
             v
         }
+        13 => page_size_payload_13(rows, cols, copies, PageSizeExtras::default()),
         other => return Err(PayloadError::UnsupportedPageSizeVariant(other)),
     })
+}
+
+/// Pack one row of dots into bytes, MSB first (`1` = black).
+///
+/// `dots` holds one entry per column (any non-zero value is a black dot);
+/// `cols` is the row width in dots. The result is exactly `ceil(cols / 8)`
+/// bytes: the printer reads whole bytes, so columns past `cols` up to the next
+/// multiple of 8 are zero padding.
+pub fn pack_row_msb(dots: &[u8], cols: usize) -> Vec<u8> {
+    let mut out = vec![0u8; cols.div_ceil(8)];
+    for (i, &dot) in dots.iter().take(cols).enumerate() {
+        if dot != 0 {
+            out[i / 8] |= 0x80 >> (i % 8);
+        }
+    }
+    out
+}
+
+/// First value of TLV field `tag` in a GetPrinterCapabilities payload.
+///
+/// The payload is a sequence of `tag:u8 len:u8 value[len]` blocks. Truncated
+/// blocks end the walk and yield `None` rather than an error.
+pub fn tlv_field(data: &[u8], tag: u8) -> Option<&[u8]> {
+    let mut rest = data;
+    while let [field, len, ..] = *rest {
+        let len = len as usize;
+        let value = rest.get(2..2 + len)?;
+        if field == tag {
+            return Some(value);
+        }
+        rest = rest.get(2 + len..)?;
+    }
+    None
+}
+
+/// Capability field ID of the printhead width (u16, dots).
+pub const CAPABILITY_PRINTHEAD_WIDTH: u8 = 0x0A;
+
+/// Printhead width from a GetPrinterCapabilities TLV payload.
+///
+/// Reads field `0x0a` as a big-endian u16; a one-byte value is accepted too.
+pub fn printhead_width_from_capabilities(data: &[u8]) -> Option<u16> {
+    match tlv_field(data, CAPABILITY_PRINTHEAD_WIDTH)? {
+        [hi, lo, ..] => Some(u16::from_be_bytes([*hi, *lo])),
+        [only] => Some(u16::from(*only)),
+        _ => None,
+    }
 }
 
 /// Three black-dot counters for one row of packed pixels (MSB first, 1 = dot).
@@ -303,7 +390,7 @@ mod tests {
             page_size_payload(6, 16, 64, 2).unwrap(),
             vec![0x00, 0x10, 0x00, 0x40, 0x00, 0x02]
         );
-        for v in [2u8, 4, 6] {
+        for v in [2u8, 4, 6, 13] {
             let len = page_size_payload(v, 1, 1, 1).unwrap().len();
             assert_eq!(len, v as usize, "variant {v} payload length");
         }
@@ -311,6 +398,72 @@ mod tests {
             page_size_payload(9, 1, 1, 1),
             Err(PayloadError::UnsupportedPageSizeVariant(9))
         );
+    }
+
+    #[test]
+    fn page_size_variant_13_layout() {
+        // The verified D11 Pro page: 472 rows, 144 columns, 1 copy, no cutter.
+        assert_eq!(
+            page_size_payload(13, 472, 144, 1).unwrap(),
+            vec![
+                0x01, 0xD8, // rows
+                0x00, 0x90, // cols
+                0x00, 0x01, // copies
+                0x00, 0x00, // cut height
+                0x00, // cut type
+                0x00, // reserved
+                0x00, // send all
+                0x00, 0x00, // part height
+            ]
+        );
+        let extras = PageSizeExtras {
+            cut_height: 0x0102,
+            cut_type: 3,
+            send_all: 1,
+            part_height: 0x0405,
+        };
+        assert_eq!(
+            page_size_payload_13(2, 8, 3, extras),
+            vec![0x00, 0x02, 0x00, 0x08, 0x00, 0x03, 0x01, 0x02, 0x03, 0x00, 0x01, 0x04, 0x05,]
+        );
+    }
+
+    #[test]
+    fn pack_row_msb_packs_and_pads_to_whole_bytes() {
+        // 9 dots -> 2 bytes; the last 7 bits are zero padding.
+        assert_eq!(
+            pack_row_msb(&[1, 0, 0, 0, 0, 0, 0, 1, 1], 9),
+            vec![0x81, 0x80]
+        );
+        // Any non-zero value is a black dot.
+        assert_eq!(pack_row_msb(&[7, 0, 255], 3), vec![0xA0]);
+        // Exact byte widths are unchanged.
+        assert_eq!(pack_row_msb(&[1; 8], 8), vec![0xFF]);
+        assert_eq!(pack_row_msb(&[1; 16], 16), vec![0xFF, 0xFF]);
+        // Extra dots past `cols` are ignored, missing dots are white.
+        assert_eq!(pack_row_msb(&[1, 1, 1, 1], 2), vec![0xC0]);
+        assert_eq!(pack_row_msb(&[], 10), vec![0x00, 0x00]);
+        assert_eq!(pack_row_msb(&[1], 0), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn tlv_fields_are_extracted() {
+        let payload = [
+            0x04, 0x02, 0x01, 0x2C, // dpi 300
+            0x0A, 0x02, 0x00, 0x90, // printhead 144
+            0x0B, 0x02, 0x01, 0xD8, // max height 472
+        ];
+        assert_eq!(tlv_field(&payload, 0x0A), Some(&[0x00, 0x90][..]));
+        assert_eq!(tlv_field(&payload, 0x0B), Some(&[0x01, 0xD8][..]));
+        assert_eq!(tlv_field(&payload, 0x01), None);
+        assert_eq!(printhead_width_from_capabilities(&payload), Some(144));
+        // One-byte values are accepted; truncated blocks are ignored.
+        assert_eq!(
+            printhead_width_from_capabilities(&[0x0A, 0x01, 0x90]),
+            Some(144)
+        );
+        assert_eq!(printhead_width_from_capabilities(&[0x0A, 0x02, 0x00]), None);
+        assert_eq!(printhead_width_from_capabilities(&[]), None);
     }
 
     #[test]

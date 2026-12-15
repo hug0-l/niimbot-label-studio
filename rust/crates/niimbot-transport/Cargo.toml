@@ -15,9 +15,21 @@ tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
 btleplug = { version = "0.13", optional = true }
 futures = { version = "0.3", optional = true }
 
+# Serial transport (Bluetooth SPP / USB CDC across Windows, macOS and Linux).
+serialport = { version = "4", optional = true, default-features = false }
+
 [features]
 default = []
 ble = ["dep:btleplug", "dep:futures"]
+serial = ["dep:serialport"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+
+[[example]]
+name = "serial_status"
+required-features = ["serial"]
+
+[[example]]
+name = "serial_print_block"
+required-features = ["serial"]

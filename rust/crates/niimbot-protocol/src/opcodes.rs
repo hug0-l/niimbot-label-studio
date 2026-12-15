@@ -103,6 +103,10 @@ pub const PRINT_STATUS_RESP: u8 = 0xB3;
 pub const STATUS_DATA: u8 = 0xA5;
 /// Printer status response.
 pub const STATUS_DATA_RESP: u8 = 0xB5;
+/// GetPrinterCapabilities (request); the response is a TLV payload.
+pub const GET_PRINTER_CAPABILITIES: u8 = 0xAF;
+/// GetPrinterCapabilities response (TLV: `tag:u8 len:u8 value[len]...`).
+pub const PRINTER_CAPABILITIES_RESP: u8 = 0xBF;
 /// Heartbeat (request).
 pub const HEARTBEAT: u8 = 0xDC;
 /// Heartbeat response opcodes (generation-dependent).
@@ -153,6 +157,7 @@ pub fn response_for(cmd: u8) -> Option<u8> {
         PRINT_END => Some(PRINT_END_RESP),
         PRINT_STATUS => Some(PRINT_STATUS_RESP),
         STATUS_DATA => Some(STATUS_DATA_RESP),
+        GET_PRINTER_CAPABILITIES => Some(PRINTER_CAPABILITIES_RESP),
         PRINTER_FREE => Some(PRINTER_FREE_RESP),
         PRINT_CANCEL => Some(PRINT_CANCEL_RESP),
         _ => None,

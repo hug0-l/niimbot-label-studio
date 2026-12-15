@@ -53,20 +53,21 @@ async fn mock_print_job_covers_the_full_flow() {
     let printer = session.into_transport().into_printer();
     assert!(printer.print_started);
     assert_eq!(printer.page_rows, rendered.height_px as u16);
-    assert_eq!(printer.page_cols, rendered.width_px as u16);
+    // The printer column count is byte-aligned (142 px -> 144 columns).
+    assert_eq!(
+        printer.page_cols,
+        rendered.width_px.next_multiple_of(8) as u16
+    );
     assert_eq!(printer.rows.len(), rendered.height_px as usize);
 
-    // Every non-blank row reached the printer unchanged (blank runs are
-    // collapsed into 0x84 frames, which the mock expands with its own
-    // page-width padding).
+    // Every row, blank ones included, is sent as a 0x85 frame and stored
+    // unchanged by the mock.
     for (index, row) in rendered.rows.iter().enumerate() {
-        if row.iter().any(|&byte| byte != 0) {
-            assert_eq!(
-                printer.rows.get(&(index as u16)),
-                Some(row),
-                "row {index} differs"
-            );
-        }
+        assert_eq!(
+            printer.rows.get(&(index as u16)),
+            Some(row),
+            "row {index} differs"
+        );
     }
 
     let commands: Vec<&str> = printer.log.iter().map(String::as_str).collect();
@@ -79,7 +80,7 @@ async fn mock_print_job_covers_the_full_flow() {
         "one PrintStart per job"
     );
     assert!(commands.contains(&"cmd=0x21 len=1"), "density was sent");
-    assert!(commands.contains(&"cmd=0xf3 len=0"), "PrintEnd was polled");
+    assert!(commands.contains(&"cmd=0xf3 len=1"), "PrintEnd was sent");
 }
 
 #[tokio::test]

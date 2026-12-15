@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use niimbot_protocol::{
     opcodes,
-    payload::{self, CountMode},
+    payload::{self, CountMode, PageSizeExtras},
     Frame, ParseError, PayloadError, Reassembler,
 };
 use tokio::sync::mpsc;
@@ -28,6 +28,10 @@ pub const DEFAULT_RETRIES: u32 = 2;
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Default maximum number of PrintEnd polls.
 pub const DEFAULT_MAX_POLLS: u32 = 50;
+/// Printhead width used when the printer does not report one (D11 Pro).
+pub const DEFAULT_PRINTHEAD_WIDTH: u16 = 144;
+/// How long PageEnd may take: the printer starts printing before it answers.
+pub const PAGE_END_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Session tuning knobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,34 +133,51 @@ pub struct PrintStatus {
 }
 
 /// Options for [`PrinterSession::print_job`].
+///
+/// The defaults are the sequence verified on the D11 Pro (protocol v5):
+/// density 3, label type 1, page color 0, speed 0, one copy, 10 ms between
+/// rows, the 9-byte PrintStart and the 13-byte SetPageSize.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrintOptions {
-    /// Number of copies (also the PrintStart page count).
+    /// Number of copies (PrintStart page count and SetPageSize copies).
     pub copies: u16,
-    /// PrintStart payload variant (1, 2, 7 or 9).
+    /// PrintStart payload variant (1, 2, 7 or 9). Default 9.
     pub print_start_variant: u8,
-    /// SetPageSize payload variant (2, 4 or 6).
+    /// SetPageSize payload variant (2, 4, 6 or 13). Default 13.
     pub page_size_variant: u8,
-    /// How the row black-dot counters are computed.
+    /// How the row black-dot counters are computed. Default [`CountMode::Split`].
     pub count_mode: CountMode,
-    /// Color byte for PrintStart (0 = black).
-    pub color: u8,
-    /// Speed byte for the 9-byte PrintStart variant.
+    /// Page color byte for PrintStart (0 = black).
+    pub page_color: u8,
+    /// Speed byte for PrintStart.
     pub speed: u8,
-    /// Poll PrintStatus while waiting for PrintEnd to report completion.
+    /// Poll PrintStatus after PageEnd until the printer reports 100%.
     pub poll_status: bool,
+    /// Print density (SetDensity). Default 3.
+    pub density: u8,
+    /// Label type (SetLabelType). Default 1.
+    pub label_type: u8,
+    /// Delay after each bitmap row (the printer packet interval). Default 50 ms:
+    /// faster pacing produced blank labels on the D11 Pro.
+    pub row_delay: Duration,
+    /// Cutter / send-all fields of the 13-byte SetPageSize variant.
+    pub page_size_extras: PageSizeExtras,
 }
 
 impl Default for PrintOptions {
     fn default() -> Self {
         Self {
             copies: 1,
-            print_start_variant: 7,
-            page_size_variant: 4,
-            count_mode: CountMode::Zero,
-            color: 0,
+            print_start_variant: 9,
+            page_size_variant: 13,
+            count_mode: CountMode::Split,
+            page_color: 0,
             speed: 0,
             poll_status: true,
+            density: 3,
+            label_type: 1,
+            row_delay: Duration::from_millis(50),
+            page_size_extras: PageSizeExtras::default(),
         }
     }
 }
@@ -194,6 +215,8 @@ pub enum SessionError {
     GrayShape { width: u16, levels: usize },
     /// The grayscale job has more rows than a 16-bit row index can address.
     GrayTooTall(usize),
+    /// The bitmap job has more rows than a 16-bit row index can address.
+    TooTall(usize),
     /// The printer reported an error while printing.
     PrintError(u8),
     /// PrintEnd kept reporting "still printing" after the poll budget.
@@ -234,6 +257,9 @@ impl fmt::Display for SessionError {
             ),
             SessionError::GrayTooTall(rows) => {
                 write!(f, "grayscale job has {rows} rows; the row index is 16-bit")
+            }
+            SessionError::TooTall(rows) => {
+                write!(f, "print job has {rows} rows; the row index is 16-bit")
             }
             SessionError::PrintError(code) => write!(f, "printer error 0x{code:02x}"),
             SessionError::PrintNotFinished => f.write_str("print did not finish"),
@@ -293,6 +319,8 @@ pub struct PrinterSession<T: Transport> {
     connect_result: Option<ConnectResult>,
     protocol_version: Option<ProtocolVersion>,
     max_send_size: u16,
+    /// Printhead width from GetPrinterCapabilities, once queried.
+    printhead_width: Option<u16>,
 }
 
 impl<T: Transport> PrinterSession<T> {
@@ -314,6 +342,7 @@ impl<T: Transport> PrinterSession<T> {
             connect_result: None,
             protocol_version: None,
             max_send_size: 0,
+            printhead_width: None,
         }
     }
 
@@ -418,9 +447,9 @@ impl<T: Transport> PrinterSession<T> {
         })
     }
 
-    /// Query print progress (`0xA3`).
+    /// Query print progress (`0xA3 [01]`).
     pub async fn print_status(&mut self) -> Result<PrintStatus, SessionError> {
-        let response = self.request(opcodes::PRINT_STATUS, &[]).await?;
+        let response = self.request(opcodes::PRINT_STATUS, &[0x01]).await?;
         let data = &response.data;
         if data.len() < 4 {
             return Err(SessionError::ShortPayload {
@@ -437,10 +466,35 @@ impl<T: Transport> PrinterSession<T> {
         })
     }
 
-    /// Send a heartbeat (`0xDC`) and return the response frame.
+    /// Query the printer capabilities (`0xAF`), returning the TLV payload.
+    pub async fn printer_capabilities(&mut self) -> Result<Vec<u8>, SessionError> {
+        let response = self
+            .request(opcodes::GET_PRINTER_CAPABILITIES, &[0x01])
+            .await?;
+        Ok(response.data)
+    }
+
+    /// Query the capabilities and cache the printhead width (TLV field `0x0a`).
+    ///
+    /// Falls back to [`DEFAULT_PRINTHEAD_WIDTH`] when the printer does not
+    /// report the field (or the payload is truncated).
+    pub async fn query_printhead_width(&mut self) -> Result<u16, SessionError> {
+        let data = self.printer_capabilities().await?;
+        let width =
+            payload::printhead_width_from_capabilities(&data).unwrap_or(DEFAULT_PRINTHEAD_WIDTH);
+        self.printhead_width = Some(width);
+        Ok(width)
+    }
+
+    /// Last known printhead width in dots (144 until the capabilities answer).
+    pub fn printhead_width(&self) -> u16 {
+        self.printhead_width.unwrap_or(DEFAULT_PRINTHEAD_WIDTH)
+    }
+
+    /// Send a heartbeat (`0xDC [01]`) and return the response frame.
     pub async fn heartbeat(&mut self) -> Result<Frame, SessionError> {
         self.request_frame(
-            Frame::new(opcodes::HEARTBEAT, Vec::new()),
+            Frame::new(opcodes::HEARTBEAT, vec![0x01]),
             &opcodes::HEARTBEAT_RESP,
             true,
         )
@@ -474,22 +528,36 @@ impl<T: Transport> PrinterSession<T> {
         expected: &[u8],
         retry: bool,
     ) -> Result<Frame, SessionError> {
+        self.request_frame_timeout(frame, expected, retry, self.config.timeout)
+            .await
+    }
+
+    /// [`Self::request_frame`] with an explicit per-attempt timeout.
+    async fn request_frame_timeout(
+        &mut self,
+        frame: Frame,
+        expected: &[u8],
+        retry: bool,
+        timeout: Duration,
+    ) -> Result<Frame, SessionError> {
         if expected.is_empty() {
             return Err(SessionError::NoResponseMapping(frame.cmd));
         }
         let attempts = if retry { self.config.retries + 1 } else { 1 };
         for attempt in 0..attempts {
             let (tx, mut rx) = mpsc::channel(8);
+            // The pending map lives in a local while the request is in
+            // flight: if the future is cancelled (dropped at an await), the
+            // entries are dropped with it instead of going stale in `self`.
+            let mut pending = std::mem::take(&mut self.pending);
             for &response_cmd in expected {
-                self.pending.insert(response_cmd, tx.clone());
+                pending.insert(response_cmd, tx.clone());
             }
             let outcome = match self.write_frame(&frame).await {
-                Ok(()) => self.await_response(&mut rx).await,
+                Ok(()) => self.await_response(&mut rx, &mut pending, timeout).await,
                 Err(err) => Err(SessionError::Transport(err)),
             };
-            for &response_cmd in expected {
-                self.pending.remove(&response_cmd);
-            }
+            drop(pending);
             match outcome? {
                 Wait::Frame(response) => return Ok(response),
                 Wait::Timeout if attempt + 1 < attempts => continue,
@@ -509,8 +577,10 @@ impl<T: Transport> PrinterSession<T> {
     async fn await_response(
         &mut self,
         rx: &mut mpsc::Receiver<Frame>,
+        pending: &mut HashMap<u8, mpsc::Sender<Frame>>,
+        timeout: Duration,
     ) -> Result<Wait, SessionError> {
-        let deadline = Instant::now() + self.config.timeout;
+        let deadline = Instant::now() + timeout;
         loop {
             if let Ok(frame) = rx.try_recv() {
                 return Ok(Wait::Frame(frame));
@@ -519,7 +589,7 @@ impl<T: Transport> PrinterSession<T> {
                 Ok(Ok(chunk)) => {
                     for item in self.reassembler.push(&chunk) {
                         match item {
-                            Ok(frame) => self.dispatch(frame),
+                            Ok(frame) => dispatch(frame, pending, &mut self.events),
                             Err(err) => self.parse_errors.push_back(err),
                         }
                     }
@@ -527,17 +597,6 @@ impl<T: Transport> PrinterSession<T> {
                 Ok(Err(err)) => return Err(SessionError::Transport(err)),
                 Err(_) => return Ok(Wait::Timeout),
             }
-        }
-    }
-
-    /// Route a frame to the request waiting for its opcode, or to the events.
-    fn dispatch(&mut self, frame: Frame) {
-        if let Some(tx) = self.pending.get(&frame.cmd) {
-            // Capacity is 8 and one request is in flight, so this cannot
-            // block; a full channel would mean a protocol bug, not backpressure.
-            let _ = tx.try_send(frame);
-        } else {
-            self.events.push_back(frame);
         }
     }
 
@@ -564,22 +623,28 @@ impl<T: Transport> PrinterSession<T> {
     // Print job
     // -----------------------------------------------------------------
 
-    /// Print a 1-bit bitmap.
+    /// Print a 1-bit bitmap with the sequence verified on the D11 Pro.
     ///
     /// `rows` are packed bytes (MSB first, 1 = black), each exactly
-    /// `ceil(width / 8)` bytes; `width` is the printhead width in dots.
+    /// `ceil(width / 8)` bytes; `width` is the print width in dots. Columns are
+    /// rounded up to a multiple of 8 for SetPageSize (the printer reads whole
+    /// bytes).
     ///
-    /// Sequence: PrintStart -> PageStart -> SetPageSize -> rows (`0x85`, with
-    /// runs of blank rows collapsed into `0x84`) -> PageEnd -> PrintEnd polled
-    /// until the printer reports completion.
+    /// Sequence: SetLabelType -> SetDensity -> PrintStart (9-byte) ->
+    /// one-way PrintStatus -> SetPageSize (13-byte) -> rows (`0x85`, split
+    /// counters, paced) -> PageEnd -> PrintStatus polled until 100 %/100 % ->
+    /// PrintEnd -> one-way Heartbeat.
     pub async fn print_job(
         &mut self,
         rows: &[Vec<u8>],
         width: u16,
         options: &PrintOptions,
     ) -> Result<(), SessionError> {
-        if rows.is_empty() {
+        if rows.is_empty() || width == 0 {
             return Err(SessionError::EmptyJob);
+        }
+        if rows.len() > u16::MAX as usize {
+            return Err(SessionError::TooTall(rows.len()));
         }
         let stride = (width as usize).div_ceil(8);
         for (i, row) in rows.iter().enumerate() {
@@ -592,31 +657,146 @@ impl<T: Transport> PrinterSession<T> {
             }
         }
         let height = rows.len() as u16;
-        self.begin_page(height, width, options).await?;
+        // The printer's column count is byte-aligned.
+        let cols = u16::try_from(stride * 8).unwrap_or(u16::MAX);
 
-        // 4. Rows: coalesce consecutive blank rows into one 0x84 run.
-        let mut index = 0u16;
-        while index < height {
-            let i = index as usize;
-            if rows[i].iter().all(|&b| b == 0) {
-                let mut repeat = 1u8;
-                while repeat < u8::MAX
-                    && (i + repeat as usize) < rows.len()
-                    && rows[i + repeat as usize].iter().all(|&b| b == 0)
-                {
-                    repeat += 1;
-                }
-                let frame = payload::empty_row_frame(index, repeat);
-                self.write_frame(&frame).await?;
-                index += repeat as u16;
-            } else {
-                let frame = payload::row_frame(index, &rows[i], 1, options.count_mode);
-                self.write_frame(&frame).await?;
-                index += 1;
+        // 1. Label type and density.
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::SET_LABEL_TYPE, vec![options.label_type]),
+                &[opcodes::SET_LABEL_TYPE_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::SET_LABEL_TYPE)?;
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::SET_DENSITY, vec![options.density]),
+                &[opcodes::SET_DENSITY_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::SET_DENSITY)?;
+
+        // 2. PrintStart.
+        let start = payload::print_start_payload(
+            options.print_start_variant,
+            options.copies,
+            options.page_color,
+            options.speed,
+        )?;
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::PRINT_START, start),
+                &[opcodes::PRINT_START_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::PRINT_START)?;
+
+        // 3. One-way progress probe before the page geometry.
+        self.send(opcodes::PRINT_STATUS, &[0x01]).await?;
+
+        // 4. SetPageSize.
+        let size = if options.page_size_variant == 13 {
+            payload::page_size_payload_13(height, cols, options.copies, options.page_size_extras)
+        } else {
+            payload::page_size_payload(options.page_size_variant, height, cols, options.copies)?
+        };
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::SET_PAGE_SIZE, size),
+                &[opcodes::SET_PAGE_SIZE_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::SET_PAGE_SIZE)?;
+
+        // 5. Rows, paced by the printer packet interval.
+        for (index, row) in rows.iter().enumerate() {
+            let frame = payload::row_frame(index as u16, row, 1, options.count_mode);
+            self.write_frame(&frame).await?;
+            if !options.row_delay.is_zero() {
+                tokio::time::sleep(options.row_delay).await;
             }
         }
 
-        self.end_page(options).await
+        // 6. PageEnd. The printer starts printing before answering, so this
+        //    waits longer than a plain request.
+        let response = self
+            .request_frame_timeout(
+                Frame::new(opcodes::PAGE_END, vec![0x01]),
+                &[opcodes::PAGE_END_RESP],
+                false,
+                PAGE_END_TIMEOUT,
+            )
+            .await?;
+        expect_ok(&response, opcodes::PAGE_END)?;
+
+        // 7. Poll PrintStatus until print and feed both report 100 %.
+        if options.poll_status {
+            let mut complete = false;
+            let mut last_error = 0;
+            for poll in 0..=self.config.max_polls {
+                let status = self.print_status().await?;
+                if status.print_percent == 100 && status.feed_percent == 100 {
+                    complete = true;
+                    break;
+                }
+                // Some models report a benign RFID-write error while the
+                // page still prints; only surface it if the page never ends.
+                if status.error_code != 0 {
+                    last_error = status.error_code;
+                }
+                if poll < self.config.max_polls {
+                    tokio::time::sleep(self.config.poll_interval).await;
+                }
+            }
+            if !complete {
+                return Err(if last_error != 0 {
+                    SessionError::PrintError(last_error)
+                } else {
+                    SessionError::PrintNotFinished
+                });
+            }
+        }
+
+        // 8. PrintEnd, retried while the printer still reports "printing".
+        let mut finished = false;
+        for poll in 0..=self.config.max_polls {
+            let response = self
+                .request_frame(
+                    Frame::new(opcodes::PRINT_END, vec![0x01]),
+                    &[opcodes::PRINT_END_RESP],
+                    true,
+                )
+                .await?;
+            // 0x01 = finished, 0x00 = still printing.
+            if response.data.first().copied().unwrap_or(0x01) == 0x01 {
+                finished = true;
+                break;
+            }
+            if poll < self.config.max_polls {
+                tokio::time::sleep(self.config.poll_interval).await;
+            }
+        }
+        if !finished {
+            return Err(SessionError::PrintNotFinished);
+        }
+
+        // One-way heartbeat closes the job.
+        self.send(opcodes::HEARTBEAT, &[0x01]).await?;
+        // PrinterFree is required before the next job, otherwise the printer
+        // advances the paper but prints nothing. Best effort: some models do
+        // not answer 0xc4.
+        let _ = self
+            .request_frame(
+                Frame::new(opcodes::PRINTER_FREE, vec![0x01]),
+                &[opcodes::PRINTER_FREE_RESP],
+                true,
+            )
+            .await;
+        Ok(())
     }
 
     /// Print a 16-level grayscale label.
@@ -688,7 +868,7 @@ impl<T: Transport> PrinterSession<T> {
         let start = payload::print_start_payload(
             options.print_start_variant,
             options.copies,
-            options.color,
+            options.page_color,
             options.speed,
         )?;
         let response = self
@@ -762,6 +942,21 @@ impl<T: Transport> PrinterSession<T> {
     }
 }
 
+/// Route a frame to the request waiting for its opcode, or to the events.
+fn dispatch(
+    frame: Frame,
+    pending: &mut HashMap<u8, mpsc::Sender<Frame>>,
+    events: &mut VecDeque<Frame>,
+) {
+    if let Some(tx) = pending.get(&frame.cmd) {
+        // Capacity is 8 and one request is in flight, so this cannot block;
+        // a full channel would mean a protocol bug, not backpressure.
+        let _ = tx.try_send(frame);
+    } else {
+        events.push_back(frame);
+    }
+}
+
 /// Interpret a command response: empty or `0x01` is success.
 fn expect_ok(response: &Frame, cmd: u8) -> Result<(), SessionError> {
     match response.data.first() {
@@ -787,5 +982,41 @@ mod tests {
             assert_eq!(ConnectResult::from_code(code).unwrap().code(), code);
         }
         assert!(ConnectResult::from_code(0x5a).is_none());
+    }
+
+    #[test]
+    fn print_options_defaults_match_the_verified_sequence() {
+        let options = PrintOptions::default();
+        assert_eq!(options.density, 3);
+        assert_eq!(options.label_type, 1);
+        assert_eq!(options.page_color, 0);
+        assert_eq!(options.speed, 0);
+        assert_eq!(options.copies, 1);
+        assert_eq!(options.row_delay, Duration::from_millis(10));
+        assert_eq!(options.print_start_variant, 9);
+        assert_eq!(options.page_size_variant, 13);
+        assert_eq!(options.count_mode, CountMode::Split);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_request_drops_its_pending_entry() {
+        let transport =
+            crate::mock::MockTransport::new(niimbot_mock::MockPrinter::with_config(64, 302, 244));
+        let mut session = PrinterSession::new(transport);
+        session.connect().await.unwrap();
+        // Lose the PageEnd response, then cancel while the request waits.
+        session.transport_mut().drop_next_reads(1);
+        let options = PrintOptions {
+            row_delay: Duration::ZERO,
+            ..PrintOptions::default()
+        };
+        let rows = vec![vec![0xFFu8; 8]; 2];
+        let job = session.print_job(&rows, 64, &options);
+        let result = tokio::time::timeout(Duration::from_millis(100), job).await;
+        assert!(result.is_err(), "the job is still waiting for 0xE4");
+        assert!(
+            session.pending.is_empty(),
+            "cancellation left a stale pending entry"
+        );
     }
 }

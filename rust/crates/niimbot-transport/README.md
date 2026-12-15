@@ -16,6 +16,7 @@ PrinterSession<T>  ── reassembly, request/response correlation, retry,
 | Feature | Default | What it adds |
 |---|---|---|
 | `ble` | off | `BtleTransport`, `scan()`, btleplug + futures |
+| `serial` | off | `SerialTransport`, `list_serial_ports()`, serialport |
 
 The mock transport and the session are always available.
 
@@ -86,6 +87,37 @@ UUID `bef8d6c9-9c21-4c9e-b632-bd58c1009f9f` first, then by
   you want to reconnect to the same printer.
 * CoreBluetooth has no MTU API; keep the default 20-byte chunks or lower them
   if writes overflow, and pace with the printer's packet interval.
+
+## Serial (Bluetooth SPP / USB)
+
+Some models (the D11 Pro included) are far more reliable over Bluetooth
+Classic SPP than over BLE. Once the printer is paired, the OS exposes it as a
+serial port: `COM11` on Windows, `/dev/tty.*` on macOS, `/dev/rfcomm*` on
+Linux.
+
+```rust
+use niimbot_transport::serial::{list_serial_ports, SerialTransport};
+use niimbot_transport::PrinterSession;
+
+for port in list_serial_ports()? {
+    println!("port {port}");
+}
+let transport = SerialTransport::open("COM11")?; // 115200 8N1
+let mut session = PrinterSession::new(transport);
+session.connect().await?;
+let status = session.status().await?;
+session.transport_mut().disconnect();
+```
+
+`SerialTransport` opens the port at 115200 8N1 and starts a background reader
+thread; reads are cancel-safe because the thread owns the OS read. `close()`
+(the `Transport` trait) or `disconnect()` stops the thread and releases the
+port. The probe example lists ports and optionally connects:
+
+```powershell
+cargo run -p niimbot-transport --features serial --example serial_status
+cargo run -p niimbot-transport --features serial --example serial_status -- COM11
+```
 
 ## Session API
 

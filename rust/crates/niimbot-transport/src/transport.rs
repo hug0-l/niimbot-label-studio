@@ -50,6 +50,14 @@ pub trait Transport: Send {
     /// Returns [`TransportError::Closed`] when the link is gone. The session
     /// applies its own timeout on top of this future.
     async fn read(&mut self) -> Result<Vec<u8>, TransportError>;
+
+    /// Shut the link down and release its OS resources.
+    ///
+    /// The default does nothing (in-memory transports have nothing to close).
+    /// BLE disconnects the peripheral, serial closes the port.
+    async fn close(&mut self) -> Result<(), TransportError> {
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -60,5 +68,9 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
 
     async fn read(&mut self) -> Result<Vec<u8>, TransportError> {
         (**self).read().await
+    }
+
+    async fn close(&mut self) -> Result<(), TransportError> {
+        (**self).close().await
     }
 }

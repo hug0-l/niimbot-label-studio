@@ -176,6 +176,53 @@ fn empty_rows_expand_to_blank_rows() {
 }
 
 #[test]
+fn verified_page_size_13_and_one_way_status() {
+    let mut mp = MockPrinter::with_config(144, 500, 244);
+
+    // 9-byte PrintStart, then the mid-job PrintStatus probe gets no answer.
+    let raw = mp.feed(
+        &Frame::new(
+            opcodes::PRINT_START,
+            print_start_payload(9, 1, 0, 0).unwrap(),
+        )
+        .to_bytes(),
+    );
+    assert_eq!(parse_all(&raw)[0].cmd, opcodes::PRINT_START_RESP);
+    assert!(
+        mp.feed(&Frame::new(opcodes::PRINT_STATUS, [0x01]).to_bytes())
+            .is_empty(),
+        "the pre-page status probe is one-way"
+    );
+
+    // 13-byte SetPageSize: rows and cols are the first four bytes.
+    let raw = mp.feed(
+        &Frame::new(
+            opcodes::SET_PAGE_SIZE,
+            page_size_payload(13, 40, 144, 1).unwrap(),
+        )
+        .to_bytes(),
+    );
+    assert_eq!(parse_all(&raw)[0].cmd, opcodes::SET_PAGE_SIZE_RESP);
+    assert_eq!((mp.page_rows, mp.page_cols), (40, 144));
+
+    // A row and PageEnd, then the status poll is answered.
+    let row = [0xFFu8; 18];
+    mp.feed(
+        &Frame::new(
+            opcodes::PRINT_ROW,
+            row_payload(0, &row, 1, CountMode::Split),
+        )
+        .to_bytes(),
+    );
+    let raw = mp.feed(&Frame::new(opcodes::PAGE_END, [0x01]).to_bytes());
+    assert_eq!(parse_all(&raw)[0].cmd, opcodes::PAGE_END_RESP);
+    let raw = mp.feed(&Frame::new(opcodes::PRINT_STATUS, [0x01]).to_bytes());
+    let responses = parse_all(&raw);
+    assert_eq!(responses[0].cmd, opcodes::PRINT_STATUS_RESP);
+    assert_eq!(&responses[0].data[2..4], &[100, 100]);
+}
+
+#[test]
 fn print_status_and_heartbeat() {
     let mut mp = MockPrinter::new();
 

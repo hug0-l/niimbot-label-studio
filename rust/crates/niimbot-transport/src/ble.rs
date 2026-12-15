@@ -323,6 +323,10 @@ impl Transport for BtleTransport {
             None => Err(TransportError::Closed),
         }
     }
+
+    async fn close(&mut self) -> Result<(), TransportError> {
+        self.disconnect().await.map_err(TransportError::io)
+    }
 }
 
 #[cfg(test)]

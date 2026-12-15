@@ -78,13 +78,103 @@ async fn connect_status_and_full_print_job() {
     assert_eq!(printer.page_rows, HEIGHT as u16);
     assert_eq!(printer.page_cols, WIDTH);
     assert_eq!(printer.rows.len(), HEIGHT);
-    // Every row, including the blank runs expanded by the mock, matches.
+    // Every row, including blank ones, is sent as 0x85 and stored unchanged.
     assert_eq!(reconstruct(printer), rows.concat());
-    // Blank runs were sent as 0x84, not as individual 0x85 rows.
     assert!(printer
         .log
         .iter()
-        .any(|entry| entry.starts_with("cmd=0x84")));
+        .all(|entry| !entry.starts_with("cmd=0x84")));
+}
+
+/// Row widths in bytes for a print width, rounded up to whole bytes.
+fn stride(width: u16) -> usize {
+    (width as usize).div_ceil(8)
+}
+
+#[tokio::test]
+async fn print_job_sends_the_verified_sequence_in_order() {
+    const HEAD: u16 = 144;
+    let transport = MockTransport::new(MockPrinter::with_config(HEAD, 500, 244));
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    session.connect().await.unwrap();
+    // Drop the Connect frame: this test asserts the print sequence alone.
+    session.transport_mut().printer_mut().log.clear();
+
+    let rows: Vec<Vec<u8>> = (0..4)
+        .map(|y| {
+            (0..stride(HEAD))
+                .map(|x| ((x * 31 + y * 17) & 0xFF) as u8)
+                .collect()
+        })
+        .collect();
+    session
+        .print_job(&rows, HEAD, &PrintOptions::default())
+        .await
+        .unwrap();
+
+    let printer = session.transport().printer();
+    let expected: Vec<String> = std::iter::once("cmd=0x23 len=1".to_string())
+        .chain(std::iter::once("cmd=0x21 len=1".to_string()))
+        .chain(std::iter::once("cmd=0x01 len=9".to_string()))
+        .chain(std::iter::once("cmd=0xa3 len=1".to_string()))
+        .chain(std::iter::once("cmd=0x13 len=13".to_string()))
+        .chain((0..rows.len()).map(|_| format!("cmd=0x85 len={}", 6 + stride(HEAD))))
+        .chain(
+            [
+                "cmd=0xe3 len=1",
+                "cmd=0xa3 len=1",
+                "cmd=0xf3 len=1",
+                "cmd=0xdc len=1",
+                "cmd=0xc3 len=1",
+            ]
+            .into_iter()
+            .map(str::to_string),
+        )
+        .collect();
+    assert_eq!(printer.log, expected);
+
+    assert_eq!(printer.page_rows, rows.len() as u16);
+    assert_eq!(printer.page_cols, HEAD);
+    for (index, row) in rows.iter().enumerate() {
+        assert_eq!(printer.rows.get(&(index as u16)), Some(row), "row {index}");
+    }
+}
+
+#[tokio::test]
+async fn print_job_pads_odd_widths_to_whole_columns() {
+    // 142-dot rows are 18 bytes; SetPageSize gets 144 columns.
+    let transport = MockTransport::new(MockPrinter::with_config(144, 500, 244));
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    let rows = vec![vec![0xFFu8; stride(142)]; 2];
+    session
+        .print_job(&rows, 142, &PrintOptions::default())
+        .await
+        .unwrap();
+    let printer = session.transport().printer();
+    assert_eq!(printer.page_cols, 144);
+    assert_eq!(printer.page_rows, 2);
+    assert_eq!(printer.rows.len(), 2);
+}
+
+#[tokio::test]
+async fn printhead_width_comes_from_capabilities() {
+    let transport = MockTransport::new(MockPrinter::with_config(200, 500, 244));
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    session.connect().await.unwrap();
+
+    // Before the query the D11 Pro default is reported.
+    assert_eq!(session.printhead_width(), 144);
+    assert_eq!(session.query_printhead_width().await.unwrap(), 200);
+    assert_eq!(session.printhead_width(), 200);
+}
+
+#[tokio::test]
+async fn printhead_width_falls_back_when_the_field_is_missing() {
+    let response = Frame::new(opcodes::PRINTER_CAPABILITIES_RESP, vec![0x0A, 0x01]).to_bytes();
+    let mut session =
+        PrinterSession::with_config(ScriptedTransport::new(vec![response]), fast_config());
+    assert_eq!(session.query_printhead_width().await.unwrap(), 144);
+    assert_eq!(session.printhead_width(), 144);
 }
 
 #[tokio::test]

@@ -8,7 +8,9 @@
 //! * [`PrinterSession`] - streaming reassembly, request/response correlation,
 //!   timeouts and retries, status parsing and the full print job,
 //! * `BtleTransport` (feature `ble`) - `btleplug` GATT transport for Windows
-//!   (WinRT) and macOS (CoreBluetooth).
+//!   (WinRT) and macOS (CoreBluetooth),
+//! * `SerialTransport` (feature `serial`) - classic serial / Bluetooth SPP
+//!   over a COM port on Windows, `/dev/tty.*` on macOS, `/dev/rfcomm*` on Linux.
 //!
 //! ```no_run
 //! use niimbot_transport::{MockTransport, PrinterSession};
@@ -30,13 +32,18 @@ pub mod transport;
 
 #[cfg(feature = "ble")]
 pub mod ble;
+#[cfg(feature = "serial")]
+pub mod serial;
 
 pub use mock::MockTransport;
 pub use session::{
     ConnectResult, PrintOptions, PrintStatus, PrinterSession, PrinterStatus, ProtocolVersion,
-    SessionConfig, SessionError,
+    SessionConfig, SessionError, DEFAULT_PRINTHEAD_WIDTH,
 };
 pub use transport::{Transport, TransportError};
 
 #[cfg(feature = "ble")]
 pub use ble::{BleError, BtleConfig, BtleTransport, DiscoveredPrinter};
+
+#[cfg(feature = "serial")]
+pub use serial::{list_serial_ports, SerialConfig, SerialError, SerialTransport};
