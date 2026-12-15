@@ -102,6 +102,9 @@ Updated: 2026-12-14
 ### 8. Connection lifecycle and comms (app)
 - Discovery: on startup list serial ports and remembered BLE devices; remember
   the last used link (BLE or COM port).
+- Friendly serial port names: probe each port with the Connect handshake and
+  show `NIIMBOT D11 Pro (COM11)` for the printer, `COM10 (no printer)` otherwise
+  (cross-platform, no PnP dependency).
 - Connect wizard: BLE scan vs classic serial, with clear status and errors.
 - Comms health: heartbeat keep-alive, disconnect detection, auto-reconnect with
   backoff, and visible link state in the UI.
