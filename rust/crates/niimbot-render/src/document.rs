@@ -136,6 +136,10 @@ pub struct TextElement {
     /// Alignment box height in mm (reserved; vertical alignment is top).
     #[serde(default)]
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Text to draw, may contain `{key}` placeholders and newlines.
     pub text: String,
     /// Font size in millimetres (cap height scale, like the app's `fontSize`).
@@ -179,6 +183,10 @@ pub struct QrElement {
     pub w_mm: f64,
     /// Box height in mm (must be > 0).
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Payload, may contain `{key}` placeholders.
     pub data: String,
     /// Error-correction level, default M.
@@ -254,6 +262,10 @@ pub struct BarcodeElement {
     pub w_mm: f64,
     /// Box height in mm (must be > 0).
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Symbology.
     pub sym: Symbology,
     /// Payload, may contain `{key}` placeholders.
@@ -272,6 +284,10 @@ pub struct DataMatrixElement {
     pub w_mm: f64,
     /// Box height in mm (must be > 0).
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Payload, may contain `{key}` placeholders.
     pub data: String,
 }
@@ -290,6 +306,10 @@ pub struct ImageElement {
     pub w_mm: f64,
     /// Box height in mm (must be > 0).
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Path to a PNG image (relative paths are resolved from the process cwd).
     pub path: PathBuf,
 }
@@ -340,6 +360,10 @@ pub struct DateElement {
     /// Alignment box height in mm (reserved).
     #[serde(default)]
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Format string, default `yyyy-MM-dd`.
     #[serde(default = "default_date_format")]
     pub format: String,
@@ -488,6 +512,10 @@ pub struct SerialElement {
     /// Alignment box height in mm (reserved).
     #[serde(default)]
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// First number of the series.
     #[serde(default = "default_serial_start")]
     pub start: f64,
@@ -563,6 +591,10 @@ pub struct TableElement {
     /// Box height in mm (must be > 0).
     #[serde(default)]
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Row-major cell text; rows may have different lengths.
     #[serde(default)]
     pub cells: Vec<Vec<String>>,
@@ -609,6 +641,10 @@ pub struct GraphElement {
     /// Box height in mm (must be > 0).
     #[serde(default)]
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Chart style, default bar.
     #[serde(default)]
     pub kind: GraphKind,
@@ -652,6 +688,10 @@ pub struct MaterialElement {
     /// Box height in mm (must be > 0).
     #[serde(default)]
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Material name, may contain `{key}` placeholders.
     #[serde(default)]
     pub material: String,
@@ -680,6 +720,10 @@ pub struct BindElement {
     /// Alignment box height in mm (reserved).
     #[serde(default)]
     pub h_mm: f64,
+    /// Clockwise rotation of the element around its centre in degrees
+    /// (0, 90, 180 or 270; default 0).
+    #[serde(default)]
+    pub rotation: u16,
     /// Values key to display.
     #[serde(default)]
     pub key: String,
@@ -793,6 +837,7 @@ mod tests {
             y_mm: 0.0,
             w_mm: 0.0,
             h_mm: 0.0,
+            rotation: 0,
             format: "yyyy-MM-dd".to_string(),
             value_key: Some("d".to_string()),
             font_size_mm: 2.5,
@@ -821,6 +866,7 @@ mod tests {
             y_mm: 0.0,
             w_mm: 0.0,
             h_mm: 0.0,
+            rotation: 0,
             start: 10.0,
             step: 2.0,
             pad: 4,
@@ -840,6 +886,7 @@ mod tests {
             y_mm: 0.0,
             w_mm: 10.0,
             h_mm: 10.0,
+            rotation: 0,
             kind: GraphKind::Bar,
             points: points.to_string(),
         };
@@ -855,6 +902,7 @@ mod tests {
             y_mm: 0.0,
             w_mm: 10.0,
             h_mm: 10.0,
+            rotation: 0,
             cells: vec![vec!["a".into(), "b".into()], vec!["c".into()]],
             border: true,
             font_size_mm: 2.0,

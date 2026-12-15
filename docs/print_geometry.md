@@ -59,6 +59,20 @@ Fixed:
   `niimbot.cutPreview` / `niimbot.cutRadius`).
 - Unit coverage in `app/src/safeArea.test.ts`; E2E coverage in
   `app/e2e/safe-area.spec.ts`.
+- Orientation consistency: paper presets now create landscape documents in the
+  physical label orientation (length on x, printable width on y, e.g.
+  `40 × 12 mm`). Any size change that leaves the print rotation unable to fit
+  the head auto-turns it a quarter clockwise (`fitPrintRotation` in
+  `rotation.ts`), and `applyModelDefaults` uses the model's `printDirection`
+  instead of a hardcoded 90. The Print tab exposes the print rotation directly
+  (0/90/180/270 buttons) with the raster width in dots.
+- Element rotation: elements carry an optional clockwise `rotation`
+  (0/90/180/270) around their box centre. The canvas Transformer has a rotate
+  handle snapped to quarter turns; the properties panel has 0/90/180/270
+  buttons. Konva rotates the node around its centre and the Rust renderer
+  (`draw_rotated` in `niimbot-render/src/render.rs`) renders the element into a
+  box-sized sub-canvas, turns it a quarter clockwise and blends it centred on
+  the same point, so canvas, PNG export and printed output agree.
 
 Open:
 

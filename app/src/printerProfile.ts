@@ -1,6 +1,7 @@
 import { CONSUMABLE_NAMES, DEVICE_BY_ID, DEVICES } from './deviceCatalog';
 import type { DeviceSpec } from './deviceCatalog';
 import { quarterTurn, round2 } from './document';
+import { normalizeRotation } from './rotation';
 import type { LabelDocument } from './types';
 
 /**
@@ -188,6 +189,6 @@ export function applyModelDefaults(doc: LabelDocument, spec: DeviceSpec): LabelD
     dpi: spec.dpi,
     width_mm: round2(Number.isFinite(length) && length > 0 ? length : 40),
     height_mm: round2(printableWidthMm(spec)),
-    print_rotation: 90,
+    print_rotation: normalizeRotation(spec.printDirection ?? 90),
   };
 }

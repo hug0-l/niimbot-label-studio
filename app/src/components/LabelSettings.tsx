@@ -209,7 +209,7 @@ export function LabelSettings({
             const pressed = activePreset !== null && matchesPreset(activePreset, preset);
             return (
               <button
-                key={preset.height_mm}
+                key={`${preset.width_mm}x${preset.height_mm}`}
                 type="button"
                 className="paper-chip"
                 aria-pressed={pressed}

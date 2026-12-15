@@ -8,10 +8,10 @@ test('paper presets resize the label and changing the form hints at calibration'
   await page.getByRole('tab', { name: 'Label' }).click();
 
   // Presets use the selected model width (D11 Pro: widthSet end 12 mm).
-  await page.getByRole('button', { name: '12 × 30 mm' }).click();
-  await expect(footer(page)).toContainText('12 × 30 mm');
-  await page.getByRole('button', { name: '12 × 22 mm' }).click();
-  await expect(footer(page)).toContainText('12 × 22 mm');
+  await page.getByRole('button', { name: '30 × 12 mm' }).click();
+  await expect(footer(page)).toContainText('30 × 12 mm');
+  await page.getByRole('button', { name: '22 × 12 mm' }).click();
+  await expect(footer(page)).toContainText('22 × 12 mm');
 
   // D11 Pro supports calibration, so changing the form shows the hint.
   await page.getByLabel('Paper form').selectOption('black');

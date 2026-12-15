@@ -21,6 +21,8 @@ interface Props {
   onOpenPrinter: () => void;
   printerName: string | null;
   printerState?: 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+  onPrint: () => void;
+  canPrint: boolean;
 }
 
 export function Toolbar({
@@ -34,6 +36,8 @@ export function Toolbar({
   onOpenPrinter,
   printerName,
   printerState,
+  onPrint,
+  canPrint,
 }: Props) {
   const { t, lang, setLang } = useI18n();
 
@@ -125,8 +129,11 @@ export function Toolbar({
             ? t('printer.reconnectingShort')
             : t('printer.chipNone'))}
       </button>
-      <span className="tip-wrap" data-tip={t('toolbar.printTip')}>
-        <button type="button" className="tbtn primary" disabled>
+      <span
+        className="tip-wrap"
+        data-tip={canPrint ? t('toolbar.printTipReady') : t('toolbar.printTip')}
+      >
+        <button type="button" className="tbtn primary" disabled={!canPrint} onClick={onPrint}>
           <IconPrint /> {t('toolbar.print')}
         </button>
       </span>

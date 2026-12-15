@@ -19,6 +19,8 @@ import {
   IconUp,
 } from './icons';
 import { tableDimensions } from '../lib/elementText';
+import { normalizeRotation } from '../rotation';
+import type { Rotation } from '../rotation';
 
 interface Props {
   doc: LabelDocument;
@@ -244,6 +246,27 @@ export function PropertiesPanel({
             onChange={(v) => onChange(element.id, { h_mm: v })}
           />
         </div>
+        <div className="rotation-field">
+          <span className="label">{t('props.rotation')}</span>
+          <div
+            className="paper-chips"
+            role="group"
+            aria-label={t('props.rotation')}
+          >
+            {([0, 90, 180, 270] as Rotation[]).map((deg) => (
+              <button
+                key={deg}
+                type="button"
+                className="paper-chip"
+                aria-pressed={normalizeRotation(element.rotation) === deg}
+                onClick={() => onChange(element.id, { rotation: deg })}
+              >
+                {`${deg}°`}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="hint">{t('props.rotationHint')}</p>
       </section>
 
       <section className="section">

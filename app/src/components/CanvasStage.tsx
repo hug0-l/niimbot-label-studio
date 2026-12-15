@@ -201,6 +201,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         doc.elements.filter((el) => !isElementHidden(editorState, el.id)),
       )
     : [];
+  // Rotated elements have an axis-aligned transformer box that no longer
+  // matches their unrotated box: skip grid snapping for those selections so
+  // the snap mapping cannot distort the rotation/resize.
+  const rotatedSelected = doc.elements.some(
+    (el) => selectedIds.includes(el.id) && normalizeRotation(el.rotation) !== 0,
+  );
   // Simulated die-cut corner radius, clamped to half the label's short side.
   const cutRadiusPx =
     Math.min(cutRadiusMm, doc.width_mm / 2, doc.height_mm / 2) * pxPerMm;
@@ -676,7 +682,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
           </Group>
           <Transformer
             ref={trRef}
-            rotateEnabled={false}
+            rotateEnabled
+            rotationSnaps={[0, 90, 180, 270]}
+            rotationSnapTolerance={44}
             flipEnabled={false}
             keepRatio={selected?.type === 'qr' || selected?.type === 'datamatrix'}
             borderStroke="#ffc53d"
@@ -687,10 +695,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
             anchorCornerRadius={2}
             padding={TR_PADDING}
             boundBoxFunc={(oldBox, newBox) => {
-              if (newBox.width < BASE_PX_PER_MM || newBox.height < BASE_PX_PER_MM) {
+              if (trRef.current?.getActiveAnchor() === 'rotater') return newBox;
+              const minSide = rotatedSelected ? 1 : BASE_PX_PER_MM;
+              if (newBox.width < minSide || newBox.height < minSide) {
                 return oldBox;
               }
-              if (!snap.enabled) return newBox;
+              if (!snap.enabled || rotatedSelected) return newBox;
               // The transformer box is padded and in stage coordinates. Map its
               // inner rectangle to label millimetres (undoing the view
               // rotation), snap there, then map the snapped rect back.

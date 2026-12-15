@@ -68,8 +68,12 @@ Implemented in `app/src/hooks/usePrintQueue.ts` with pure helpers in
 `app/src/components/PrintQueuePanel.tsx` (Print tab).
 
 - Jobs: `queued → printing → done | failed`; queued jobs can be `cancelled`.
-- Mail-merge batch print enqueues a job instead of calling `print_batch`
-  directly; a single label job carries one serialized document.
+- The toolbar **Print** button and the **Print label** button on the Print tab
+  enqueue the current label (values resolved); both are disabled until a
+  printer is connected. Mail-merge batch print enqueues a batch job instead of
+  calling `print_batch` directly; a single label job carries one serialized
+  document. Before sending, the rotation is fitted to the model's print head if
+  an older draft has a non-fitting print rotation.
 - The runner prints one job at a time and only while the link state is
   `connected`. If the printer sleeps or reboots, the queue waits; the heartbeat
   + auto-reconnect restores the link and the next queued job starts.

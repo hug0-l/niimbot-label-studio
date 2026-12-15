@@ -79,8 +79,8 @@ test('the not-printable strip hides when the label fits the print head', async (
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'New' }).click();
   await page.getByRole('tab', { name: 'Label' }).click();
-  // 12 mm wide = the D11 Pro print width.
-  await page.getByRole('button', { name: '12 × 30 mm' }).click();
+  // 12 mm high = the D11 Pro printable width (landscape label 30 x 12 mm).
+  await page.getByRole('button', { name: '30 × 12 mm' }).click();
 
   // No strip and no elements: only a few anti-aliased guide pixels may read as
   // reddish, versus thousands for the shaded strip.
@@ -125,10 +125,10 @@ test('overflowing elements get a red outline on the part outside the paper', asy
   page,
 }) => {
   await gotoApp(page);
-  // The starter 30 mm landscape label is wider than a 12 x 30 mm roll after
-  // switching the paper preset: its elements stick out to the right.
+  // The starter 30 x 20 mm label is taller than the 12 mm printable width after
+  // switching the paper preset: its elements stick out below the paper.
   await page.getByRole('tab', { name: 'Label' }).click();
-  await page.getByRole('button', { name: '12 × 30 mm' }).click();
+  await page.getByRole('button', { name: '30 × 12 mm' }).click();
 
   const guidesOn = (await canvasColorCounts(page)).red;
   expect(guidesOn).toBeGreaterThan(2000);

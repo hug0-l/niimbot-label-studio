@@ -63,12 +63,15 @@ import {
 import { resolveValues } from './lib/expression';
 import {
   applyModelDefaults,
+  effectiveMaxWidthMm,
   printableWidthMm,
   profileForModel,
   readModelId,
   sanitizeModelId,
   writeModelId,
 } from './printerProfile';
+import { fitPrintRotation, normalizeRotation } from './rotation';
+import type { Rotation } from './rotation';
 import { CanvasStage } from './components/CanvasStage';
 import type { CanvasStageHandle } from './components/CanvasStage';
 import type { ElementPatch } from './components/ElementNode';
@@ -346,6 +349,39 @@ export default function App() {
     printer.linkState === 'connected' && printer.connected !== null,
     notify,
   );
+  const canPrint = printer.desktop && printer.linkState === 'connected' && printer.connected !== null;
+
+  /**
+   * Documents loaded from older drafts may carry a print rotation that cannot
+   * fit the current model's head (e.g. a landscape label with rotation 0).
+   * Turn it a quarter clockwise before printing so the short side faces the head.
+   */
+  const printableDoc = useCallback(
+    (source: LabelDocument): LabelDocument => {
+      const fitted = fitPrintRotation(
+        source.width_mm,
+        source.height_mm,
+        source.print_rotation,
+        effectiveMaxWidthMm(profileForModel(modelId).spec),
+      );
+      return fitted === normalizeRotation(source.print_rotation)
+        ? source
+        : { ...source, print_rotation: fitted };
+    },
+    [modelId],
+  );
+
+  /** Print the label currently on the canvas (queued like every other job). */
+  const printCurrent = useCallback(() => {
+    const printable = printableDoc(doc);
+    if (printable !== doc) setDoc(printable);
+    const json = JSON.stringify(
+      serializeDocument({ ...printable, values: resolveValues(doc.values).resolved }),
+    );
+    const title = t('queue.currentLabel', { width: doc.width_mm, height: doc.height_mm });
+    printQueue.enqueueLabel(json, title);
+    notify(t('queue.queuedToast', { title }), 'info');
+  }, [doc, printableDoc, t, printQueue, notify]);
 
   /** Apply an edit and mark the document as unsaved. */
   const editDoc = useCallback((updater: (d: LabelDocument) => LabelDocument) => {
@@ -561,6 +597,44 @@ export default function App() {
   const applyDefaults = useCallback(() => {
     editDoc((d) => applyModelDefaults(d, profileForModel(modelId).spec));
   }, [editDoc, modelId]);
+
+  /**
+   * Label geometry/settings changes. When the size changes orientation (or a
+   * preset switches from portrait to landscape), keep the print rotation on a
+   * quarter turn that still fits the print head.
+   */
+  const changeLabel = useCallback(
+    (
+      patch: Partial<
+        Pick<LabelDocument, 'width_mm' | 'height_mm' | 'dpi' | 'print_rotation'>
+      >,
+    ) => {
+      editDoc((d) => {
+        const next = { ...d, ...patch };
+        if (
+          (patch.width_mm !== undefined || patch.height_mm !== undefined) &&
+          patch.print_rotation === undefined
+        ) {
+          next.print_rotation = fitPrintRotation(
+            next.width_mm,
+            next.height_mm,
+            next.print_rotation,
+            effectiveMaxWidthMm(profileForModel(modelId).spec),
+          );
+        }
+        return next;
+      });
+    },
+    [editDoc, modelId],
+  );
+
+  /** Directly set the clockwise print turn (0/90/180/270). */
+  const changePrintRotation = useCallback(
+    (rotation: Rotation) => {
+      editDoc((d) => ({ ...d, print_rotation: rotation }));
+    },
+    [editDoc],
+  );
 
   /** Move one element up/down in the stack (up = towards the front). */
   const moveLayer = useCallback((id: string, dir: 'up' | 'down') => {
@@ -968,22 +1042,25 @@ export default function App() {
     async (rows: Array<Record<string, string>>, copies: number) => {
       // The Rust renderer substitutes values literally, so evaluate value
       // expressions here: the printed label matches the canvas preview.
+      const printable = printableDoc(doc);
       const labels = rows.map((values) =>
         JSON.stringify(
-          serializeDocument({ ...doc, values: resolveValues(values).resolved }),
+          serializeDocument({ ...printable, values: resolveValues(values).resolved }),
         ),
       );
       const title = t('queue.batchTitle', { count: rows.length });
       printQueue.enqueueBatch(labels, copies, title);
       notify(t('queue.queuedToast', { title }), 'info');
     },
-    [doc, t, printQueue, notify],
+    [doc, printableDoc, t, printQueue, notify],
   );
 
   const testBackend = async () => {
     setBackendBusy(true);
     try {
-      const message = await printLabel(JSON.stringify(serializeDocument(doc)));
+      const message = await printLabel(
+        JSON.stringify(serializeDocument(printableDoc(doc))),
+      );
       notify(t('app.backend', { message }), message.includes('not connected') ? 'info' : 'success');
     } catch (err) {
       notify(
@@ -1118,7 +1195,9 @@ export default function App() {
         onExport={exportPng}
         onOpenPrinter={() => setTab('print')}
         printerName={printer.displayName}
-    printerState={printer.linkState}
+        printerState={printer.linkState}
+        onPrint={printCurrent}
+        canPrint={canPrint}
       />
 
       <div className="workspace">
@@ -1229,7 +1308,7 @@ export default function App() {
             >
               <LabelSettings
                 doc={doc}
-                onChange={(patch) => editDoc((d) => ({ ...d, ...patch }))}
+                onChange={changeLabel}
                 modelId={modelId}
                 onModelChange={changeModel}
                 paperType={paperType}
@@ -1251,6 +1330,9 @@ export default function App() {
                 paperType={paperType}
                 printer={printer}
                 queue={printQueue}
+                onPrint={printCurrent}
+                canPrint={canPrint}
+                onPrintRotationChange={changePrintRotation}
                 onTestBackend={() => void testBackend()}
                 backendBusy={backendBusy}
                 onOpenBatch={() => setTab('data')}

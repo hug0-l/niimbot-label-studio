@@ -32,6 +32,29 @@ export function nextRotation(rotation: Rotation): Rotation {
   return ((rotation + 90) % 360) as Rotation;
 }
 
+/** Label width that ends up across the print head after `rotation` (mm). */
+export function acrossHeadMm(width: number, height: number, rotation: unknown): number {
+  return normalizeRotation(rotation) % 180 !== 0 ? height : width;
+}
+
+/**
+ * Keep a print rotation that still fits the model's printable width across the
+ * head. When a size change makes the current quarter turn too wide, try the
+ * next quarter turn clockwise (e.g. a landscape label whose rotation was 0
+ * becomes 90 so its short side faces the head); otherwise keep it as is.
+ */
+export function fitPrintRotation(
+  width: number,
+  height: number,
+  rotation: unknown,
+  maxWidthMm: number,
+): Rotation {
+  const current = normalizeRotation(rotation);
+  if (acrossHeadMm(width, height, current) <= maxWidthMm + 1e-9) return current;
+  const turned = nextRotation(current);
+  return acrossHeadMm(width, height, turned) <= maxWidthMm + 1e-9 ? turned : current;
+}
+
 /** Exact cosine/sine of a quarter turn (no floating point noise). */
 export function quarterTurn(rotation: Rotation): { cos: number; sin: number } {
   switch (rotation) {

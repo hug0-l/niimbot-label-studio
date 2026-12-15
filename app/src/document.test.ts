@@ -128,4 +128,23 @@ describe('document model', () => {
       parseDocument({ width_mm: 10, height_mm: 10, print_rotation: 'nope' }).print_rotation,
     ).toBeUndefined();
   });
+
+  it('round-trips element rotation and snaps arbitrary angles', () => {
+    const doc = parseDocument({
+      width_mm: 40,
+      height_mm: 12,
+      elements: [
+        { type: 'text', x_mm: 1, y_mm: 1, w_mm: 10, h_mm: 4, text: 'A', rotation: 90 },
+        { type: 'material', x_mm: 1, y_mm: 1, w_mm: 4, h_mm: 4, rotation: 450 },
+        { type: 'material', x_mm: 1, y_mm: 1, w_mm: 4, h_mm: 4, rotation: 0 },
+      ],
+    });
+    expect(doc.elements.map((el) => el.rotation)).toEqual([90, 90, undefined]);
+    const json = serializeDocument(doc);
+    expect(json.elements[0].rotation).toBe(90);
+    expect(json.elements[1].rotation).toBe(90);
+    expect(json.elements[2]).not.toHaveProperty('rotation');
+    const restored = parseDocument(JSON.parse(JSON.stringify(json)));
+    expect(restored.elements.map((el) => el.rotation ?? 0)).toEqual([90, 90, 0]);
+  });
 });

@@ -26,6 +26,11 @@ export interface BaseElement {
   y_mm: number;
   w_mm: number;
   h_mm: number;
+  /**
+   * Clockwise rotation around the box centre in quarter turns
+   * (0/90/180/270; absent means 0). Applied to canvas, export and print.
+   */
+  rotation?: PrintRotation;
 }
 
 export interface TextElement extends BaseElement {

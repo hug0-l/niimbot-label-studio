@@ -59,20 +59,26 @@ export function paperPreview(form: PaperForm): PaperPreview {
 export const PAPER_PRESET_HEIGHTS_MM = [22, 30, 40, 50, 75] as const;
 
 export interface PaperPreset {
+  /** Label length along x (physical editor orientation). */
   width_mm: number;
+  /** Printable width across the head (physical editor orientation). */
   height_mm: number;
 }
 
 /**
- * Presets for a model: the widest settable roll (widthSet end) at each common
- * roll height.
+ * Presets for a model in the physical label orientation: the canvas is
+ * landscape (length on x, printable width on y), so the user designs in the
+ * same orientation they hold the printed label. Each preset is the widest
+ * settable roll (widthSet end) at each common label length.
  */
 export function paperPresets(spec: DeviceSpec): PaperPreset[] {
-  const width_mm = effectiveMaxWidthMm(spec);
-  return PAPER_PRESET_HEIGHTS_MM.map((height_mm) => ({ width_mm, height_mm }));
+  const acrossMm = effectiveMaxWidthMm(spec);
+  return PAPER_PRESET_HEIGHTS_MM.map((lengthMm) => ({
+    width_mm: lengthMm,
+    height_mm: acrossMm,
+  }));
 }
 
-/** Whether a document size equals a preset (0.01 mm tolerance for rounding). */
 export function matchesPreset(
   size: { width_mm: number; height_mm: number },
   preset: PaperPreset,
@@ -85,5 +91,5 @@ export function matchesPreset(
 
 /** Whether the model can print a preset's length. */
 export function presetFitsModel(spec: DeviceSpec, preset: PaperPreset): boolean {
-  return preset.height_mm <= spec.maxPrintHeightMm;
+  return preset.width_mm <= spec.maxPrintHeightMm;
 }

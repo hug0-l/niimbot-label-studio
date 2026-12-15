@@ -267,7 +267,15 @@ function parseElement(raw: unknown): LabelElement | null {
   const y = Math.max(0, num(o.y_mm, 0));
   const w = Math.max(1, num(o.w_mm, 10));
   const h = Math.max(1, num(o.h_mm, 5));
-  const common = { id: newId(), x_mm: x, y_mm: y, w_mm: w, h_mm: h };
+  const rotation = quarterTurn(o.rotation);
+  const common = {
+    id: newId(),
+    x_mm: x,
+    y_mm: y,
+    w_mm: w,
+    h_mm: h,
+    ...(rotation ? { rotation } : {}),
+  };
   const fontSize = Math.max(0.5, num(o.font_size_mm, 2.5));
   const align: TextAlign = TEXT_ALIGNS.includes(o.align as TextAlign)
     ? (o.align as TextAlign)
@@ -418,12 +426,14 @@ export function serializeDocument(doc: LabelDocument): LabelDocumentJson {
     ...(doc.print_rotation ? { print_rotation: doc.print_rotation } : {}),
     values: { ...doc.values },
     elements: doc.elements.map((el) => {
+      const rotation = quarterTurn(el.rotation);
       const base = {
         type: el.type,
         x_mm: round2(el.x_mm),
         y_mm: round2(el.y_mm),
         w_mm: round2(el.w_mm),
         h_mm: round2(el.h_mm),
+        ...(rotation ? { rotation } : {}),
       };
       switch (el.type) {
         case 'text': {

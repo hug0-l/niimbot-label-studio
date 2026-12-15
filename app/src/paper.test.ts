@@ -17,28 +17,29 @@ const d11Pro = DEVICE_BY_ID['10039'];
 const b3 = DEVICE_BY_ID['1'];
 
 describe('paper helpers', () => {
-  it('offers presets at the widest settable roll and the common heights', () => {
+  it('offers presets at the widest settable roll and the common lengths', () => {
+    // Physical label orientation: length on x (canvas width), printable width on y.
     expect(paperPresets(d11Pro)).toEqual(
-      PAPER_PRESET_HEIGHTS_MM.map((height_mm) => ({ width_mm: 12, height_mm })),
+      PAPER_PRESET_HEIGHTS_MM.map((length_mm) => ({ width_mm: length_mm, height_mm: 12 })),
     );
     // Width follows widthSet end, not the printhead width.
-    expect(paperPresets(b3).map((preset) => preset.width_mm)).toEqual(
+    expect(paperPresets(b3).map((preset) => preset.height_mm)).toEqual(
       PAPER_PRESET_HEIGHTS_MM.map(() => 75),
     );
   });
 
   it('matches preset sizes with a small tolerance', () => {
-    const preset = { width_mm: 12, height_mm: 30 };
-    expect(matchesPreset({ width_mm: 12, height_mm: 30 }, preset)).toBe(true);
-    expect(matchesPreset({ width_mm: 12.005, height_mm: 29.995 }, preset)).toBe(true);
-    expect(matchesPreset({ width_mm: 12, height_mm: 22 }, preset)).toBe(false);
+    const preset = { width_mm: 30, height_mm: 12 };
+    expect(matchesPreset({ width_mm: 30, height_mm: 12 }, preset)).toBe(true);
+    expect(matchesPreset({ width_mm: 30.005, height_mm: 11.995 }, preset)).toBe(true);
+    expect(matchesPreset({ width_mm: 22, height_mm: 12 }, preset)).toBe(false);
   });
 
   it('knows which presets the model can print', () => {
     const c1 = DEVICE_BY_ID['10035']; // 50 mm maximum print length
     const presets = paperPresets(c1);
     expect(presets.filter((preset) => presetFitsModel(c1, preset))).toHaveLength(4);
-    expect(presetFitsModel(d11Pro, { width_mm: 12, height_mm: 75 })).toBe(true);
+    expect(presetFitsModel(d11Pro, { width_mm: 75, height_mm: 12 })).toBe(true);
   });
 
   it('sanitizes the paper form to gap by default', () => {

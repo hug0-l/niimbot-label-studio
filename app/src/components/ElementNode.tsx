@@ -11,6 +11,8 @@ import { useCodePreview } from '../hooks/useCodePreview';
 import { blankImageSrc, useHtmlImage } from '../hooks/useHtmlImage';
 import { snapClamp, snapRectToBounds } from '../snap';
 import type { RectMm } from '../snap';
+import { normalizeRotation } from '../rotation';
+import type { Rotation } from '../rotation';
 import { fitText, MIN_FIT_FONT_MM } from '../lib/fitText';
 import { measureTextWidth } from '../lib/measureText';
 import {
@@ -25,6 +27,8 @@ export interface ElementPatch {
   y_mm?: number;
   w_mm?: number;
   h_mm?: number;
+  /** Clockwise rotation around the box centre (0/90/180/270). */
+  rotation?: Rotation;
   text?: string;
   font_size_mm?: number;
   auto_font_size?: boolean;
@@ -123,9 +127,19 @@ export function ElementNode({
   const { t, lang } = useI18n();
   // During a transformer gesture the Konva node keeps its start width/height:
   // committing live document updates must not fight the node's scale.
-  const [frozenSize, setFrozenSize] = useState<{ w: number; h: number } | null>(null);
-  const w = (frozenSize?.w ?? element.w_mm) * BASE_PX_PER_MM;
-  const h = (frozenSize?.h ?? element.h_mm) * BASE_PX_PER_MM;
+  // During a transformer gesture the Konva node owns its live size and
+  // rotation: committing those updates every frame would fight the gesture,
+  // so the frozen values feed the props until the gesture ends.
+  const [gesture, setGesture] = useState<{
+    w: number;
+    h: number;
+    rotation: Rotation;
+  } | null>(null);
+  const wMm = gesture?.w ?? element.w_mm;
+  const hMm = gesture?.h ?? element.h_mm;
+  const w = wMm * BASE_PX_PER_MM;
+  const h = hMm * BASE_PX_PER_MM;
+  const rotation = gesture?.rotation ?? normalizeRotation(element.rotation);
   const snapping = snapGridMm > 0;
   const { schedule, cancel } = useRafPatch(onChange);
 
@@ -133,8 +147,9 @@ export function ElementNode({
   const quantize = (value: number, min: number, max = Number.POSITIVE_INFINITY): number =>
     snapping ? snapClamp(value, snapGridMm, min, max) : Math.max(min, round1(value));
 
-  // Live drag snapping: the node position is snapped in label space and
-  // clamped to the label, so every proxy-dragged node obeys the same grid.
+  // The node origin is the box centre (offset = half the box), so rotation
+  // turns the element in place and x/y stay the centre in label coordinates.
+  // Live drag snapping clamps that centre through the box top-left corner.
   const dragBoundFunc = snapping
     ? function (this: Konva.Node, pos: Konva.Vector2d): Konva.Vector2d {
         const parent = this.getParent();
@@ -142,30 +157,33 @@ export function ElementNode({
         const absolute = parent.getAbsoluteTransform();
         const local = absolute.copy().invert().point(pos);
         const x = snapClamp(
-          local.x / BASE_PX_PER_MM,
+          local.x / BASE_PX_PER_MM - element.w_mm / 2,
           snapGridMm,
           0,
           Math.max(0, labelWidthMm - element.w_mm),
         );
         const y = snapClamp(
-          local.y / BASE_PX_PER_MM,
+          local.y / BASE_PX_PER_MM - element.h_mm / 2,
           snapGridMm,
           0,
           Math.max(0, labelHeightMm - element.h_mm),
         );
-        return absolute.point({ x: x * BASE_PX_PER_MM, y: y * BASE_PX_PER_MM });
+        return absolute.point({
+          x: (x + element.w_mm / 2) * BASE_PX_PER_MM,
+          y: (y + element.h_mm / 2) * BASE_PX_PER_MM,
+        });
       }
     : undefined;
 
-  /** Current rect in mm, quantized exactly like the end handlers. */
+  /** Current box rect in mm (unrotated box), quantized like the end handlers. */
   const liveRect = (node: Konva.Node): RectMm => {
-    const xMm = node.x() / BASE_PX_PER_MM;
-    const yMm = node.y() / BASE_PX_PER_MM;
-    const wMm = (node.width() * node.scaleX()) / BASE_PX_PER_MM;
-    const hMm = (node.height() * node.scaleY()) / BASE_PX_PER_MM;
+    const wNow = (node.width() * node.scaleX()) / BASE_PX_PER_MM;
+    const hNow = (node.height() * node.scaleY()) / BASE_PX_PER_MM;
+    const xMm = node.x() / BASE_PX_PER_MM - wNow / 2;
+    const yMm = node.y() / BASE_PX_PER_MM - hNow / 2;
     if (snapping) {
       return snapRectToBounds(
-        { x: xMm, y: yMm, w: wMm, h: hMm },
+        { x: xMm, y: yMm, w: wNow, h: hNow },
         snapGridMm,
         { width: labelWidthMm, height: labelHeightMm },
       );
@@ -173,16 +191,32 @@ export function ElementNode({
     return {
       x: Math.max(0, round1(xMm)),
       y: Math.max(0, round1(yMm)),
-      w: Math.max(1, round1(wMm)),
-      h: Math.max(1, round1(hMm)),
+      w: Math.max(1, round1(wNow)),
+      h: Math.max(1, round1(hNow)),
     };
   };
+
+  const centerFromEvent = (node: Konva.Node) => ({
+    x_mm: quantize(
+      node.x() / BASE_PX_PER_MM - element.w_mm / 2,
+      0,
+      snapping ? Math.max(0, labelWidthMm - element.w_mm) : Number.POSITIVE_INFINITY,
+    ),
+    y_mm: quantize(
+      node.y() / BASE_PX_PER_MM - element.h_mm / 2,
+      0,
+      snapping ? Math.max(0, labelHeightMm - element.h_mm) : Number.POSITIVE_INFINITY,
+    ),
+  });
 
   const common = {
     id: element.id,
     name: 'label-element',
-    x: element.x_mm * BASE_PX_PER_MM,
-    y: element.y_mm * BASE_PX_PER_MM,
+    x: (element.x_mm + wMm / 2) * BASE_PX_PER_MM,
+    y: (element.y_mm + hMm / 2) * BASE_PX_PER_MM,
+    offsetX: w / 2,
+    offsetY: h / 2,
+    rotation,
     draggable: !locked,
     dragBoundFunc,
     onMouseDown: (e: Konva.KonvaEventObject<MouseEvent>) =>
@@ -193,58 +227,47 @@ export function ElementNode({
       onManipulate?.(element.id);
     },
     onDragMove: (e: Konva.KonvaEventObject<DragEvent>) => {
-      schedule(element.id, {
-        x_mm: quantize(
-          e.target.x() / BASE_PX_PER_MM,
-          0,
-          snapping ? Math.max(0, labelWidthMm - element.w_mm) : Number.POSITIVE_INFINITY,
-        ),
-        y_mm: quantize(
-          e.target.y() / BASE_PX_PER_MM,
-          0,
-          snapping ? Math.max(0, labelHeightMm - element.h_mm) : Number.POSITIVE_INFINITY,
-        ),
-      });
+      schedule(element.id, centerFromEvent(e.target));
     },
     onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
       cancel();
-      onChange(element.id, {
-        x_mm: quantize(
-          e.target.x() / BASE_PX_PER_MM,
-          0,
-          snapping ? Math.max(0, labelWidthMm - element.w_mm) : Number.POSITIVE_INFINITY,
-        ),
-        y_mm: quantize(
-          e.target.y() / BASE_PX_PER_MM,
-          0,
-          snapping ? Math.max(0, labelHeightMm - element.h_mm) : Number.POSITIVE_INFINITY,
-        ),
-      });
+      onChange(element.id, centerFromEvent(e.target));
       onManipulate?.(null);
     },
     onTransformStart: () => {
-      setFrozenSize({ w: element.w_mm, h: element.h_mm });
+      setGesture({
+        w: element.w_mm,
+        h: element.h_mm,
+        rotation: normalizeRotation(element.rotation),
+      });
       onSelect(element.id);
       onManipulate?.(element.id);
     },
     onTransform: (e: Konva.KonvaEventObject<Event>) => {
       const rect = liveRect(e.target);
-      schedule(element.id, { x_mm: rect.x, y_mm: rect.y, w_mm: rect.w, h_mm: rect.h });
+      schedule(element.id, {
+        x_mm: rect.x,
+        y_mm: rect.y,
+        w_mm: rect.w,
+        h_mm: rect.h,
+      });
     },
     onTransformEnd: (e: Konva.KonvaEventObject<Event>) => {
       const node = e.target;
       const rect = liveRect(node);
+      const finalRotation = normalizeRotation(node.rotation());
       node.scaleX(1);
       node.scaleY(1);
-      // Apply the committed geometry immediately; the props below match it,
-      // so there is no one-frame jump before React re-renders.
-      node.x(rect.x * BASE_PX_PER_MM);
-      node.y(rect.y * BASE_PX_PER_MM);
-      node.width(rect.w * BASE_PX_PER_MM);
-      node.height(rect.h * BASE_PX_PER_MM);
+      node.rotation(finalRotation);
+      setGesture(null);
       cancel();
-      setFrozenSize(null);
-      onChange(element.id, { x_mm: rect.x, y_mm: rect.y, w_mm: rect.w, h_mm: rect.h });
+      onChange(element.id, {
+        x_mm: rect.x,
+        y_mm: rect.y,
+        w_mm: rect.w,
+        h_mm: rect.h,
+        rotation: finalRotation,
+      });
       onManipulate?.(null);
     },
     onContextMenu: (e: Konva.KonvaEventObject<MouseEvent>) => {
@@ -521,6 +544,9 @@ function CodeOrImageNode({ element, values, common, w, h, t, lang }: InnerProps)
         <KonvaText
           x={Number(common.x)}
           y={Number(common.y)}
+          offsetX={Number(common.offsetX)}
+          offsetY={Number(common.offsetY)}
+          rotation={Number(common.rotation)}
           width={w}
           height={h}
           text={overlay}

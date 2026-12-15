@@ -7,6 +7,7 @@ import type { RollSnapshot } from '../lib/roll';
 import { effectiveMaxWidthMm, profileForModel } from '../printerProfile';
 import { printMetrics } from '../lib/printMetrics';
 import { normalizeRotation } from '../rotation';
+import type { Rotation } from '../rotation';
 import type { PaperForm } from '../paper';
 import { PrinterPanel } from './PrinterPanel';
 import { PrintQueuePanel } from './PrintQueuePanel';
@@ -20,6 +21,11 @@ interface Props {
   paperType: PaperForm;
   printer: PrinterController;
   queue: PrintQueueController;
+  /** Enqueue the current label for printing (disabled without a printer). */
+  onPrint: () => void;
+  canPrint: boolean;
+  /** Set the clockwise print turn (0/90/180/270) directly. */
+  onPrintRotationChange: (rotation: Rotation) => void;
   onTestBackend: () => void;
   backendBusy: boolean;
   /** Open the mail-merge / batch tab. */
@@ -40,6 +46,9 @@ export function PrintPanel({
   paperType,
   printer,
   queue,
+  onPrint,
+  canPrint,
+  onPrintRotationChange,
   onTestBackend,
   backendBusy,
   onOpenBatch,
@@ -56,9 +65,14 @@ export function PrintPanel({
         <h3>{t('printer.title')}</h3>
         <PrinterPanel printer={printer} />
         {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
-        <button type="button" className="btn" disabled={backendBusy} onClick={onTestBackend}>
-          {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
-        </button>
+        <div className="btn-row">
+          <button type="button" className="btn" disabled={!canPrint} onClick={onPrint}>
+            {t('print.printLabel')}
+          </button>
+          <button type="button" className="btn ghost" disabled={backendBusy} onClick={onTestBackend}>
+            {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
+          </button>
+        </div>
       </section>
 
       <PrintQueuePanel queue={queue} />
@@ -80,8 +94,27 @@ export function PrintPanel({
           </div>
           <div>
             <dt>{t('print.previewRotation')}</dt>
-            <dd>{`${normalizeRotation(doc.print_rotation)}°`}</dd>
+            <dd>
+              <span
+                className="rotation-chips"
+                role="group"
+                aria-label={t('print.previewRotation')}
+              >
+                {([0, 90, 180, 270] as Rotation[]).map((deg) => (
+                  <button
+                    key={deg}
+                    type="button"
+                    className="small-btn"
+                    aria-pressed={normalizeRotation(doc.print_rotation) === deg}
+                    onClick={() => onPrintRotationChange(deg)}
+                  >
+                    {`${deg}°`}
+                  </button>
+                ))}
+              </span>
+            </dd>
           </div>
+          <p className="hint">{t('print.rotationHint', { width: metrics.widthDots })}</p>
           <div>
             <dt>{t('print.previewDots')}</dt>
             <dd>

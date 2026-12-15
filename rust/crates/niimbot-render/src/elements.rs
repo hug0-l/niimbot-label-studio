@@ -70,6 +70,7 @@ fn draw_text_like(
         y_mm,
         w_mm,
         h_mm,
+        rotation: 0,
         text: text.to_string(),
         font_size_mm,
         auto_font_size: false,

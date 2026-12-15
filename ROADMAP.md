@@ -28,6 +28,10 @@ Updated: 2026-12-15
   remembered, heartbeat keep-alive, disconnect detection, auto-reconnect with
   backoff, visible link state, sequential print queue with retry/cancel and
   persistence (`app/src/lib/deviceName.ts`, `app/src/lib/printQueue.ts`)
+- Toolbar Print button (prints the current label through the queue), element
+  rotation (0/90/180/270 around the centre on canvas, export and print),
+  landscape physical-orientation paper presets, automatic print-rotation fit
+  on size changes, direct print-rotation buttons in the Print tab
 
 ## Queued
 
