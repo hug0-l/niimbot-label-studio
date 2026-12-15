@@ -43,6 +43,20 @@ printhead-limited axis, not width.
 The PNG export must stay byte-identical: every guide lives in the overlay
 layer, which the export path already hides.
 
+## Fonts and Chinese text
+
+- A text element's `font_family` is accepted by the document schema (it no
+  longer triggers an `unknown field` error).
+- Desktop font selection stores the actual `font_path` for any local font
+  (system or imported), and the Rust renderer reads that font file directly, so
+  the printed face matches the canvas selection.
+- Without `font_path`, common family names are mapped to installed font files
+  (Arial, Segoe UI, Microsoft JhengHei/YaHei, Noto Sans TC, PingFang, ...).
+- Characters missing from the primary font fall back per character to a
+  CJK-capable system font (`msjh.ttc` / `msyh.ttc` / `mingliu.ttc` / `simsun.ttc`
+  on Windows, PingFang/Songti on macOS, Noto CJK/WQY on Linux; override with
+  `NIIMBOT_RENDER_CJK_FONT`), so Chinese text prints even with the default font.
+
 ## Status
 
 Fixed:
@@ -64,8 +78,9 @@ Fixed:
   `40 × 12 mm`). Any size change that leaves the print rotation unable to fit
   the head auto-turns it a quarter clockwise (`fitPrintRotation` in
   `rotation.ts`), and `applyModelDefaults` uses the model's `printDirection`
-  instead of a hardcoded 90. The Print tab exposes the print rotation directly
-  (0/90/180/270 buttons) with the raster width in dots.
+  instead of a hardcoded 90. The Print tab shows the effective automatic
+  orientation; the manual 0/90/180/270 override is under the collapsed
+  "Advanced: print orientation" section.
 - Element rotation: elements carry an optional clockwise `rotation`
   (0/90/180/270) around their box centre. The canvas Transformer has a rotate
   handle snapped to quarter turns; the properties panel has 0/90/180/270
