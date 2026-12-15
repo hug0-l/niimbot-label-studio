@@ -270,7 +270,12 @@ def main() -> None:
                     break
                 data = st.data
                 print("  status:", hexs(data))
-                if len(data) >= 4 and data[2] == 100 and data[3] == 100:
+                # Completion needs the completed-page counter, not just the
+                # percentages: right after PageEnd the printer still reports
+                # its idle state (page 0, print 100, feed 100) before the page
+                # starts, and PrintEnd at that moment aborts the job.
+                page = (data[0] << 8) | data[1] if len(data) >= 2 else 0
+                if len(data) >= 4 and page >= 1 and data[2] == 100 and data[3] == 100:
                     break
                 time.sleep(0.5)
             resp = link.request(PRINT_END, b"\x01")

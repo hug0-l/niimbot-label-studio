@@ -26,12 +26,17 @@ pub struct MockPrinter {
     pub page_rows: u16,
     /// Page width from SetPageSize.
     pub page_cols: u16,
+    /// Page copies from SetPageSize (completed pages reported by PRINT_STATUS).
+    pub page_copies: u16,
     /// Whether a print job is in progress.
     pub printing: bool,
     /// Whether PrintStart has been seen.
     pub print_started: bool,
     /// Whether PageEnd has been seen for the current job.
     pub page_ended: bool,
+    /// PrintStatus polls served since the last PageEnd (hardware first
+    /// reports its idle state, then the completed page).
+    pub status_polls: u8,
     /// Received bitmap rows, keyed by row index.
     pub rows: BTreeMap<u16, Vec<u8>>,
     /// Received grayscale rows (decoded 4-bit levels), keyed by row index.
@@ -62,9 +67,11 @@ impl MockPrinter {
             connected: false,
             page_rows: 0,
             page_cols: width,
+            page_copies: 1,
             printing: false,
             print_started: false,
             page_ended: false,
+            status_polls: 0,
             rows: BTreeMap::new(),
             gray_rows: BTreeMap::new(),
             log: Vec::new(),
@@ -130,6 +137,7 @@ impl MockPrinter {
                 self.print_started = true;
                 self.printing = true;
                 self.page_ended = false;
+                self.status_polls = 0;
                 self.rows.clear();
                 vec![Frame::new(opcodes::PRINT_START_RESP, [0x01])]
             }
@@ -140,6 +148,9 @@ impl MockPrinter {
                 }
                 if data.len() >= 4 {
                     self.page_cols = u16::from_be_bytes([data[2], data[3]]);
+                }
+                if data.len() >= 6 {
+                    self.page_copies = u16::from_be_bytes([data[4], data[5]]).max(1);
                 }
                 vec![Frame::new(opcodes::SET_PAGE_SIZE_RESP, [0x01])]
             }
@@ -173,6 +184,7 @@ impl MockPrinter {
             }
             opcodes::PAGE_END => {
                 self.page_ended = true;
+                self.status_polls = 0;
                 vec![Frame::new(opcodes::PAGE_END_RESP, [0x01])]
             }
             opcodes::PRINT_END => {
@@ -186,6 +198,15 @@ impl MockPrinter {
                 // PageEnd. Outside a job it answers like hardware does.
                 if self.print_started && !self.page_ended {
                     Vec::new()
+                } else if self.page_ended {
+                    // Hardware still reports its idle state (page 0, 100 %,
+                    // 100 %) on the first poll after PageEnd; only a later
+                    // poll shows the completed page.
+                    self.status_polls = self.status_polls.saturating_add(1);
+                    let page = u16::from(self.status_polls.saturating_sub(1)).min(self.page_copies);
+                    let mut data = page.to_be_bytes().to_vec();
+                    data.extend_from_slice(&[100, 100]);
+                    vec![Frame::new(opcodes::PRINT_STATUS_RESP, data)]
                 } else {
                     vec![Frame::new(opcodes::PRINT_STATUS_RESP, [0, 0, 100, 100])]
                 }

@@ -122,6 +122,10 @@ async fn print_job_sends_the_verified_sequence_in_order() {
         .chain(
             [
                 "cmd=0xe3 len=1",
+                // First poll returns the printer's idle state (page 0,
+                // 100 %/100 %); only the second reports the completed page,
+                // and PrintEnd must wait for it.
+                "cmd=0xa3 len=1",
                 "cmd=0xa3 len=1",
                 "cmd=0xf3 len=1",
                 "cmd=0xdc len=1",
@@ -153,8 +157,7 @@ async fn print_gray_job_releases_the_printer_like_the_bitmap_path() {
         .await
         .unwrap();
 
-    // Same tail as the bitmap job: without Heartbeat + PrinterFree the next
-    // job prints nothing on the D11 Pro.
+    // Same tail as the bitmap job: Heartbeat then the GetPrinterFree query.
     let log = session.transport().printer().log.clone();
     assert!(
         log.windows(2)

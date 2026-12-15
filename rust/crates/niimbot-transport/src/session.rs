@@ -132,6 +132,37 @@ pub struct PrintStatus {
     pub error_code: u8,
 }
 
+impl PrintStatus {
+    /// Parse a `0xB3` payload.
+    ///
+    /// The D11 Pro reports 8 bytes: page:u16, print %, feed %, then two
+    /// telemetry bytes and two reserved bytes. The 10-byte form is used by
+    /// other models and carries an error code at offset 6 (NiimBlueLib skips
+    /// the two bytes after the percentages, then reads the error); bytes 4..5
+    /// of the 8-byte form are telemetry (temperature/voltage), not an error.
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() < 4 {
+            return None;
+        }
+        Some(Self {
+            page: u16::from_be_bytes([data[0], data[1]]),
+            print_percent: data[2],
+            feed_percent: data[3],
+            error_code: if data.len() == 10 { data[6] } else { 0 },
+        })
+    }
+
+    /// True once `pages` pages have finished printing and feeding.
+    ///
+    /// `page` is the completed-page counter (NiimBlueLib finishes on
+    /// `status.page === pagesToPrint`). The idle state reported right after
+    /// PageEnd has `page = 0` with both percentages at 100, so the
+    /// percentages alone would end the job before the page starts.
+    pub fn is_page_complete(&self, pages: u16) -> bool {
+        self.page >= pages.max(1) && self.print_percent == 100 && self.feed_percent == 100
+    }
+}
+
 /// Options for [`PrinterSession::print_job`].
 ///
 /// The defaults are the sequence verified on the D11 Pro (protocol v5):
@@ -151,14 +182,16 @@ pub struct PrintOptions {
     pub page_color: u8,
     /// Speed byte for PrintStart.
     pub speed: u8,
-    /// Poll PrintStatus after PageEnd until the printer reports 100%.
+    /// Poll PrintStatus after PageEnd until the printer reports the completed
+    /// page (`page >= copies` and print/feed at 100 %).
     pub poll_status: bool,
     /// Print density (SetDensity). Default 3.
     pub density: u8,
     /// Label type (SetLabelType). Default 1.
     pub label_type: u8,
-    /// Delay after each bitmap row (the printer packet interval). Default 50 ms:
-    /// faster pacing produced blank labels on the D11 Pro.
+    /// Delay after each bitmap row. Default zero: the D11 Pro printed
+    /// correctly over classic SPP with no pacing at all. BLE links may need a
+    /// small delay if they cannot keep up.
     pub row_delay: Duration,
     /// Cutter / send-all fields of the 13-byte SetPageSize variant.
     pub page_size_extras: PageSizeExtras,
@@ -176,7 +209,7 @@ impl Default for PrintOptions {
             poll_status: true,
             density: 3,
             label_type: 1,
-            row_delay: Duration::from_millis(50),
+            row_delay: Duration::ZERO,
             page_size_extras: PageSizeExtras::default(),
         }
     }
@@ -451,19 +484,12 @@ impl<T: Transport> PrinterSession<T> {
     pub async fn print_status(&mut self) -> Result<PrintStatus, SessionError> {
         let response = self.request(opcodes::PRINT_STATUS, &[0x01]).await?;
         let data = &response.data;
-        if data.len() < 4 {
-            return Err(SessionError::ShortPayload {
-                cmd: opcodes::PRINT_STATUS_RESP,
-                expected: 4,
-                got: data.len(),
-            });
-        }
-        Ok(PrintStatus {
-            page: u16::from_be_bytes([data[0], data[1]]),
-            print_percent: data[2],
-            feed_percent: data[3],
-            error_code: data.get(4).copied().unwrap_or(0),
-        })
+        let status = PrintStatus::parse(data).ok_or(SessionError::ShortPayload {
+            cmd: opcodes::PRINT_STATUS_RESP,
+            expected: 4,
+            got: data.len(),
+        })?;
+        Ok(status)
     }
 
     /// Query the printer capabilities (`0xAF`), returning the TLV payload.
@@ -632,8 +658,8 @@ impl<T: Transport> PrinterSession<T> {
     ///
     /// Sequence: SetLabelType -> SetDensity -> PrintStart (9-byte) ->
     /// one-way PrintStatus -> SetPageSize (13-byte) -> rows (`0x85`, split
-    /// counters, paced) -> PageEnd -> PrintStatus polled until 100 %/100 % ->
-    /// PrintEnd -> one-way Heartbeat.
+    /// counters, paced) -> PageEnd -> PrintStatus polled until the completed
+    /// page (`page >= copies`, 100 %/100 %) -> PrintEnd -> one-way Heartbeat.
     pub async fn print_job(
         &mut self,
         rows: &[Vec<u8>],
@@ -733,13 +759,19 @@ impl<T: Transport> PrinterSession<T> {
             .await?;
         expect_ok(&response, opcodes::PAGE_END)?;
 
-        // 7. Poll PrintStatus until print and feed both report 100 %.
+        // 7. Poll PrintStatus until the printer reports the completed page:
+        //    `page` must have reached the copy count, and print and feed must
+        //    both be 100 %. Percentages alone are not enough: right after
+        //    PageEnd the printer still answers with its idle state
+        //    (`page = 0, print = 100, feed = 100`) before the page starts, and
+        //    sending PrintEnd on that answer silently aborts the job.
         if options.poll_status {
+            let pages = options.copies.max(1);
             let mut complete = false;
             let mut last_error = 0;
             for poll in 0..=self.config.max_polls {
                 let status = self.print_status().await?;
-                if status.print_percent == 100 && status.feed_percent == 100 {
+                if status.is_page_complete(pages) {
                     complete = true;
                     break;
                 }
@@ -788,11 +820,12 @@ impl<T: Transport> PrinterSession<T> {
         self.close_job().await
     }
 
-    /// Heartbeat and PrinterFree.
+    /// Heartbeat and GetPrinterFree (`0xc3`).
     ///
-    /// `PrinterFree` is required before the next job: without it the printer
-    /// advances the paper but prints nothing. Best effort, because some models
-    /// do not answer `0xc4`.
+    /// `0xc3` is only a "is the printer free?" query, not a release command,
+    /// and plain consecutive jobs print fine without it. It is sent as a
+    /// best-effort query because the lab sequence included it; failures are
+    /// ignored (some models do not answer `0xc4`).
     async fn close_job(&mut self) -> Result<(), SessionError> {
         self.send(opcodes::HEARTBEAT, &[0x01]).await?;
         let _ = self
@@ -1006,10 +1039,43 @@ mod tests {
         assert_eq!(options.page_color, 0);
         assert_eq!(options.speed, 0);
         assert_eq!(options.copies, 1);
-        assert_eq!(options.row_delay, Duration::from_millis(50));
+        assert_eq!(options.row_delay, Duration::ZERO);
         assert_eq!(options.print_start_variant, 9);
         assert_eq!(options.page_size_variant, 13);
         assert_eq!(options.count_mode, CountMode::Split);
+    }
+
+    #[test]
+    fn print_status_parse_uses_the_completed_page_and_real_error_offset() {
+        // Real D11 Pro status: 8 bytes. Idle right after PageEnd.
+        let idle = PrintStatus::parse(&[0x00, 0x00, 100, 100, 0x15, 0x17, 0x00, 0x00]).unwrap();
+        assert_eq!(idle, PrintStatus {
+            page: 0,
+            print_percent: 100,
+            feed_percent: 100,
+            error_code: 0,
+        });
+        assert!(!idle.is_page_complete(1), "idle state must not end the job");
+
+        // Completed page: page counter reached 1, telemetry bytes are not errors.
+        let done = PrintStatus::parse(&[0x00, 0x01, 100, 100, 0x15, 0x16, 0x00, 0x00]).unwrap();
+        assert_eq!(done.error_code, 0);
+        assert!(done.is_page_complete(1));
+        assert!(!done.is_page_complete(2), "one of two copies is not done");
+
+        // Mid-print: page still 0 even while percentages climb.
+        let busy = PrintStatus::parse(&[0x00, 0x00, 0x64, 0x41, 0x15, 0x16, 0x00, 0x01]).unwrap();
+        assert!(!busy.is_page_complete(1));
+
+        // 10-byte form: error code lives at offset 6.
+        let error = PrintStatus::parse(&[0, 0, 50, 0, 0x11, 0x22, 0x17, 0, 0, 0]).unwrap();
+        assert_eq!(error.error_code, 0x17);
+        assert!(!error.is_page_complete(1));
+
+        // Two copies completed.
+        let two = PrintStatus::parse(&[0x00, 0x02, 100, 100, 0x15, 0x16, 0x00, 0x00]).unwrap();
+        assert!(two.is_page_complete(2));
+        assert!(PrintStatus::parse(&[0, 1, 100]).is_none());
     }
 
     #[tokio::test]

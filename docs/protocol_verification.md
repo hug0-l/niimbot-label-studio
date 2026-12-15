@@ -10,14 +10,16 @@ Reference: NiimBlueLib `packet_parser.ts` (MIT) + live printer responses.
 | Framing `55 55 cmd len data bcc AA AA` | XOR bcc | every exchange | confirmed |
 | Connect 0xc1 -> 0xc2 | result 0x03 = ConnectedV3 | `c2 03` from the printer | confirmed |
 | Protocol version | `data[11]*100 + data[12]` -> 302 = v5 | status response | confirmed |
-| PrintStatus 0xb3 | page u16, print %, feed %; error only when length 10 | `00 01 64 64 ...` | confirmed |
+| PrintStatus 0xb3 | 8-byte form on D11 Pro: page u16, print %, feed %, telemetry u16, 00 00; no error byte. Error only in the 10-byte form at offset 6. Completion requires `page >= pages` plus 100 %/100 % | `00 01 64 64 15 16 00 00`; idle `00 00 64 64 15 17 00 00` right after PageEnd | confirmed |
 | RFID 0x1a -> 0x1b | uuid8, vstring barcode, vstring serial, allPaper u16, usedPaper u16, type u8, optional capacity/uuid2 | `08152233`, `PC0IB17312001558`, 186/3/1 | confirmed |
 | PrinterInfo model id | 2 bytes big-endian = 0x0213 = 531 (D11 Pro) | `48 02 13` | confirmed |
 | PrinterInfo version | `data[1]/100 + data[0]` = 4.27 | `49 04 1b` | confirmed |
 | Battery | `<=4` means level*25 | `4a 04` = 100 % | confirmed |
 | Serial | ASCII when >= 8 bytes | `IB27010469` | confirmed |
 | Capabilities TLV | 0x04 dpi=300, 0x0a printhead=144, 0x0b max height=2400, 0x20 gray buffer=1459 | `bf` response | confirmed |
-| Print flow | 9-byte PrintStart, one-way PrintStatus, 13-byte PageSize, 0x85 rows, PageEnd, status poll, PrintEnd, heartbeat, PrinterFree | printed labels | confirmed |
+| Print flow | 9-byte PrintStart, one-way PrintStatus, 13-byte PageSize, 0x85 rows, PageEnd, status poll until `page >= copies` + 100/100, PrintEnd, heartbeat; optional `0xc3` query | printed labels, 4 consecutive jobs in one connection | confirmed |
+| Row pacing | none needed over SPP 115200 | 144 x 160 label printed at 50 ms, 10 ms and 0 ms per row | confirmed |
+| `0xc3` GetPrinterFree | harmless query, not a release command | consecutive jobs printed without it (`--no-free`) | confirmed |
 
 ## Corrected
 

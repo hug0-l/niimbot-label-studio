@@ -132,11 +132,18 @@ cargo run -p niimbot-transport --features serial --example serial_status -- COM1
 | `print_job(rows, width, options)` | Full print sequence |
 | `drain_events()` | Unsolicited frames (page index, errors, late replies) |
 
-`print_job` sends PrintStart -> PageStart -> SetPageSize -> rows -> PageEnd ->
-PrintEnd. Consecutive blank rows are collapsed into `0x84` runs, other rows are
-`0x85`. PrintEnd is polled until the printer reports completion (`0xF4`
-payload `0x01`), checking `0xB3` error codes between polls up to
-`SessionConfig::max_polls`.
+`print_job` (mono bitmap) sends SetLabelType -> SetDensity -> PrintStart ->
+one-way PrintStatus -> SetPageSize -> `0x85` rows (no pacing by default; the
+D11 Pro printed at 0 ms over SPP) -> PageEnd -> PrintStatus polled until
+`status.page >= copies` with print and feed at 100 % -> PrintEnd -> Heartbeat ->
+optional GetPrinterFree (`0xc3`) query. The page counter is required: right
+after PageEnd the printer reports its idle state (`page 0, 100 %, 100 %`), and
+ending the job on that answer aborts the page.
+
+`print_gray_job` sends PrintStart -> PageStart -> SetPageSize -> `0x8d` rows
+(blank runs collapsed to `0x84`) -> PageEnd -> PrintEnd polled until the printer
+reports completion (`0xF4` payload `0x01`), checking `0xB3` error codes (10-byte
+status form) between polls up to `SessionConfig::max_polls`.
 
 Retries apply to idempotent requests (connect, status, heartbeat, PrintEnd
 polls). PrintStart/PageStart/SetPageSize/PageEnd are sent once - a blind retry
