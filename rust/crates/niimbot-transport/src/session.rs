@@ -784,11 +784,17 @@ impl<T: Transport> PrinterSession<T> {
             return Err(SessionError::PrintNotFinished);
         }
 
-        // One-way heartbeat closes the job.
+        // One-way heartbeat and PrinterFree release the printer.
+        self.close_job().await
+    }
+
+    /// Heartbeat and PrinterFree.
+    ///
+    /// `PrinterFree` is required before the next job: without it the printer
+    /// advances the paper but prints nothing. Best effort, because some models
+    /// do not answer `0xc4`.
+    async fn close_job(&mut self) -> Result<(), SessionError> {
         self.send(opcodes::HEARTBEAT, &[0x01]).await?;
-        // PrinterFree is required before the next job, otherwise the printer
-        // advances the paper but prints nothing. Best effort: some models do
-        // not answer 0xc4.
         let _ = self
             .request_frame(
                 Frame::new(opcodes::PRINTER_FREE, vec![0x01]),
@@ -903,12 +909,13 @@ impl<T: Transport> PrinterSession<T> {
         expect_ok(&response, opcodes::SET_PAGE_SIZE)
     }
 
-    /// PageEnd and the PrintEnd polling loop.
+    /// PageEnd and the PrintEnd polling loop, then the job tail that releases
+    /// the printer.
     async fn end_page(&mut self, options: &PrintOptions) -> Result<(), SessionError> {
         // PageEnd.
         let response = self
             .request_frame(
-                Frame::new(opcodes::PAGE_END, Vec::new()),
+                Frame::new(opcodes::PAGE_END, vec![0x01]),
                 &[opcodes::PAGE_END_RESP],
                 false,
             )
@@ -916,17 +923,19 @@ impl<T: Transport> PrinterSession<T> {
         expect_ok(&response, opcodes::PAGE_END)?;
 
         // PrintEnd, polled while the printer is still feeding.
+        let mut finished = false;
         for poll in 0..=self.config.max_polls {
             let response = self
                 .request_frame(
-                    Frame::new(opcodes::PRINT_END, Vec::new()),
+                    Frame::new(opcodes::PRINT_END, vec![0x01]),
                     &[opcodes::PRINT_END_RESP],
                     true,
                 )
                 .await?;
             // 0x01 = finished, 0x00 = still printing.
             if response.data.first().copied().unwrap_or(0x01) == 0x01 {
-                return Ok(());
+                finished = true;
+                break;
             }
             if options.poll_status {
                 let status = self.print_status().await?;
@@ -938,7 +947,12 @@ impl<T: Transport> PrinterSession<T> {
                 tokio::time::sleep(self.config.poll_interval).await;
             }
         }
-        Err(SessionError::PrintNotFinished)
+        if !finished {
+            return Err(SessionError::PrintNotFinished);
+        }
+        // The grayscale path must release the printer too, otherwise the next
+        // job prints nothing.
+        self.close_job().await
     }
 }
 
@@ -992,7 +1006,7 @@ mod tests {
         assert_eq!(options.page_color, 0);
         assert_eq!(options.speed, 0);
         assert_eq!(options.copies, 1);
-        assert_eq!(options.row_delay, Duration::from_millis(10));
+        assert_eq!(options.row_delay, Duration::from_millis(50));
         assert_eq!(options.print_start_variant, 9);
         assert_eq!(options.page_size_variant, 13);
         assert_eq!(options.count_mode, CountMode::Split);

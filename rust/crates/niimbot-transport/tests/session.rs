@@ -141,6 +141,30 @@ async fn print_job_sends_the_verified_sequence_in_order() {
 }
 
 #[tokio::test]
+async fn print_gray_job_releases_the_printer_like_the_bitmap_path() {
+    let transport = MockTransport::new(MockPrinter::with_config(144, 500, 244));
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    session.connect().await.unwrap();
+    session.transport_mut().printer_mut().log.clear();
+
+    let levels = vec![15u8; 8 * 8];
+    session
+        .print_gray_job(&levels, 8, &PrintOptions::default())
+        .await
+        .unwrap();
+
+    // Same tail as the bitmap job: without Heartbeat + PrinterFree the next
+    // job prints nothing on the D11 Pro.
+    let log = session.transport().printer().log.clone();
+    assert!(
+        log.windows(2)
+            .any(|pair| pair == ["cmd=0xf3 len=1", "cmd=0xdc len=1"]),
+        "gray job log: {log:?}"
+    );
+    assert_eq!(log.last().map(String::as_str), Some("cmd=0xc3 len=1"));
+}
+
+#[tokio::test]
 async fn print_job_pads_odd_widths_to_whole_columns() {
     // 142-dot rows are 18 bytes; SetPageSize gets 144 columns.
     let transport = MockTransport::new(MockPrinter::with_config(144, 500, 244));
