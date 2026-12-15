@@ -134,10 +134,10 @@ def parse_status(data: bytes) -> dict:
     """Best-effort fields; the layout varies by model."""
     out: dict = {"raw": hexs(data)}
     if len(data) >= 8:
-        out["cache"] = (data[0] << 8) | data[1]
-        out["packet_size"] = (data[2] << 8) | data[3]
-        out["port_field"] = (data[4] << 8) | data[5]
-        out["max_send_size"] = (data[6] << 8) | data[7]
+        out["unverified_cache"] = (data[0] << 8) | data[1]
+        out["unverified_packet_size"] = (data[2] << 8) | data[3]
+        out["unverified_port_field"] = (data[4] << 8) | data[5]
+        out["unverified_max_send_size"] = (data[6] << 8) | data[7]
     if len(data) >= 13:
         n = data[11] * 100 + data[12]
         out["protocol_version_raw"] = n

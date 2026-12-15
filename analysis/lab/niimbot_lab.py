@@ -697,10 +697,10 @@ class Printer:
         d = f.data
         out = {"raw": hexs(d)}
         if len(d) >= 10:
-            out["single_color_max_cache"] = (d[0] << 8) | d[1]
-            out["single_packet_size"] = (d[2] << 8) | d[3]
-            out["packet_interval"] = d[4]
-            out["max_send_size"] = (d[6] << 8) | d[7]
+            out["unverified_cache"] = (d[0] << 8) | d[1]
+            out["unverified_packet_size"] = (d[2] << 8) | d[3]
+            out["unverified_packet_interval"] = d[4]
+            out["unverified_max_send_size"] = (d[6] << 8) | d[7]
         if len(d) >= 13:
             n = d[11] * 100 + d[12]
             pv = 3 if 204 <= n < 300 else 4 if 300 <= n < 302 else 5 if n >= 302 else 0
@@ -969,8 +969,8 @@ async def open_session(p: Printer, mtu: int) -> dict:
     """Connect + read printer status. Returns the parsed status."""
     print("connect:", hexs((await p.connect_printer()).data))
     st = p.parse_status(await p.status())
-    if "max_send_size" in st:
-        p.mtu = max(20, min(mtu, st["max_send_size"]))
+    if "unverified_max_send_size" in st:
+        p.mtu = max(20, min(mtu, st["unverified_max_send_size"]))
         print("mtu:", p.mtu, "protocol_version:", st.get("protocol_version"))
     return st
 
