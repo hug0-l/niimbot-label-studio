@@ -76,6 +76,7 @@ fn draw_text_like(
         auto_font_size: false,
         align,
         font_path: None,
+        font_family: None,
     };
     text::draw_text_str(canvas, fonts, index, &element, text, dpi)
 }

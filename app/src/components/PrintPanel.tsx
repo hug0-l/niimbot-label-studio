@@ -66,7 +66,7 @@ export function PrintPanel({
         <PrinterPanel printer={printer} />
         {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
         <div className="btn-row">
-          <button type="button" className="btn" disabled={!canPrint} onClick={onPrint}>
+          <button type="button" className="btn primary" disabled={!canPrint} onClick={onPrint}>
             {t('print.printLabel')}
           </button>
           <button type="button" className="btn ghost" disabled={backendBusy} onClick={onTestBackend}>
@@ -94,27 +94,8 @@ export function PrintPanel({
           </div>
           <div>
             <dt>{t('print.previewRotation')}</dt>
-            <dd>
-              <span
-                className="rotation-chips"
-                role="group"
-                aria-label={t('print.previewRotation')}
-              >
-                {([0, 90, 180, 270] as Rotation[]).map((deg) => (
-                  <button
-                    key={deg}
-                    type="button"
-                    className="small-btn"
-                    aria-pressed={normalizeRotation(doc.print_rotation) === deg}
-                    onClick={() => onPrintRotationChange(deg)}
-                  >
-                    {`${deg}°`}
-                  </button>
-                ))}
-              </span>
-            </dd>
+            <dd>{t('print.rotationAuto', { degrees: normalizeRotation(doc.print_rotation) })}</dd>
           </div>
-          <p className="hint">{t('print.rotationHint', { width: metrics.widthDots })}</p>
           <div>
             <dt>{t('print.previewDots')}</dt>
             <dd>
@@ -145,6 +126,27 @@ export function PrintPanel({
           </div>
         )}
         <p className="hint">{t('print.previewHint')}</p>
+        <details className="advanced-print">
+          <summary>{t('print.advancedRotation')}</summary>
+          <span
+            className="rotation-chips"
+            role="group"
+            aria-label={t('print.previewRotation')}
+          >
+            {([0, 90, 180, 270] as Rotation[]).map((deg) => (
+              <button
+                key={deg}
+                type="button"
+                className="small-btn"
+                aria-pressed={normalizeRotation(doc.print_rotation) === deg}
+                onClick={() => onPrintRotationChange(deg)}
+              >
+                {`${deg}°`}
+              </button>
+            ))}
+          </span>
+          <p className="hint">{t('print.rotationHint')}</p>
+        </details>
       </section>
 
       <section className="section">

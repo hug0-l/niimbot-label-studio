@@ -197,11 +197,7 @@ export function LabelSettings({
           </button>
         </div>
         <p className="hint">
-          {t('label.orientationHint', {
-            width: doc.width_mm,
-            height: doc.height_mm,
-            rotation,
-          })}
+          {t('label.orientationHint', { width: doc.width_mm, height: doc.height_mm })}
         </p>
         <div className="paper-chips" role="group" aria-label={t('paper.presetsAria')}>
           {presets.map((preset) => {
@@ -233,6 +229,7 @@ export function LabelSettings({
             {t('paper.custom')}
           </button>
         </div>
+        <p className="hint">{t('paper.sizeHint')}</p>
         {showCustom && (
           <div className="grid-2">
             <NumberInput

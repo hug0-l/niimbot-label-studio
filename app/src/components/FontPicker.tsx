@@ -73,9 +73,10 @@ export function FontPicker({ family, path, onChange }: Props) {
     }
     setCustomMode(false);
     const local = localFonts.find((font) => font.family === next);
-    // User fonts are not installed system-wide: keep the file path so the
-    // printer renderer can resolve them from the saved document.
-    onChange({ font_family: next, font_path: local?.source === 'user' ? local.path : '' });
+    // Keep the file path for every local font (system or imported): the
+    // printer renderer reads the font file directly, so it prints the same
+    // face the canvas shows.
+    onChange({ font_family: next, font_path: local?.path ?? '' });
   };
 
   const importFromDialog = async () => {

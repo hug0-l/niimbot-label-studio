@@ -154,6 +154,10 @@ pub struct TextElement {
     /// Explicit TrueType/OpenType font file. When absent a system font is used.
     #[serde(default)]
     pub font_path: Option<PathBuf>,
+    /// Editor font family name (e.g. "Microsoft JhengHei"). A hint for font
+    /// discovery when `font_path` is absent; `font_path` selects the exact face.
+    #[serde(default)]
+    pub font_family: Option<String>,
 }
 
 /// QR error-correction level.

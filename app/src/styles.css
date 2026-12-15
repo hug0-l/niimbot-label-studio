@@ -605,6 +605,18 @@ input[type="number"] {
   cursor: not-allowed;
 }
 
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
 .btn.ghost {
   background: transparent;
 }
@@ -994,6 +1006,22 @@ button.printer-chip:hover {
 .rotation-field > .label {
   color: var(--muted);
   font-size: 11px;
+}
+
+.advanced-print {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.advanced-print summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.advanced-print .rotation-chips {
+  display: flex;
+  margin-top: 8px;
 }
 
 /* ---------------------------------------------------------- print queue */

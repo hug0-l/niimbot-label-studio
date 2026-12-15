@@ -2,8 +2,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use fontdue::{Font, FontSettings};
+use fontdue::{Font, FontSettings, LineMetrics, Metrics};
 
 use crate::document::{resolve_placeholders, TextAlign, TextElement};
 use crate::error::RenderError;
@@ -12,6 +13,8 @@ use crate::raster::Canvas;
 
 /// Environment variable that overrides font discovery.
 pub const FONT_ENV: &str = "NIIMBOT_RENDER_FONT";
+/// Environment variable that overrides the CJK fallback font.
+pub const CJK_FONT_ENV: &str = "NIIMBOT_RENDER_CJK_FONT";
 
 /// Candidate system font paths, in preference order.
 fn font_candidates() -> Vec<PathBuf> {
@@ -54,6 +57,61 @@ fn font_candidates() -> Vec<PathBuf> {
     out
 }
 
+/// CJK-capable fallback fonts, used for characters the primary font lacks
+/// (e.g. Chinese text rendered with Arial). `fontdue` parses face 0 of a TTC.
+fn cjk_font_candidates() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(path) = std::env::var_os(CJK_FONT_ENV) {
+        out.push(PathBuf::from(path));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+        let fonts = PathBuf::from(windir).join("Fonts");
+        for name in [
+            "msjh.ttc",     // Microsoft JhengHei (Traditional Chinese)
+            "msyh.ttc",     // Microsoft YaHei (Simplified Chinese)
+            "mingliu.ttc",  // MingLiU
+            "simsun.ttc",   // SimSun
+            "msjhbd.ttc",   // Microsoft JhengHei Bold
+        ] {
+            out.push(fonts.join(name));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for path in [
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+            "/System/Library/Fonts/Supplemental/Songti.ttc",
+            "/Library/Fonts/Arial Unicode.ttf",
+        ] {
+            out.push(PathBuf::from(path));
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        for path in [
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+            "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        ] {
+            out.push(PathBuf::from(path));
+        }
+    }
+    out
+}
+
+fn discover_cjk_font() -> Option<PathBuf> {
+    cjk_font_candidates()
+        .into_iter()
+        .find(|path| path.is_file())
+}
+
 /// Lazily discovered system font.
 fn discover_system_font() -> Option<PathBuf> {
     let candidates = font_candidates();
@@ -67,9 +125,11 @@ fn discover_system_font() -> Option<PathBuf> {
 
 /// Cached font faces for one render pass.
 pub(crate) struct FontCache {
-    fonts: HashMap<PathBuf, Font>,
+    fonts: HashMap<PathBuf, Rc<Font>>,
     system: Option<PathBuf>,
     discovery_done: bool,
+    cjk: Option<PathBuf>,
+    cjk_done: bool,
 }
 
 impl FontCache {
@@ -78,6 +138,8 @@ impl FontCache {
             fonts: HashMap::new(),
             system: None,
             discovery_done: false,
+            cjk: None,
+            cjk_done: false,
         }
     }
 
@@ -89,36 +151,190 @@ impl FontCache {
         self.system.clone()
     }
 
-    fn load(&mut self, path: &Path) -> Result<&Font, RenderError> {
-        if !self.fonts.contains_key(path) {
-            let bytes = std::fs::read(path).map_err(|e| {
-                RenderError::Font(format!("cannot read font {}: {e}", path.display()))
-            })?;
-            let font =
-                Font::from_bytes(bytes.as_slice(), FontSettings::default()).map_err(|e| {
-                    RenderError::Font(format!("cannot parse font {}: {e}", path.display()))
-                })?;
-            self.fonts.insert(path.to_path_buf(), font);
+    fn cjk_path(&mut self) -> Option<PathBuf> {
+        if !self.cjk_done {
+            self.cjk = discover_cjk_font();
+            self.cjk_done = true;
         }
-        Ok(self.fonts.get(path).expect("font was just inserted"))
+        self.cjk.clone()
     }
 
-    /// Font for an element: explicit `font_path`, else the system font.
-    fn font_for(&mut self, requested: Option<&Path>) -> Result<&Font, RenderError> {
-        match requested {
-            Some(path) => self.load(path),
-            None => match self.system_font() {
-                Some(path) => self.load(&path),
-                None => {
+    fn load(&mut self, path: &Path) -> Result<Rc<Font>, RenderError> {
+        if let Some(font) = self.fonts.get(path) {
+            return Ok(Rc::clone(font));
+        }
+        let bytes = std::fs::read(path)
+            .map_err(|e| RenderError::Font(format!("cannot read font {}: {e}", path.display())))?;
+        let font = Font::from_bytes(bytes.as_slice(), FontSettings::default())
+            .map_err(|e| RenderError::Font(format!("cannot parse font {}: {e}", path.display())))?;
+        let font = Rc::new(font);
+        self.fonts.insert(path.to_path_buf(), Rc::clone(&font));
+        Ok(font)
+    }
+
+    /// Map common editor font family names to installed font files, so a
+    /// family chosen without an explicit `font_path` still selects that face.
+    fn family_font_candidates(family: &str) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let key = family.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return out;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+            let fonts = PathBuf::from(windir).join("Fonts");
+            let names: &[&str] = match key.as_str() {
+                "arial" => &["arial.ttf"],
+                "segoe ui" => &["segoeui.ttf"],
+                "microsoft jhenghei" => &["msjh.ttc", "msjhbd.ttc"],
+                "microsoft yahei" => &["msyh.ttc"],
+                "noto sans tc" => &["NotoSansTC-Regular.ttf", "NotoSansTC-VF.ttf"],
+                "tahoma" => &["tahoma.ttf"],
+                "calibri" => &["calibri.ttf"],
+                "times new roman" => &["times.ttf"],
+                "courier new" => &["cour.ttf"],
+                "mingliu" => &["mingliu.ttc"],
+                "simsun" => &["simsun.ttc"],
+                _ => &[],
+            };
+            for name in names {
+                out.push(fonts.join(name));
+            }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let names: &[&str] = match key.as_str() {
+                "arial" => &[
+                    "/System/Library/Fonts/Supplemental/Arial.ttf",
+                    "/Library/Fonts/Arial.ttf",
+                ],
+                "pingfang tc" | "pingfang sc" => &["/System/Library/Fonts/PingFang.ttc"],
+                "helvetica" => &["/System/Library/Fonts/Helvetica.ttc"],
+                "noto sans tc" => &["/Library/Fonts/NotoSansTC-Regular.ttf"],
+                _ => &[],
+            };
+            out.extend(names.iter().map(PathBuf::from));
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let names: &[&str] = match key.as_str() {
+                "noto sans tc" | "noto sans" => &[
+                    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                ],
+                "dejavu sans" => &[
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                ],
+                "liberation sans" => &[
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                ],
+                _ => &[],
+            };
+            out.extend(names.iter().map(PathBuf::from));
+        }
+        out
+    }
+
+    fn discover_family_font(family: &str) -> Option<PathBuf> {
+        Self::family_font_candidates(family)
+            .into_iter()
+            .find(|path| path.is_file())
+    }
+
+    /// Primary font plus, when the text needs glyphs the primary font lacks
+    /// (CJK, symbols), a CJK-capable fallback face.
+    fn font_set(
+        &mut self,
+        requested: Option<&Path>,
+        family: Option<&str>,
+        text: &str,
+    ) -> Result<FontSet, RenderError> {
+        let path = match requested {
+            Some(path) => path.to_path_buf(),
+            None => family
+                .and_then(Self::discover_family_font)
+                .or_else(|| self.system_font())
+                .ok_or_else(|| {
                     let searched = font_candidates()
                         .iter()
                         .map(|p| p.display().to_string())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    Err(RenderError::NoFont { searched })
-                }
-            },
+                    RenderError::NoFont { searched }
+                })?,
+        };
+        let primary = self.load(&path)?;
+        let missing = text
+            .chars()
+            .any(|ch| !ch.is_control() && !ch.is_whitespace() && !primary.has_glyph(ch));
+        let fallback = if missing {
+            match self.cjk_path() {
+                Some(cjk_path) if cjk_path != path => self.load(&cjk_path).ok(),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        Ok(FontSet { primary, fallback })
+    }
+}
+
+/// Per-character font dispatch: the primary face when it has the glyph,
+/// otherwise the CJK fallback face.
+pub struct FontSet {
+    primary: Rc<Font>,
+    fallback: Option<Rc<Font>>,
+}
+
+impl FontSet {
+    fn for_char(&self, ch: char) -> &Font {
+        if self.primary.has_glyph(ch) {
+            return &self.primary;
         }
+        if let Some(fallback) = &self.fallback {
+            if fallback.has_glyph(ch) {
+                return fallback;
+            }
+        }
+        &self.primary
+    }
+}
+
+/// Metrics and rasterization for either a single [`Font`] or a [`FontSet`].
+pub trait GlyphFont {
+    fn metrics(&self, ch: char, px: f32) -> Metrics;
+    fn rasterize(&self, ch: char, px: f32) -> (Metrics, Vec<u8>);
+    fn horizontal_line_metrics(&self, px: f32) -> Option<LineMetrics>;
+}
+
+impl GlyphFont for Font {
+    fn metrics(&self, ch: char, px: f32) -> Metrics {
+        Font::metrics(self, ch, px)
+    }
+
+    fn rasterize(&self, ch: char, px: f32) -> (Metrics, Vec<u8>) {
+        Font::rasterize(self, ch, px)
+    }
+
+    fn horizontal_line_metrics(&self, px: f32) -> Option<LineMetrics> {
+        Font::horizontal_line_metrics(self, px)
+    }
+}
+
+impl GlyphFont for FontSet {
+    fn metrics(&self, ch: char, px: f32) -> Metrics {
+        self.for_char(ch).metrics(ch, px)
+    }
+
+    fn rasterize(&self, ch: char, px: f32) -> (Metrics, Vec<u8>) {
+        self.for_char(ch).rasterize(ch, px)
+    }
+
+    fn horizontal_line_metrics(&self, px: f32) -> Option<LineMetrics> {
+        self.primary.horizontal_line_metrics(px)
     }
 }
 
@@ -149,7 +365,7 @@ pub const FIT_LINE_HEIGHT: f32 = 1.15;
 const FIT_ITERATIONS: usize = 24;
 
 /// Advance width of one line at `size_px`.
-fn line_width(font: &Font, line: &str, size_px: f32) -> f32 {
+fn line_width<F: GlyphFont + ?Sized>(font: &F, line: &str, size_px: f32) -> f32 {
     line.chars()
         .map(|ch| font.metrics(ch, size_px).advance_width)
         .sum()
@@ -157,7 +373,12 @@ fn line_width(font: &Font, line: &str, size_px: f32) -> f32 {
 
 /// Greedy word wrap: break at spaces, then by character for overlong words.
 /// Explicit `\n` paragraphs are always kept.
-pub fn wrap_text(font: &Font, text: &str, max_width: f32, size_px: f32) -> Vec<String> {
+pub fn wrap_text<F: GlyphFont + ?Sized>(
+    font: &F,
+    text: &str,
+    max_width: f32,
+    size_px: f32,
+) -> Vec<String> {
     let mut out = Vec::new();
     for paragraph in text.split('\n') {
         if paragraph.is_empty() {
@@ -210,7 +431,13 @@ pub fn wrap_text(font: &Font, text: &str, max_width: f32, size_px: f32) -> Vec<S
 /// and `max_size`, so the minimum is always respected; a non-positive box
 /// keeps `max_size`. The algorithm (greedy wrap + binary search) is shared
 /// with the editor's `fitText`.
-pub fn fit_font_size(text: &str, box_w_px: f32, box_h_px: f32, max_size: f32, font: &Font) -> u32 {
+pub fn fit_font_size<F: GlyphFont + ?Sized>(
+    text: &str,
+    box_w_px: f32,
+    box_h_px: f32,
+    max_size: f32,
+    font: &F,
+) -> u32 {
     let max_size = max_size.max(MIN_FIT_SIZE_PX);
     let keep_max = || max_size.floor().max(MIN_FIT_SIZE_PX) as u32;
     if text.is_empty()
@@ -247,13 +474,13 @@ pub fn fit_font_size(text: &str, box_w_px: f32, box_h_px: f32, max_size: f32, fo
 
 /// Fitting as the editor does it: [`fit_font_size`], but never below the
 /// editor's 0.8 mm minimum (unless the configured size is already smaller).
-fn fit_editor_size(
+fn fit_editor_size<F: GlyphFont + ?Sized>(
     text: &str,
     box_w_px: f32,
     box_h_px: f32,
     max_size: f32,
     dpi: u32,
-    font: &Font,
+    font: &F,
 ) -> u32 {
     let min_px = (mm_to_px(MIN_FIT_FONT_MM as f64, dpi) as f32).min(max_size);
     (fit_font_size(text, box_w_px, box_h_px, max_size, font) as f32)
@@ -294,17 +521,21 @@ pub(crate) fn draw_text_str(
 
     let rect = Rect::new(element.x_mm, element.y_mm, element.w_mm, element.h_mm, dpi);
 
-    let font = fonts.font_for(element.font_path.as_deref())?;
+    let font = fonts.font_set(
+        element.font_path.as_deref(),
+        element.font_family.as_deref(),
+        text,
+    )?;
     // Fit inside the box when enabled, then wrap with the same greedy
     // algorithm as the editor preview.
     let auto = element.auto_font_size && rect.w > 0 && rect.h > 0;
     let size_px = if auto {
-        fit_editor_size(text, rect.w as f32, rect.h as f32, requested_px, dpi, font) as f32
+        fit_editor_size(text, rect.w as f32, rect.h as f32, requested_px, dpi, &font) as f32
     } else {
         requested_px
     };
     let lines: Vec<String> = if auto {
-        wrap_text(font, text, rect.w as f32, size_px)
+        wrap_text(&font, text, rect.w as f32, size_px)
     } else {
         text.split('\n')
             .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
@@ -324,7 +555,7 @@ pub(crate) fn draw_text_str(
         if line.is_empty() {
             continue;
         }
-        let width = line_width(font, line, size_px);
+        let width = line_width(&font, line, size_px);
         let offset = match element.align {
             TextAlign::Left => 0.0,
             TextAlign::Center => (rect.w as f32 - width) / 2.0,
@@ -463,5 +694,62 @@ mod tests {
         }
         assert_eq!(outside, 0, "auto-fitted text spills out of the box");
         assert!(inside > 0, "auto-fitted text draws nothing");
+    }
+
+    #[test]
+    fn cjk_characters_fall_back_to_a_cjk_font() {
+        if discover_cjk_font().is_none() {
+            eprintln!("skipping CJK fallback test: no CJK system font installed");
+            return;
+        }
+        let mut cache = FontCache::new();
+        let text = "購買日 2026-12-14";
+        let set = cache.font_set(None, None, text).unwrap();
+        let primary_path = discover_system_font().expect("system font");
+        let primary = cache.load(&primary_path).unwrap();
+        if !primary.has_glyph('購') {
+            assert!(
+                set.fallback.is_some(),
+                "system font lacks CJK glyphs, so a CJK fallback face is required"
+            );
+        }
+        let mut canvas = Canvas::new(300, 80);
+        let element = TextElement {
+            x_mm: 0.0,
+            y_mm: 0.0,
+            w_mm: 20.0,
+            h_mm: 5.0,
+            rotation: 0,
+            text: text.to_string(),
+            font_size_mm: 2.6,
+            auto_font_size: false,
+            align: TextAlign::Left,
+            font_path: None,
+            font_family: None,
+        };
+        draw_text_str(&mut canvas, &mut cache, 0, &element, text, 300).unwrap();
+        let dark = canvas.luma().iter().filter(|&&v| v < 128).count();
+        assert!(dark > 100, "CJK text drew only {dark} dark dots");
+    }
+
+    #[test]
+    fn parses_font_family_and_renders_chinese_from_document_json() {
+        let json = r#"{
+            "version": 1, "width_mm": 30, "height_mm": 12, "dpi": 300,
+            "values": {"product": "無線吸塵器"},
+            "elements": [{
+                "type": "text", "x_mm": 1, "y_mm": 0.8, "w_mm": 20, "h_mm": 3,
+                "text": "{product}", "font_size_mm": 2.6, "align": "left",
+                "font_family": "Microsoft JhengHei"
+            }]
+        }"#;
+        let doc = crate::Document::from_json_str(json).expect("font_family is accepted");
+        let rendered = crate::render(&doc).unwrap();
+        let dark: usize = rendered
+            .rows
+            .iter()
+            .map(|row| row.iter().map(|b| b.count_ones() as usize).sum::<usize>())
+            .sum();
+        assert!(dark > 100, "Chinese label drew only {dark} dark dots");
     }
 }
