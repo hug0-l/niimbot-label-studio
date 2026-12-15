@@ -752,7 +752,8 @@ def count_segment(pixels: bytes, mode: str) -> bytes:
     if mode == "zero":
         return b"\x00\x00\x00"
     if mode == "total":
-        return bytes([0, total & 0xFF, (total >> 8) & 0xFF])
+        # The wiki's row example (19 dots -> 13 00 00) shows little-endian.
+        return bytes([total & 0xFF, (total >> 8) & 0xFF, (total >> 16) & 0xFF])
     # split: three equal chunks, each count capped at 255
     n = max(1, len(pixels) // 3)
     chunks = [pixels[:n], pixels[n:2 * n], pixels[2 * n:]]
@@ -768,19 +769,32 @@ def row_payload(row_idx: int, pixels: bytes, repeat: int, count_mode: str) -> by
 # commands
 # ---------------------------------------------------------------------------
 
+def _rssi(device) -> int | None:
+    """RSSI lives on advertisement_data in newer bleak releases."""
+    for source in (getattr(device, "advertisement_data", None), device):
+        value = getattr(source, "rssi", None) if source is not None else None
+        if value is not None:
+            return value
+    return None
+
+
 async def cmd_scan(args) -> None:
     print(f"scanning {args.timeout:.0f}s ...")
     devices = await BleakScanner.discover(timeout=args.timeout)
-    for d in sorted(devices, key=lambda x: x.rssi or -999, reverse=True):
+    for d in sorted(devices, key=lambda x: _rssi(x) or -999, reverse=True):
         name = d.name or ""
         hint = ""
         if any(k in name.upper() for k in ("NIIMBOT", "NIIM", "D11", "B1", "B21", "D110")):
             hint = "  <-- printer?"
-        print(f"{d.address}  rssi={d.rssi:>4}  name={name!r}{hint}")
+        rssi = _rssi(d)
+        print(f"{d.address}  rssi={rssi if rssi is not None else '?':>4}  name={name!r}{hint}")
 
 
 async def with_printer(args, fn) -> None:
-    async with BleakClient(args.address, timeout=20) as client:
+    # Windows needs a bonded device before the CCCD write (start_notify) works;
+    # on Android the system bonds automatically. `pair` is a no-op if bonded.
+    kwargs = {"pair": True} if sys.platform == "win32" else {}
+    async with BleakClient(args.address, timeout=20, **kwargs) as client:
         p = Printer(client, mtu=args.mtu, verbose=not args.quiet)
         await p.open()
         await fn(p)
