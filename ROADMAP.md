@@ -82,8 +82,7 @@ Updated: 2026-12-14
   label length from page size, and no hardware for end-to-end validation yet
   (mock transport tests only).
 
-### 6. UI polish: context menu + motion
-- Canvas right-click context menu: duplicate, delete, copy/paste, bring to
+### 6. UI polish: context menu + motion- Canvas right-click context menu: duplicate, delete, copy/paste, bring to
   front / send to back, lock, hide; on empty canvas: paste, select all.
   Keyboard-accessible (Shift+F10 or the context-menu key), closes on Escape or
   outside click.
@@ -99,6 +98,15 @@ Updated: 2026-12-14
 - Reorganise the right panel: Label (design geometry/paper/model), Print
   (density/speed/copies/mode/half cut/test page/preview), Device (connection,
   RFID, calibration, usage, firmware - the existing modal).
+
+### 8. Connection lifecycle and comms (app)
+- Discovery: on startup list serial ports and remembered BLE devices; remember
+  the last used link (BLE or COM port).
+- Connect wizard: BLE scan vs classic serial, with clear status and errors.
+- Comms health: heartbeat keep-alive, disconnect detection, auto-reconnect with
+  backoff, and visible link state in the UI.
+- Print queue: per-job status (queued / printing / done / failed), retry and
+  cancel; survives a printer sleep or reboot.
 
 ## Cloud policy
 
