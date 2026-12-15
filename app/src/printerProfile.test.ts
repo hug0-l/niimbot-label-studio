@@ -8,6 +8,7 @@ import {
   applyModelDefaults,
   effectiveMaxWidthMm,
   modelDisplayName,
+  printableWidthMm,
   profileForModel,
   sanitizeModelId,
   sortedDevices,
@@ -107,6 +108,15 @@ describe('printer profile', () => {
         params: { width: 8, min: 12, max: 12 },
       },
     ]);
+  });
+
+  it('reports the printable width of the model', () => {
+    // D11 Pro: 12 mm printable width on a wider printhead.
+    expect(printableWidthMm(d11Pro)).toBe(12);
+    expect(printableWidthMm({ ...d11Pro, widthSet: [10, 14] })).toBe(14);
+    expect(printableWidthMm({ ...d11Pro, widthSet: [0, 0] })).toBe(15);
+    // The settable width is the printable width.
+    expect(effectiveMaxWidthMm(d11Pro)).toBe(printableWidthMm(d11Pro));
   });
 
   it('falls back to the printhead width when widthSet is unset', () => {

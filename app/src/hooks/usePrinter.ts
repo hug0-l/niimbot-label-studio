@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import type { PrinterDevice, PrinterInfo } from '../lib/tauri';
 import {
   connectPrinter,
+  connectSerialPrinter,
   disconnectPrinter,
   isTauri,
+  listSerialPorts,
   printerStatus,
   scanPrinters,
 } from '../lib/tauri';
@@ -22,8 +24,15 @@ export interface PrinterController {
   connecting: string | null;
   disconnecting: boolean;
   notice: PrinterNotice | null;
+  /** Serial ports reported by the backend. */
+  ports: string[];
+  portsLoading: boolean;
+  /** Port currently being connected, if any. */
+  serialConnecting: string | null;
   scan: () => Promise<void>;
   connect: (address: string) => Promise<void>;
+  connectSerial: (port: string) => Promise<void>;
+  refreshPorts: () => Promise<void>;
   disconnect: () => Promise<void>;
 }
 
@@ -31,7 +40,7 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** BLE printer connection state shared by the toolbar chip and the Printer panel. */
+/** Printer connection state (BLE or serial) shared by the toolbar chip and the Printer panel. */
 export function usePrinter(): PrinterController {
   const desktop = isTauri();
   const [devices, setDevices] = useState<PrinterDevice[]>([]);
@@ -40,6 +49,9 @@ export function usePrinter(): PrinterController {
   const [connecting, setConnecting] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const [notice, setNotice] = useState<PrinterNotice | null>(null);
+  const [ports, setPorts] = useState<string[]>([]);
+  const [portsLoading, setPortsLoading] = useState(false);
+  const [serialConnecting, setSerialConnecting] = useState<string | null>(null);
 
   useEffect(() => {
     if (!desktop) return;
@@ -51,6 +63,15 @@ export function usePrinter(): PrinterController {
       })
       .catch(() => {
         // Keep the "not connected" state; explicit actions surface errors.
+      });
+    // Ports can change while the app runs (pairing a printer creates a COM port);
+    // load once here, the panel offers a Refresh button for later changes.
+    listSerialPorts()
+      .then((found) => {
+        if (!cancelled) setPorts(found);
+      })
+      .catch(() => {
+        // Same as above: the Refresh button reports real failures.
       });
     return () => {
       cancelled = true;
@@ -89,6 +110,38 @@ export function usePrinter(): PrinterController {
     }
   }, [desktop]);
 
+  const connectSerial = useCallback(async (port: string) => {
+    if (!desktop) {
+      setNotice({ key: 'printer.desktopOnly' });
+      return;
+    }
+    setSerialConnecting(port);
+    setNotice(null);
+    try {
+      setConnected(await connectSerialPrinter(port));
+    } catch (err) {
+      setNotice({ key: 'printer.serialConnectFailed', detail: errorText(err) });
+    } finally {
+      setSerialConnecting(null);
+    }
+  }, [desktop]);
+
+  const refreshPorts = useCallback(async () => {
+    if (!desktop) {
+      setNotice({ key: 'printer.desktopOnly' });
+      return;
+    }
+    setPortsLoading(true);
+    setNotice(null);
+    try {
+      setPorts(await listSerialPorts());
+    } catch (err) {
+      setNotice({ key: 'printer.portsFailed', detail: errorText(err) });
+    } finally {
+      setPortsLoading(false);
+    }
+  }, [desktop]);
+
   const disconnect = useCallback(async () => {
     if (!desktop) {
       setNotice({ key: 'printer.desktopOnly' });
@@ -114,8 +167,13 @@ export function usePrinter(): PrinterController {
     connecting,
     disconnecting,
     notice,
+    ports,
+    portsLoading,
+    serialConnecting,
     scan,
     connect,
+    connectSerial,
+    refreshPorts,
     disconnect,
   };
 }

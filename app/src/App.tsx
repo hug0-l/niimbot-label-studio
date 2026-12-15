@@ -45,9 +45,18 @@ import {
   serializeSnapSettings,
 } from './snap';
 import type { SnapSettings } from './snap';
+import {
+  SAFE_AREA_STORAGE_KEY,
+  SAFE_MARGIN_MM,
+  SAFE_MARGIN_STORAGE_KEY,
+  parseSafeAreaEnabled,
+  parseSafeMarginMm,
+  serializeSafeAreaEnabled,
+} from './safeArea';
 import { resolveValues } from './lib/expression';
 import {
   applyModelDefaults,
+  printableWidthMm,
   profileForModel,
   readModelId,
   sanitizeModelId,
@@ -121,6 +130,32 @@ function writeSnap(settings: SnapSettings): void {
     localStorage.setItem(SNAP_STORAGE_KEY, serializeSnapSettings(settings));
   } catch {
     // Snapping is best-effort; storage may be unavailable in private mode.
+  }
+}
+
+/** Read the persisted safe-area toggle (default on). */
+function readSafeArea(): boolean {
+  try {
+    return parseSafeAreaEnabled(localStorage.getItem(SAFE_AREA_STORAGE_KEY));
+  } catch {
+    return true;
+  }
+}
+
+function writeSafeArea(enabled: boolean): void {
+  try {
+    localStorage.setItem(SAFE_AREA_STORAGE_KEY, serializeSafeAreaEnabled(enabled));
+  } catch {
+    // The design guide is best-effort; storage may be unavailable.
+  }
+}
+
+/** Read the persisted safe margin in mm (default 0.5). */
+function readSafeMargin(): number {
+  try {
+    return parseSafeMarginMm(localStorage.getItem(SAFE_MARGIN_STORAGE_KEY));
+  } catch {
+    return SAFE_MARGIN_MM;
   }
 }
 
@@ -214,6 +249,9 @@ export default function App() {
   const [actualSize, setActualSize] = useState(false);
   const [calibration, setCalibration] = useState(readCalibration);
   const [snap, setSnap] = useState<SnapSettings>(readSnap);
+  // Safe-area design guides: printable-width strip and safe-margin rectangle.
+  const [safeArea, setSafeArea] = useState(readSafeArea);
+  const [safeMarginMm] = useState(readSafeMargin);
   const [projectMeta, setProjectMeta] = useState<ProjectMeta>(newProjectMeta);
   const [toast, setToast] = useState<Toast | null>(null);
   // True while the toast plays its exit animation, just before removal.
@@ -444,6 +482,11 @@ export default function App() {
   const updateSnap = useCallback((next: SnapSettings) => {
     setSnap(next);
     writeSnap(next);
+  }, []);
+
+  const updateSafeArea = useCallback((enabled: boolean) => {
+    setSafeArea(enabled);
+    writeSafeArea(enabled);
   }, []);
 
   /** Select a printer model; remembered across sessions in localStorage. */
@@ -1034,6 +1077,10 @@ export default function App() {
           actualSize={actualSize}
           calibration={calibration}
           paperType={paperType}
+          printableWidthMm={printableWidthMm(model.spec)}
+          safeArea={safeArea}
+          safeMarginMm={safeMarginMm}
+          onSafeAreaChange={updateSafeArea}
           snap={snap}
           onSnapChange={updateSnap}
           onZoomChange={setZoom}

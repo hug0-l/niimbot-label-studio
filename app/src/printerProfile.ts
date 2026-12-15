@@ -45,9 +45,18 @@ export function modelDisplayName(spec: DeviceSpec): string {
   return name || `Model ${spec.id}`;
 }
 
-/** Widest settable label width: widthSet[1], or the printhead width when unset. */
-export function effectiveMaxWidthMm(spec: DeviceSpec): number {
+/**
+ * Widest printable label width in mm: widthSet[1], or the printhead width
+ * when the catalog has no settable range. The label paper may be wider than
+ * this (e.g. 14 mm paper on a 12 mm head); only this strip can be printed.
+ */
+export function printableWidthMm(spec: DeviceSpec): number {
   return spec.widthSet[1] > 0 ? spec.widthSet[1] : spec.maxPrintWidthMm;
+}
+
+/** Widest settable label width: the printable width of the model. */
+export function effectiveMaxWidthMm(spec: DeviceSpec): number {
+  return printableWidthMm(spec);
 }
 
 /** Settable width range in mm. */

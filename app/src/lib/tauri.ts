@@ -72,13 +72,18 @@ export interface PrinterDevice {
   rssi: number | null;
 }
 
-/** Snapshot returned by `connect_printer` / `printer_status` (Rust `PrinterStatus`). */
+/** Which physical link the printer session runs over. */
+export type PrinterLink = 'ble' | 'serial';
+
+/** Snapshot returned by `connect_printer` / `connect_serial` / `printer_status`
+ * (Rust `PrinterStatus`). */
 export interface PrinterInfo {
   address: string;
   name: string | null;
   protocol_version: number | null;
   max_send_size: number | null;
   message: string;
+  link: PrinterLink | null;
 }
 
 function normalizeDevice(raw: unknown): PrinterDevice | null {
@@ -107,6 +112,7 @@ function normalizePrinter(raw: unknown): PrinterInfo | null {
     protocol_version: Number.isFinite(protocol) ? protocol : null,
     max_send_size: Number.isFinite(maxSend) ? maxSend : null,
     message: String(o.message ?? ''),
+    link: o.link === 'ble' || o.link === 'serial' ? o.link : null,
   };
 }
 
@@ -124,6 +130,21 @@ export async function connectPrinter(address: string): Promise<PrinterInfo> {
   const raw = await invokeCommand<unknown>('connect_printer', { address });
   const info = normalizePrinter(raw);
   if (!info) throw new Error('Unexpected response from connect_printer');
+  return info;
+}
+
+/** Serial ports on this machine (COM11, /dev/tty.*, ...). */
+export async function listSerialPorts(): Promise<string[]> {
+  const raw = await invokeCommand<unknown>('list_serial_ports');
+  if (!Array.isArray(raw)) return [];
+  return raw.map((port) => String(port ?? '')).filter((port) => port.length > 0);
+}
+
+/** Connect, handshake and read the printer limits over a serial port. */
+export async function connectSerialPrinter(port: string): Promise<PrinterInfo> {
+  const raw = await invokeCommand<unknown>('connect_serial', { port });
+  const info = normalizePrinter(raw);
+  if (!info) throw new Error('Unexpected response from connect_serial');
   return info;
 }
 

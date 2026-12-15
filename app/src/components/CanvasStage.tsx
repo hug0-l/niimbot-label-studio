@@ -17,6 +17,7 @@ import type { EditorStateMap } from '../editorState';
 import { useT } from '../i18n';
 import { paperPreview } from '../paper';
 import type { PaperForm } from '../paper';
+import { safeMarginRect } from '../safeArea';
 import { SNAP_GRID_OPTIONS_MM, snapRectToBounds } from '../snap';
 import type { SnapSettings } from '../snap';
 import { nextRotation, quarterTurn } from '../rotation';
@@ -43,6 +44,13 @@ interface Props {
   calibration: number;
   /** Paper form of the loaded roll; drives the editor-only preview decoration. */
   paperType: PaperForm;
+  /** Widest printable width of the selected model, in mm. */
+  printableWidthMm: number;
+  /** Show the printable-area and safe-margin guides (preview only). */
+  safeArea: boolean;
+  /** Margin between the label edge and the safe area, in mm. */
+  safeMarginMm: number;
+  onSafeAreaChange: (enabled: boolean) => void;
   snap: SnapSettings;
   onSnapChange: (snap: SnapSettings) => void;
   onZoomChange: (zoom: number) => void;
@@ -85,6 +93,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
     actualSize,
     calibration,
     paperType,
+    printableWidthMm,
+    safeArea,
+    safeMarginMm,
+    onSafeAreaChange,
     snap,
     onSnapChange,
     onZoomChange,
@@ -148,6 +160,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const labelH = doc.height_mm * pxPerMm;
   const ox = (size.w - labelW) / 2;
   const oy = (size.h - labelH) / 2;
+  // Safe-area guides (preview only): the margin rectangle inside the label
+  // and the strip beyond the print head when the paper is wider than it.
+  const safeMargin = safeArea
+    ? safeMarginRect(doc.width_mm, doc.height_mm, safeMarginMm)
+    : null;
+  const overflowMm = Math.max(0, doc.width_mm - printableWidthMm);
 
   // View rotation turns the whole label view around its centre. The paper,
   // grid and element layers share the same transform, so what you see stays
@@ -458,6 +476,58 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         </Layer>
 
         <Layer ref={overlayLayerRef}>
+          {/* Safe-area guides: editor-only, the overlay layer is hidden on export. */}
+          {safeArea && (
+            <Group {...viewTransform} listening={false}>
+              {safeMargin && (
+                <Rect
+                  x={ox + safeMargin.x * pxPerMm}
+                  y={oy + safeMargin.y * pxPerMm}
+                  width={safeMargin.w * pxPerMm}
+                  height={safeMargin.h * pxPerMm}
+                  stroke="rgba(255, 197, 61, 0.55)"
+                  strokeWidth={1}
+                  dash={[4, 4]}
+                  listening={false}
+                />
+              )}
+              {overflowMm > 0.001 && (
+                <>
+                  <Rect
+                    x={ox + printableWidthMm * pxPerMm}
+                    y={oy}
+                    width={overflowMm * pxPerMm}
+                    height={labelH}
+                    fill="rgba(239, 68, 68, 0.16)"
+                    listening={false}
+                  />
+                  <Line
+                    points={[
+                      ox + printableWidthMm * pxPerMm,
+                      oy,
+                      ox + printableWidthMm * pxPerMm,
+                      oy + labelH,
+                    ]}
+                    stroke="rgba(248, 113, 113, 0.85)"
+                    strokeWidth={1}
+                    dash={[4, 3]}
+                    listening={false}
+                  />
+                  <Text
+                    x={ox}
+                    y={oy - 36}
+                    width={labelW}
+                    align="right"
+                    text={t('canvas.notPrintable')}
+                    fontSize={10}
+                    fontFamily="system-ui, sans-serif"
+                    fill="#f87171"
+                    listening={false}
+                  />
+                </>
+              )}
+            </Group>
+          )}
           <Transformer
             ref={trRef}
             rotateEnabled={false}
@@ -618,6 +688,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className={safeArea ? 'zoom-fit active' : 'zoom-fit'}
+          aria-pressed={safeArea}
+          onClick={() => onSafeAreaChange(!safeArea)}
+          title={t('canvas.safeAreaHint')}
+        >
+          {t('canvas.safeArea')}
+        </button>
         <span className="zoom-readout">
           {actualSize && zoom === 1 ? `${t('canvas.oneToOne')} · ` : ''}
           {Math.round(zoom * 100)}% · {pxPerMm.toFixed(1)} px/mm

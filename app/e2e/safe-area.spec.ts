@@ -1,0 +1,85 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { gotoApp } from './helpers';
+
+/** Click Export PNG and return the downloaded bytes. */
+async function exportPng(page: Page): Promise<Buffer> {
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export PNG' }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  if (!path) throw new Error('export produced no file');
+  return readFileSync(path);
+}
+
+/**
+ * Count the guide pixels across the stage canvases: the red strip beyond the
+ * print head and the amber safe-margin rectangle (both live on the overlay).
+ */
+async function canvasColorCounts(page: Page): Promise<{ red: number; amber: number }> {
+  return page.evaluate(() => {
+    let red = 0;
+    let amber = 0;
+    const canvases = document.querySelectorAll('.canvas-area canvas');
+    for (const canvas of Array.from(canvases) as HTMLCanvasElement[]) {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        // Red keeps green and blue equal; amber has far more green than blue.
+        if (r > g + 12 && r > b + 12 && Math.abs(g - b) <= 12) red += 1;
+        if (r > 230 && g > 150 && g < 250 && b < 190 && g - b > 40) amber += 1;
+      }
+    }
+    return { red, amber };
+  });
+}
+
+test('safe-area guides toggle, persist and never change the exported PNG', async ({ page }) => {
+  await gotoApp(page);
+  const toggle = page.getByRole('button', { name: 'Safe area' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+  // The default 30 mm document is wider than the 12 mm D11 Pro print head, so
+  // the strip is shaded; the safe-margin guide is always inside the label.
+  await expect.poll(async () => (await canvasColorCounts(page)).red).toBeGreaterThan(0);
+  await expect.poll(async () => (await canvasColorCounts(page)).amber).toBeGreaterThan(0);
+  const withGuides = await exportPng(page);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => localStorage.getItem('niimbot.safeArea'))).toBe('0');
+  await expect.poll(async () => (await canvasColorCounts(page)).red).toBe(0);
+  await expect.poll(async () => (await canvasColorCounts(page)).amber).toBe(0);
+
+  // The guides are preview-only: the exported PNG is byte-identical.
+  const withoutGuides = await exportPng(page);
+  expect(withoutGuides.equals(withGuides)).toBe(true);
+
+  // Toggling back restores the guides and still exports the same PNG.
+  await toggle.click();
+  await expect.poll(async () => (await canvasColorCounts(page)).red).toBeGreaterThan(0);
+  expect((await exportPng(page)).equals(withGuides)).toBe(true);
+
+  // The choice survives a reload.
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Safe area' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+
+test('the not-printable strip hides when the label fits the print head', async ({ page }) => {
+  await gotoApp(page);
+  await page.getByRole('tab', { name: 'Label' }).click();
+  // 12 mm wide = the D11 Pro print width.
+  await page.getByRole('button', { name: '12 × 30 mm' }).click();
+
+  await expect.poll(async () => (await canvasColorCounts(page)).red).toBe(0);
+  // The safe-margin guide still marks the inside of the label.
+  await expect.poll(async () => (await canvasColorCounts(page)).amber).toBeGreaterThan(0);
+});
