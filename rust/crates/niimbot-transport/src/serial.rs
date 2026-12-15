@@ -327,7 +327,11 @@ impl Transport for SerialTransport {
             return Err(TransportError::Closed);
         };
         port.write_all(data).map_err(TransportError::io)?;
-        port.flush().map_err(TransportError::io)
+        // Do not call flush()/FlushFileBuffers here: on Windows Bluetooth SPP
+        // every flush waits for the radio round-trip (~250 ms), which turned a
+        // 472-row label into a four-minute job. WriteFile already hands the
+        // bytes to the driver; the reader thread drains responses.
+        Ok(())
     }
 
     async fn read(&mut self) -> Result<Vec<u8>, TransportError> {

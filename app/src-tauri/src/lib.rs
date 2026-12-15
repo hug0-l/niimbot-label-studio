@@ -31,6 +31,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const SERIAL_PROBE_TIMEOUT: Duration = Duration::from_millis(1800);
 /// Per-request timeout inside the serial-port probe.
 const SERIAL_PROBE_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
+/// Upper bound on one print job so a silent link cannot leave the queue stuck
+/// in "printing" forever.
+const PRINT_JOB_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A printer advertisement seen during a BLE scan.
 #[derive(Debug, Clone, Serialize)]
@@ -775,6 +778,28 @@ fn prepare_label(json: &str, head_width: u16) -> Result<(Rendered, u16), String>
     Ok((padded, head_width))
 }
 
+/// Run one print job with an upper time limit, so a silent link fails the job
+/// instead of leaving the UI in "printing" forever.
+async fn print_job_with_timeout(
+    link: &mut Link,
+    rows: &[Vec<u8>],
+    width: u16,
+) -> Result<(), String> {
+    match tokio::time::timeout(
+        PRINT_JOB_TIMEOUT,
+        link.print_job(rows, width, &PrintOptions::default()),
+    )
+    .await
+    {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(format!("print failed: {err}")),
+        Err(_) => Err(format!(
+            "print timed out after {} s; check the printer, then disconnect and reconnect",
+            PRINT_JOB_TIMEOUT.as_secs()
+        )),
+    }
+}
+
 /// Describe a finished print job.
 fn print_summary(rendered: &Rendered, copies: u8) -> String {
     if copies > 1 {
@@ -819,10 +844,7 @@ async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<Str
     let Some(connected) = guard.as_mut() else {
         return Err("not connected".to_string());
     };
-    connected
-        .print_job(&rendered.rows, width, &PrintOptions::default())
-        .await
-        .map_err(|err| format!("print failed: {err}"))?;
+    print_job_with_timeout(connected, &rendered.rows, width).await?;
     Ok(print_summary(&rendered, 1))
 }
 
@@ -870,9 +892,8 @@ async fn print_batch(
             }
         };
         for copy in 0..copies {
-            if let Err(err) = connected
-                .print_job(&rendered.rows, *width, &PrintOptions::default())
-                .await
+            if let Err(err) =
+                print_job_with_timeout(connected, &rendered.rows, *width).await
             {
                 return Err(format!(
                     "label {} (copy {}/{}): {err}. Partial results: {}",
