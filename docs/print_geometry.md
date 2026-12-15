@@ -43,14 +43,26 @@ printhead-limited axis, not width.
 The PNG export must stay byte-identical: every guide lives in the overlay
 layer, which the export path already hides.
 
-## Known defects to fix
+## Status
 
-- `safeArea.ts` / `CanvasStage.tsx`: the non-printable strip is computed as
-  `doc.width_mm - printableWidthMm` on the **x** axis. For a landscape
-  document (50 x 12 mm) this shades 38 mm of the label red, which is wrong;
-  the strip belongs on the **y** axis.
-- `printerProfile.applyModelDefaults` clamps `width_mm` to
-  `effectiveMaxWidthMm` (12 mm). On a landscape document that squashes a
-  50 mm label back to 12 mm. The clamp must apply to the head axis
-  (`height_mm`) instead.
-- `SAFE_MARGIN_MM = 0.5` does not reflect the 0.904 mm unreachable strip.
+Fixed:
+
+- `CanvasStage.tsx`: the non-printable strip follows the printhead axis
+  (`printRotation` quarter turn → y axis); a 50 x 12 mm landscape label no
+  longer shades 38 mm red. `applyModelDefaults` puts the length on x and the
+  printable width on y with `print_rotation = 90`; the clamp applies to the
+  head axis.
+- `SAFE_MARGIN_MM = 0.9`.
+- Bleed hatch (`bleedHatchSegments`), content-overflow outlines
+  (`overflowGuides` / `overflowRects`) and the cut-preview toggle + radius
+  (`parseCutPreviewEnabled`, `parseCutRadiusMm`, persisted in
+  `niimbot.cutPreview` / `niimbot.cutRadius`).
+- Unit coverage in `app/src/safeArea.test.ts`; E2E coverage in
+  `app/e2e/safe-area.spec.ts`.
+
+Open:
+
+- The 0.9 mm margin is symmetric. The column-ruler print (144 x 240 dots)
+  showed the head reaches both long edges of the 12.2 mm area; a horizontal
+  offset correction can be added once the gap from each bar to the paper edge
+  is read off the physical label.

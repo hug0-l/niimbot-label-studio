@@ -75,11 +75,65 @@ test('safe-area guides toggle, persist and never change the exported PNG', async
 
 test('the not-printable strip hides when the label fits the print head', async ({ page }) => {
   await gotoApp(page);
+  // Start from a blank label so no element-overflow outlines add red pixels.
+  page.once('dialog', (dialog) => void dialog.accept());
+  await page.getByRole('button', { name: 'New' }).click();
   await page.getByRole('tab', { name: 'Label' }).click();
   // 12 mm wide = the D11 Pro print width.
   await page.getByRole('button', { name: '12 × 30 mm' }).click();
 
-  await expect.poll(async () => (await canvasColorCounts(page)).red).toBe(0);
-  // The safe-margin guide still marks the inside of the label.
+  // No strip and no elements: only a few anti-aliased guide pixels may read as
+  // reddish, versus thousands for the shaded strip.
+  await expect
+    .poll(async () => (await canvasColorCounts(page)).red)
+    .toBeLessThan(50);
+  // The safe-margin guide and its bleed hatch still mark the label.
   await expect.poll(async () => (await canvasColorCounts(page)).amber).toBeGreaterThan(0);
+});
+
+test('cut preview toggles, persists, remembers its radius and never changes export', async ({
+  page,
+}) => {
+  await gotoApp(page);
+  const toggle = page.getByRole('button', { name: 'Cut preview' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  const before = await exportPng(page);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => localStorage.getItem('niimbot.cutPreview'))).toBe('1');
+
+  const radius = page.getByLabel('Cut corner radius (mm)');
+  await expect(radius).toHaveValue('1.5');
+  await radius.fill('3');
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('niimbot.cutRadius')))
+    .toBe('3');
+
+  // Preview-only: the exported PNG is byte-identical with the cut preview on.
+  expect((await exportPng(page)).equals(before)).toBe(true);
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Cut preview' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByLabel('Cut corner radius (mm)')).toHaveValue('3');
+});
+
+test('overflowing elements get a red outline on the part outside the paper', async ({
+  page,
+}) => {
+  await gotoApp(page);
+  // The starter 30 mm landscape label is wider than a 12 x 30 mm roll after
+  // switching the paper preset: its elements stick out to the right.
+  await page.getByRole('tab', { name: 'Label' }).click();
+  await page.getByRole('button', { name: '12 × 30 mm' }).click();
+
+  const guidesOn = (await canvasColorCounts(page)).red;
+  expect(guidesOn).toBeGreaterThan(2000);
+
+  // Switching the guides off removes the overflow outline too.
+  await page.getByRole('button', { name: 'Safe area' }).click();
+  await expect.poll(async () => (await canvasColorCounts(page)).red).toBe(0);
 });

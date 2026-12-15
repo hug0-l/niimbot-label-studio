@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import Konva from 'konva';
-import { Group, Layer, Line, Rect, Stage, Text, Transformer } from 'react-konva';
+import { Group, Layer, Line, Rect, Shape, Stage, Text, Transformer } from 'react-konva';
 import type { LabelDocument } from '../types';
 import { BASE_PX_PER_MM, CSS_PX_PER_MM } from '../constants';
 import { MM_PER_INCH } from '../document';
@@ -17,7 +17,12 @@ import type { EditorStateMap } from '../editorState';
 import { useT } from '../i18n';
 import { paperPreview } from '../paper';
 import type { PaperForm } from '../paper';
-import { safeMarginRect } from '../safeArea';
+import {
+  BLEED_HATCH_SPACING_MM,
+  bleedHatchSegments,
+  overflowGuides,
+  safeMarginRect,
+} from '../safeArea';
 import { SNAP_GRID_OPTIONS_MM, snapRectToBounds } from '../snap';
 import type { SnapSettings } from '../snap';
 import { nextRotation, normalizeRotation, quarterTurn } from '../rotation';
@@ -53,6 +58,12 @@ interface Props {
   /** Margin between the label edge and the safe area, in mm. */
   safeMarginMm: number;
   onSafeAreaChange: (enabled: boolean) => void;
+  /** Simulate the rounded label cut over the design (preview only). */
+  cutPreview: boolean;
+  /** Corner radius of the simulated cut, in mm. */
+  cutRadiusMm: number;
+  onCutPreviewChange: (enabled: boolean) => void;
+  onCutRadiusChange: (radiusMm: number) => void;
   snap: SnapSettings;
   onSnapChange: (snap: SnapSettings) => void;
   onZoomChange: (zoom: number) => void;
@@ -100,6 +111,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
     safeArea,
     safeMarginMm,
     onSafeAreaChange,
+    cutPreview,
+    cutRadiusMm,
+    onCutPreviewChange,
+    onCutRadiusChange,
     snap,
     onSnapChange,
     onZoomChange,
@@ -173,6 +188,22 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
   const printTurned = normalizeRotation(printRotation) % 180 !== 0;
   const acrossMm = printTurned ? doc.height_mm : doc.width_mm;
   const overflowMm = Math.max(0, acrossMm - printableWidthMm);
+  // Bleed band (paper minus safe area) hatch lines and the parts of visible
+  // elements that fall outside the paper. Both are cheap enough to recompute
+  // per render and stay in label millimetres.
+  const bleedHatch = safeArea
+    ? bleedHatchSegments(doc.width_mm, doc.height_mm, safeMargin, BLEED_HATCH_SPACING_MM)
+    : [];
+  const overflow = safeArea
+    ? overflowGuides(
+        doc.width_mm,
+        doc.height_mm,
+        doc.elements.filter((el) => !isElementHidden(editorState, el.id)),
+      )
+    : [];
+  // Simulated die-cut corner radius, clamped to half the label's short side.
+  const cutRadiusPx =
+    Math.min(cutRadiusMm, doc.width_mm / 2, doc.height_mm / 2) * pxPerMm;
 
   // View rotation turns the whole label view around its centre. The paper,
   // grid and element layers share the same transform, so what you see stays
@@ -483,10 +514,26 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         </Layer>
 
         <Layer ref={overlayLayerRef}>
-          {/* Safe-area guides: editor-only, the overlay layer is hidden on export. */}
-          {safeArea && (
-            <Group {...viewTransform} listening={false}>
-              {safeMargin && (
+          {/* Design guides: editor-only, the overlay layer is hidden on export. */}
+          <Group {...viewTransform} listening={false}>
+            {safeArea && (
+              <>
+                {/* Bleed band: hatch everything between the paper edge and the safe area. */}
+                {bleedHatch.map((seg, index) => (
+                  <Line
+                    key={`bleed${index}`}
+                    points={[
+                      ox + seg.x1 * pxPerMm,
+                      oy + seg.y1 * pxPerMm,
+                      ox + seg.x2 * pxPerMm,
+                      oy + seg.y2 * pxPerMm,
+                    ]}
+                    stroke="rgba(245, 158, 11, 0.32)"
+                    strokeWidth={1}
+                    listening={false}
+                  />
+                ))}
+                {safeMargin && (
                 <Rect
                   x={ox + safeMargin.x * pxPerMm}
                   y={oy + safeMargin.y * pxPerMm}
@@ -560,8 +607,73 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
                   />
                 </>
               )}
-            </Group>
-          )}
+              {/* Content overflow: bright red outline on the part of any element outside the paper. */}
+              {overflow.map((rect, index) => (
+                <Rect
+                  key={`overflow${rect.id}${index}`}
+                  x={ox + rect.x * pxPerMm}
+                  y={oy + rect.y * pxPerMm}
+                  width={Math.max(0, rect.w * pxPerMm)}
+                  height={Math.max(0, rect.h * pxPerMm)}
+                  fill="rgba(239, 68, 68, 0.22)"
+                  stroke="rgba(248, 113, 113, 0.95)"
+                  strokeWidth={1.5}
+                  dash={[3, 2]}
+                  listening={false}
+                />
+              ))}
+              </>
+            )}
+            {/* Simulated cut preview: everything outside the rounded die-cut is trimmed away. */}
+            {cutPreview && cutRadiusPx > 0.5 && (
+              <>
+                <Shape
+                  listening={false}
+                  fill="rgba(15, 23, 42, 0.5)"
+                  sceneFunc={(context, shape) => {
+                    const x = ox;
+                    const y = oy;
+                    const w = labelW;
+                    const h = labelH;
+                    const r = cutRadiusPx;
+                    context.beginPath();
+                    // Top-left corner square minus its quarter disc.
+                    context.moveTo(x, y);
+                    context.lineTo(x + r, y);
+                    context.arc(x + r, y + r, r, -Math.PI / 2, Math.PI, true);
+                    context.closePath();
+                    // Top-right.
+                    context.moveTo(x + w, y);
+                    context.lineTo(x + w - r, y);
+                    context.arc(x + w - r, y + r, r, -Math.PI / 2, 0, false);
+                    context.closePath();
+                    // Bottom-right.
+                    context.moveTo(x + w, y + h);
+                    context.lineTo(x + w, y + h - r);
+                    context.arc(x + w - r, y + h - r, r, 0, Math.PI / 2, false);
+                    context.closePath();
+                    // Bottom-left.
+                    context.moveTo(x, y + h);
+                    context.lineTo(x, y + h - r);
+                    context.arc(x + r, y + h - r, r, Math.PI, Math.PI / 2, true);
+                    context.closePath();
+                    context.fillStrokeShape(shape);
+                  }}
+                />
+                <Rect
+                  x={ox}
+                  y={oy}
+                  width={labelW}
+                  height={labelH}
+                  cornerRadius={cutRadiusPx}
+                  stroke="rgba(226, 232, 240, 0.85)"
+                  strokeWidth={1}
+                  dash={[6, 4]}
+                  listening={false}
+                />
+              </>
+            )}
+          </Group>
           <Transformer
             ref={trRef}
             rotateEnabled={false}
@@ -731,6 +843,31 @@ export const CanvasStage = forwardRef<CanvasStageHandle, Props>(function CanvasS
         >
           {t('canvas.safeArea')}
         </button>
+        <button
+          type="button"
+          className={cutPreview ? 'zoom-fit active' : 'zoom-fit'}
+          aria-pressed={cutPreview}
+          onClick={() => onCutPreviewChange(!cutPreview)}
+          title={t('canvas.cutPreviewHint')}
+        >
+          {t('canvas.cutPreview')}
+        </button>
+        {cutPreview && (
+          <input
+            type="number"
+            className="zoom-grid"
+            aria-label={t('canvas.cutRadius')}
+            title={t('canvas.cutRadius')}
+            min={0}
+            max={20}
+            step={0.5}
+            value={cutRadiusMm}
+            onChange={(e) => {
+              const value = e.target.valueAsNumber;
+              if (Number.isFinite(value) && value >= 0 && value <= 20) onCutRadiusChange(value);
+            }}
+          />
+        )}
         <span className="zoom-readout">
           {actualSize && zoom === 1 ? `${t('canvas.oneToOne')} · ` : ''}
           {Math.round(zoom * 100)}% · {pxPerMm.toFixed(1)} px/mm

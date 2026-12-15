@@ -85,7 +85,9 @@ content reasons.
 
 - The page height of 472 dots (40 mm at 300 dpi) is correct; the ruler printed `0`..`470`.
 - The label is a **rounded rectangle**, so the extreme corners are clipped: `0` is cut in half.
-- Keep content inside a ~1.5-2 mm margin on rounded labels (the editor safe-area guide defaults to 0.5 mm; raise it for rounded stock).
+- Keep content inside the safe area; the editor guide now defaults to 0.9 mm (see `docs/print_geometry.md`).
+- Column ruler (144 x 240 dots): by design it covers only 12.2 mm across x 20.3 mm along (half of the 40 mm label). The tick marks and digits sit at the leading short edge (dot columns), and the two solid bars run along the long edges at dot columns 0-3 and 140-143.
+- Both long-edge bars printed, so the full 144-dot head is usable across the 12.2 mm printable width; the remaining 0.9 mm per side is the unreachable paper margin.
 
 ## Diagnostics that distinguish protocol from hardware
 
@@ -100,9 +102,7 @@ content reasons.
 
 ## Open items
 
-- Horizontal head offset: a 144 x 240 column ruler (ticks every 8 dots, solid
-  bars at both extremes) prints to completion (`page 1`, `64 64`); its visible
-  position in the 14 mm paper still has to be reported to calibrate the bleed band.
+- Horizontal head offset: both long-edge bars of the 144 x 240 column ruler
+  printed, so no offset correction is needed; read the gap from each bar to
+  the paper edge once if a non-symmetric margin is ever wanted.
 - Bottom offset calibration (page rows vs physical label length).
-- Bleed band / overflow / cut preview and the landscape safe-area fix (see
-  `docs/print_geometry.md`).

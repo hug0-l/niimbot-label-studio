@@ -18,6 +18,10 @@ Updated: 2026-12-14
 - Printer-aware editor: model profile, paper presets/forms, design validation,
   consumable panel, print settings, template fit filter
 - Device catalog for all 81 models, Playwright E2E suite
+- Landscape canvas + print rotation, grayscale render path, local font manager
+- Print geometry guides: head-axis non-printable strip, bleed hatch between
+  safe area and paper edge, content-overflow outline, cut preview with
+  configurable radius, 0.9 mm default safe margin (`docs/print_geometry.md`)
 
 ## In progress (subagents)
 
@@ -115,18 +119,6 @@ Updated: 2026-12-14
   backoff, and visible link state in the UI.
 - Print queue: per-job status (queued / printing / done / failed), retry and
   cancel; survives a printer sleep or reboot.
-
-### 9. Print geometry guides (app) — see `docs/print_geometry.md`
-- Fix the head-axis bug: the non-printable strip must follow the printhead
-  axis (height on a landscape label), not the width.
-- Fix `applyModelDefaults`: clamp the head axis, not `width_mm`, so a 50 mm
-  landscape label is not squashed to 12 mm.
-- Bleed band: diagonal hatch between the safe area and the paper edge
-  (unreachable strip 0.904 mm per long edge + rounded ends).
-- Content overflow: outline the part of any element that leaves the paper.
-- Cut preview toggle: rounded-corner mask (radius configurable, default
-  1.5 mm) so the user sees the finished label.
-- Default safe margin 0.9 mm (not 0.5 mm) for 14 mm stock on a 144-dot head.
 
 ## Cloud policy
 

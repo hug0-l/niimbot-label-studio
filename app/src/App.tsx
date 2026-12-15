@@ -46,11 +46,17 @@ import {
 } from './snap';
 import type { SnapSettings } from './snap';
 import {
+  CUT_PREVIEW_STORAGE_KEY,
+  CUT_RADIUS_STORAGE_KEY,
+  DEFAULT_CUT_RADIUS_MM,
   SAFE_AREA_STORAGE_KEY,
   SAFE_MARGIN_MM,
   SAFE_MARGIN_STORAGE_KEY,
+  parseCutPreviewEnabled,
+  parseCutRadiusMm,
   parseSafeAreaEnabled,
   parseSafeMarginMm,
+  serializeCutPreviewEnabled,
   serializeSafeAreaEnabled,
 } from './safeArea';
 import { resolveValues } from './lib/expression';
@@ -150,12 +156,46 @@ function writeSafeArea(enabled: boolean): void {
   }
 }
 
-/** Read the persisted safe margin in mm (default 0.5). */
+/** Read the persisted safe margin in mm (default 0.9). */
 function readSafeMargin(): number {
   try {
     return parseSafeMarginMm(localStorage.getItem(SAFE_MARGIN_STORAGE_KEY));
   } catch {
     return SAFE_MARGIN_MM;
+  }
+}
+
+/** Read the persisted cut-preview toggle (default off). */
+function readCutPreview(): boolean {
+  try {
+    return parseCutPreviewEnabled(localStorage.getItem(CUT_PREVIEW_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+function writeCutPreview(enabled: boolean): void {
+  try {
+    localStorage.setItem(CUT_PREVIEW_STORAGE_KEY, serializeCutPreviewEnabled(enabled));
+  } catch {
+    // The guide is best-effort; storage may be unavailable.
+  }
+}
+
+/** Read the persisted cut corner radius in mm (default 1.5). */
+function readCutRadius(): number {
+  try {
+    return parseCutRadiusMm(localStorage.getItem(CUT_RADIUS_STORAGE_KEY));
+  } catch {
+    return DEFAULT_CUT_RADIUS_MM;
+  }
+}
+
+function writeCutRadius(radiusMm: number): void {
+  try {
+    localStorage.setItem(CUT_RADIUS_STORAGE_KEY, String(radiusMm));
+  } catch {
+    // The guide is best-effort; storage may be unavailable.
   }
 }
 
@@ -252,6 +292,9 @@ export default function App() {
   // Safe-area design guides: printable-width strip and safe-margin rectangle.
   const [safeArea, setSafeArea] = useState(readSafeArea);
   const [safeMarginMm] = useState(readSafeMargin);
+  // Cut preview: simulated rounded die-cut, with its own toggle and radius.
+  const [cutPreview, setCutPreview] = useState(readCutPreview);
+  const [cutRadiusMm, setCutRadiusMm] = useState(readCutRadius);
   const [projectMeta, setProjectMeta] = useState<ProjectMeta>(newProjectMeta);
   const [toast, setToast] = useState<Toast | null>(null);
   // True while the toast plays its exit animation, just before removal.
@@ -487,6 +530,16 @@ export default function App() {
   const updateSafeArea = useCallback((enabled: boolean) => {
     setSafeArea(enabled);
     writeSafeArea(enabled);
+  }, []);
+
+  const updateCutPreview = useCallback((enabled: boolean) => {
+    setCutPreview(enabled);
+    writeCutPreview(enabled);
+  }, []);
+
+  const updateCutRadius = useCallback((radiusMm: number) => {
+    setCutRadiusMm(radiusMm);
+    writeCutRadius(radiusMm);
   }, []);
 
   /** Select a printer model; remembered across sessions in localStorage. */
@@ -1082,6 +1135,10 @@ export default function App() {
           safeArea={safeArea}
           safeMarginMm={safeMarginMm}
           onSafeAreaChange={updateSafeArea}
+          cutPreview={cutPreview}
+          cutRadiusMm={cutRadiusMm}
+          onCutPreviewChange={updateCutPreview}
+          onCutRadiusChange={updateCutRadius}
           snap={snap}
           onSnapChange={updateSnap}
           onZoomChange={setZoom}
