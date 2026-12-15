@@ -1,0 +1,56 @@
+# Print geometry: safe area, bleed, and what is physically lost
+
+Numbers are for the D11 Pro (300 dpi, 144-dot head) on T14x40-155 paper,
+which is the roll in use. All figures are derived from the verified print
+sequence (`docs/d11pro_print_playbook.md`), not from the official app.
+
+## Axes
+
+| Axis | Printer raster | Editor canvas (landscape) |
+|---|---|---|
+| across the head | 144 dots = 12.192 mm | the label's **short** side (height) |
+| along the label | rows, 472 dots = 39.97 mm | the label's **long** side (width) |
+
+The catalog already says this: `D11_Pro.defaultSizeMm = [30, 12]`,
+`printDirection = 90`. The editor must therefore treat **height** as the
+printhead-limited axis, not width.
+
+## Regions, from the outside in
+
+1. **Paper edge** — 14 mm x 40 mm, rounded rectangle, gap paper.
+2. **Bleed / cut band** — everything between the paper edge and the safe
+   area. Two causes, both real:
+   - the head is narrower than the paper: `(14 - 12.192) / 2 = 0.904 mm`
+     unreachable at each long edge (measured with the column ruler);
+   - the rounded ends clip the first and last rows (the 472-row ruler showed
+     `0` cut in half, `470` sitting in the end margin).
+3. **Safe area** — what is guaranteed to print and survive trimming.
+   Default `0.5 mm` is too optimistic for this stock; use
+   `0.9 mm` on the long edges plus the corner radius on the ends.
+4. **Content overflow** — elements whose bounding box leaves the paper.
+   These are silently clipped by the printer, so the editor must show them.
+
+## Required editor guides (preview only, never exported)
+
+| Guide | Appearance | Trigger |
+|---|---|---|
+| Safe area | dashed amber rectangle | always when the toggle is on |
+| Bleed band | diagonal hatch between safe area and paper edge | always |
+| Non-printable strip | translucent red fill + dashed edge, **on the head axis** | when the head-limited dimension exceeds the printable width |
+| Content overflow | red outline on the outside part of the element | element bbox outside the paper |
+| Cut preview | rounded-corner mask, radius configurable (default 1.5 mm) | separate toggle |
+
+The PNG export must stay byte-identical: every guide lives in the overlay
+layer, which the export path already hides.
+
+## Known defects to fix
+
+- `safeArea.ts` / `CanvasStage.tsx`: the non-printable strip is computed as
+  `doc.width_mm - printableWidthMm` on the **x** axis. For a landscape
+  document (50 x 12 mm) this shades 38 mm of the label red, which is wrong;
+  the strip belongs on the **y** axis.
+- `printerProfile.applyModelDefaults` clamps `width_mm` to
+  `effectiveMaxWidthMm` (12 mm). On a landscape document that squashes a
+  50 mm label back to 12 mm. The clamp must apply to the head axis
+  (`height_mm`) instead.
+- `SAFE_MARGIN_MM = 0.5` does not reflect the 0.904 mm unreachable strip.
