@@ -21,58 +21,61 @@ test('orientation controls swap the canvas and turn the print raster', async ({ 
     await page.getByRole('tab', { name: 'Label' }).click();
   };
 
-  // The starter document is 30 × 20 mm: landscape, no print turn yet.
+  // The starter document is 40 × 12 mm with the 90° print turn.
   await expect(group.getByRole('button', { name: 'Landscape' })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
-  await expect(await showPrint()).toContainText('0° (automatic)');
+  await expect(await showPrint()).toContainText('90° (automatic)');
   await showLabel();
 
-  // Swap: the axes trade places and the print raster gains a 90° turn.
+  // Swap: the axes trade places and the print raster gains another turn.
   await group.getByRole('button', { name: /Swap/ }).click();
-  await expect(footer(page)).toContainText('20 × 30 mm');
-  await expect(await showPrint()).toContainText('90° (automatic)');
+  await expect(footer(page)).toContainText('12 × 40 mm');
+  await expect(await showPrint()).toContainText('180° (automatic)');
   await showLabel();
   await expect(group.getByRole('button', { name: 'Portrait' })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
 
-  // Swap again: back to the original size, 180° print turn.
+  // Swap again: back to the original size, next print turn.
   await group.getByRole('button', { name: /Swap/ }).click();
-  await expect(footer(page)).toContainText('30 × 20 mm');
-  await expect(await showPrint()).toContainText('180° (automatic)');
+  await expect(footer(page)).toContainText('40 × 12 mm');
+  await expect(await showPrint()).toContainText('270° (automatic)');
   await showLabel();
 
   // The orientation buttons swap too when they are not the active one.
   await group.getByRole('button', { name: 'Portrait' }).click();
-  await expect(footer(page)).toContainText('20 × 30 mm');
-  await expect(await showPrint()).toContainText('270° (automatic)');
-  await showLabel();
+  await expect(footer(page)).toContainText('12 × 40 mm');
+  await expect(await showPrint()).toContainText('0° (automatic)');
 
   // Clicking the active orientation does nothing.
+  await showLabel();
   await group.getByRole('button', { name: 'Portrait' }).click();
-  await expect(footer(page)).toContainText('20 × 30 mm');
-  await expect(await showPrint()).toContainText('270° (automatic)');
+  await expect(footer(page)).toContainText('12 × 40 mm');
+  await expect(await showPrint()).toContainText('0° (automatic)');
 });
 
 test('the print preview shows the rotated raster size', async ({ page }) => {
   await gotoApp(page);
   await page.getByRole('tab', { name: 'Label' }).click();
   await page.getByRole('button', { name: 'Apply model defaults' }).click();
-  // 30 mm length kept, 12 mm printable width, turned to face the head.
-  await expect(footer(page)).toContainText('30 × 12 mm');
+  // 40 mm length kept, 12 mm printable width, turned to face the head.
+  await expect(footer(page)).toContainText('40 × 12 mm');
 
   await page.getByRole('tab', { name: 'Print' }).click();
   const preview = page.locator('.print-preview');
-  // 12 mm across the 300 dpi head = 142 dots; 30 mm along the label = 354 rows.
-  await expect(preview).toContainText('142 × 354 dots');
-  await expect(preview).toContainText('354 dot rows');
+  // 12 mm across the 300 dpi head = 142 dots; 40 mm along the label = 472 rows.
+  await expect(preview).toContainText('142 × 472 dots');
+  await expect(preview).toContainText('472 dot rows');
   await expect(preview).toContainText('90° (automatic)');
 
   // The manual rotation override stays available under the advanced section.
   await preview.locator('summary').click();
-  await preview.getByRole('group', { name: 'Print orientation' }).getByRole('button', { name: '270°', exact: true }).click();
+  await preview
+    .getByRole('group', { name: 'Print orientation' })
+    .getByRole('button', { name: '270°', exact: true })
+    .click();
   await expect(preview).toContainText('270° (automatic)');
 });

@@ -100,41 +100,45 @@ export function resolvedValue(
 }
 
 export function createStarterDocument(): LabelDocument {
+  // A D11 Pro / 40 x 12 mm label, already in the physical roll orientation
+  // (length on x, 12 mm printable width on y) with a 90-degree print turn so
+  // the short side faces the print head. Everything fits inside the paper.
   return {
     version: 1,
-    width_mm: 30,
-    height_mm: 20,
+    width_mm: 40,
+    height_mm: 12,
     dpi: 300,
+    print_rotation: 90,
     values: { title: 'NIIMBOT', value: 'NIIM-001' },
     elements: [
       {
         id: newId(),
         type: 'text',
-        x_mm: 1,
-        y_mm: 1,
-        w_mm: 28,
+        x_mm: 1.2,
+        y_mm: 0.9,
+        w_mm: 24,
         h_mm: 4,
         text: '{title}',
-        font_size_mm: 3,
-        align: 'center',
+        font_size_mm: 2.8,
+        align: 'left',
       },
       {
         id: newId(),
         type: 'barcode',
-        x_mm: 2,
-        y_mm: 6,
-        w_mm: 26,
-        h_mm: 8,
+        x_mm: 1.2,
+        y_mm: 5.6,
+        w_mm: 24,
+        h_mm: 4.8,
         sym: 'code128',
         data: '{value}',
       },
       {
         id: newId(),
         type: 'qr',
-        x_mm: 12.5,
-        y_mm: 14.5,
-        w_mm: 5,
-        h_mm: 5,
+        x_mm: 29,
+        y_mm: 1.5,
+        w_mm: 9,
+        h_mm: 9,
         data: '{value}',
         ec: 'M',
       },
@@ -145,9 +149,10 @@ export function createStarterDocument(): LabelDocument {
 export function createBlankDocument(): LabelDocument {
   return {
     version: 1,
-    width_mm: 30,
-    height_mm: 20,
+    width_mm: 40,
+    height_mm: 12,
     dpi: 300,
+    print_rotation: 90,
     values: { value: '' },
     elements: [],
   };

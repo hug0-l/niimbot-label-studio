@@ -34,10 +34,11 @@ test('gallery filters, searches, sorts and loads a built-in template', async ({ 
   expect(laterBox).not.toBeNull();
   expect(firstBox!.y).toBeLessThan(laterBox!.y);
 
-  // Load a template: the footer follows the template's label size and count.
+  // Load a template: on a roll canvas the gallery adapts it to the current
+  // paper size (40 × 12 mm) and keeps the template's element count.
   await dialog.getByRole('button', { name: /retail-price-simple/ }).click();
   await expect(dialog).toBeHidden();
-  await expect(footer(page)).toContainText('12 × 10 mm');
+  await expect(footer(page)).toContainText('40 × 12 mm');
   await expect(footer(page)).toContainText('300 dpi');
   await expect(footer(page)).toContainText('3 elements');
   await expect(page.getByRole('status')).toContainText('Loaded template price tag');

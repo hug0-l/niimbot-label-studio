@@ -44,8 +44,14 @@ test('safe-area guides toggle, persist and never change the exported PNG', async
   const toggle = page.getByRole('button', { name: 'Safe area' });
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
-  // The default 30 mm document is wider than the 12 mm D11 Pro print head, so
-  // the strip is shaded; the safe-margin guide is always inside the label.
+  // The starter label fits the 12 mm D11 Pro head, so make it 20 mm tall
+  // through the custom fields: the strip beyond the head becomes visible.
+  await page.getByRole('tab', { name: 'Label' }).click();
+  await page.getByRole('button', { name: 'Custom', exact: true }).click();
+  const height = page.locator('#panel-label').getByRole('spinbutton', { name: /^Height/ });
+  await height.fill('20');
+  await height.press('Enter');
+
   await expect.poll(async () => (await canvasColorCounts(page)).red).toBeGreaterThan(0);
   await expect.poll(async () => (await canvasColorCounts(page)).amber).toBeGreaterThan(0);
   const withGuides = await exportPng(page);
@@ -79,7 +85,7 @@ test('the not-printable strip hides when the label fits the print head', async (
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'New' }).click();
   await page.getByRole('tab', { name: 'Label' }).click();
-  // 12 mm high = the D11 Pro printable width (landscape label 30 x 12 mm).
+  // 12 mm high = the D11 Pro printable width (landscape label 30 × 12 mm).
   await page.getByRole('button', { name: '30 × 12 mm' }).click();
 
   // No strip and no elements: only a few anti-aliased guide pixels may read as

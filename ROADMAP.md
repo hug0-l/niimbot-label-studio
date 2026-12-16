@@ -37,6 +37,15 @@ Updated: 2026-12-15
   the printable canvas (e.g. `40 × 14` → `40 × 12`), scale the design with
   `adaptDocumentToSize`, send printer settings automatically; paper presets
   and templates adapt to the current paper size
+- D11 Pro `40 × 12 mm` template set: 19 landscape templates in their own
+  gallery category; template fit checks the short side across the head
+- UI/UX polish: default starter and blank documents are valid `40 × 12 mm`
+  labels; toolbar groups project actions and moves raw label JSON into a
+  `Label JSON` menu; Label tab starts with paper roll/RFID and paper size with
+  resolution/model details collapsed; Print tab renders a real raster preview
+  (`render_label_preview`) and replaces disabled browser controls with one
+  desktop card; gallery hides redundant category badges; higher-contrast hints,
+  larger chips and softer active-toggle accent
 
 ## Queued
 

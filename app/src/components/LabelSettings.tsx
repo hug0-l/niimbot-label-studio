@@ -38,6 +38,8 @@ interface Props {
   printer: PrinterController;
   /** Last RFID roll read, shared with the Data tab's batch estimate. */
   onRollChange: (roll: RollSnapshot | null) => void;
+  /** Page-level toast for automatic roll application. */
+  onNotify?: (text: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
 export function LabelSettings({
@@ -51,6 +53,7 @@ export function LabelSettings({
   onApplySize,
   printer,
   onRollChange,
+  onNotify,
 }: Props) {
   const t = useT();
   const valueCount = Object.keys(doc.values).length;
@@ -81,94 +84,16 @@ export function LabelSettings({
   return (
     <div>
       <section className="section">
-        <h3>{t('label.title')}</h3>
-        <NumberInput
-          label={t('label.printResolution')}
-          value={doc.dpi}
-          min={72}
-          max={1200}
-          step={1}
-          suffix="dpi"
-          onChange={(v) => onChange({ dpi: Math.round(v) })}
+        <h3>{t('consumable.title')}</h3>
+        <ConsumablePanel
+          printer={printer}
+          spec={profile.spec}
+          paperType={paperType}
+          onPaperTypeChange={onPaperTypeChange}
+          onApplySize={onApplySize}
+          onRollChange={onRollChange}
+          onNotify={onNotify}
         />
-        <p className="hint">
-          {t('label.geometryHint')} <code>px = round(dpi / 25.4 × mm)</code>.{' '}
-          {t('label.geometryHint2')}
-        </p>
-      </section>
-
-      <section className="section">
-        <h3>{t('model.title')}</h3>
-        <label className="field">
-          <span className="label">{t('model.select')}</span>
-          <select value={modelId} onChange={(event) => onModelChange(event.target.value)}>
-            {sortedDevices().map((device) => (
-              <option key={device.id} value={device.id}>
-                {modelDisplayName(device)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <dl className="model-meta">
-          <div>
-            <dt>{t('model.resolution')}</dt>
-            <dd>{profile.spec.dpi} dpi</dd>
-          </div>
-          <div>
-            <dt>{t('model.widthRange')}</dt>
-            <dd>
-              {minWidth === maxWidth ? `${maxWidth} mm` : `${minWidth}–${maxWidth} mm`}
-            </dd>
-          </div>
-          <div>
-            <dt>{t('model.maxHeight')}</dt>
-            <dd>{profile.spec.maxPrintHeightMm} mm</dd>
-          </div>
-          <div>
-            <dt>{t('model.rfid')}</dt>
-            <dd>{profile.spec.rfidType}</dd>
-          </div>
-        </dl>
-        <div className="model-badges">
-          {profile.features.map((feature) => (
-            <span
-              key={feature.id}
-              className={feature.enabled ? 'model-badge on' : 'model-badge'}
-            >
-              {t(`model.feature.${feature.id}`)}
-            </span>
-          ))}
-        </div>
-        {profile.consumables.length > 0 ? (
-          <ul className="model-consumables">
-            {profile.consumables.map((consumable) => (
-              <li key={consumable.code}>{consumable.name}</li>
-            ))}
-          </ul>
-        ) : (
-          <p className="hint">{t('model.noConsumables')}</p>
-        )}
-        <button type="button" className="btn" onClick={onApplyModelDefaults}>
-          {t('model.applyDefaults')}
-        </button>
-        {warnings.length > 0 && (
-          <div className="model-warnings">
-            {warnings.map((warning) => (
-              <div key={warning.messageKey} className={`model-warning ${warning.level}`}>
-                <span>{t(warning.messageKey, warning.params)}</span>
-                {warning.messageKey === 'model.warn.dpiMismatch' && (
-                  <button
-                    type="button"
-                    className="small-btn"
-                    onClick={() => onChange({ dpi: profile.spec.dpi })}
-                  >
-                    {t('model.fixDpi', { dpi: profile.spec.dpi })}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
       </section>
 
       <section className="section">
@@ -284,27 +209,117 @@ export function LabelSettings({
       </section>
 
       <section className="section">
-        <h3>{t('consumable.title')}</h3>
-        <ConsumablePanel
-          printer={printer}
-          spec={profile.spec}
-          paperType={paperType}
-          onPaperTypeChange={onPaperTypeChange}
-          onApplySize={onApplySize}
-          onRollChange={onRollChange}
-        />
+        <h3>{t('model.title')}</h3>
+        <label className="field">
+          <span className="label">{t('model.select')}</span>
+          <select value={modelId} onChange={(event) => onModelChange(event.target.value)}>
+            {sortedDevices().map((device) => (
+              <option key={device.id} value={device.id}>
+                {modelDisplayName(device)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <dl className="model-meta">
+          <div>
+            <dt>{t('model.resolution')}</dt>
+            <dd>{profile.spec.dpi} dpi</dd>
+          </div>
+          <div>
+            <dt>{t('model.widthRange')}</dt>
+            <dd>
+              {minWidth === maxWidth ? `${maxWidth} mm` : `${minWidth}–${maxWidth} mm`}
+            </dd>
+          </div>
+          <div>
+            <dt>{t('model.maxHeight')}</dt>
+            <dd>{profile.spec.maxPrintHeightMm} mm</dd>
+          </div>
+          <div>
+            <dt>{t('model.rfid')}</dt>
+            <dd>{profile.spec.rfidType}</dd>
+          </div>
+        </dl>
+        <button type="button" className="btn" onClick={onApplyModelDefaults}>
+          {t('model.applyDefaults')}
+        </button>
+        <details className="advanced-details">
+          <summary>{t('model.details')}</summary>
+          <div className="model-badges">
+            {profile.features.map((feature) => (
+              <span
+                key={feature.id}
+                className={feature.enabled ? 'model-badge on' : 'model-badge'}
+              >
+                {t(`model.feature.${feature.id}`)}
+              </span>
+            ))}
+          </div>
+          {profile.consumables.length > 0 ? (
+            <ul className="model-consumables">
+              {profile.consumables.map((consumable) => (
+                <li key={consumable.code}>{consumable.name}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="hint">{t('model.noConsumables')}</p>
+          )}
+        </details>
+        {warnings.length > 0 && (
+          <div className="model-warnings">
+            {warnings.map((warning) => (
+              <div key={warning.messageKey} className={`model-warning ${warning.level}`}>
+                <span>{t(warning.messageKey, warning.params)}</span>
+                {warning.messageKey === 'model.warn.dpiMismatch' && (
+                  <button
+                    type="button"
+                    className="small-btn"
+                    onClick={() => onChange({ dpi: profile.spec.dpi })}
+                  >
+                    {t('model.fixDpi', { dpi: profile.spec.dpi })}
+                  </button>
+                )}
+                {warning.messageKey === 'model.warn.tooWide' && (
+                  <button
+                    type="button"
+                    className="small-btn"
+                    onClick={onApplyModelDefaults}
+                  >
+                    {t('model.fixSize')}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
-      <section className="section">
-        <h3>{t('label.document')}</h3>
-        <p className="hint">
-          {t('label.docSummary', {
-            elements: t('footer.elements', { count: doc.elements.length }),
-            values: t('footer.values', { count: valueCount }),
-            version: doc.version,
-          })}
-        </p>
-      </section>
+      <details className="advanced-details section-advanced">
+        <summary>{t('label.advanced')}</summary>
+        <div className="advanced-body">
+          <NumberInput
+            label={t('label.printResolution')}
+            value={doc.dpi}
+            min={72}
+            max={1200}
+            step={1}
+            suffix="dpi"
+            onChange={(v) => onChange({ dpi: Math.round(v) })}
+          />
+          <p className="hint">
+            {t('label.geometryHint')} <code>px = round(dpi / 25.4 × mm)</code>.{' '}
+            {t('label.geometryHint2')}
+          </p>
+          <h4>{t('label.document')}</h4>
+          <p className="hint">
+            {t('label.docSummary', {
+              elements: t('footer.elements', { count: doc.elements.length }),
+              values: t('footer.values', { count: valueCount }),
+              version: doc.version,
+            })}
+          </p>
+        </div>
+      </details>
     </div>
   );
 }

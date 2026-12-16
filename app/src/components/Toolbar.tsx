@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { LANGS, useI18n } from '../i18n';
 import {
   IconExport,
@@ -40,6 +41,27 @@ export function Toolbar({
   canPrint,
 }: Props) {
   const { t, lang, setLang } = useI18n();
+  const jsonMenuRef = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      const menu = jsonMenuRef.current;
+      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) {
+        menu.open = false;
+      }
+    };
+    const closeEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && jsonMenuRef.current?.open) {
+        jsonMenuRef.current.open = false;
+      }
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('keydown', closeEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('keydown', closeEscape);
+    };
+  }, []);
 
   return (
     <header className="toolbar">
@@ -54,9 +76,6 @@ export function Toolbar({
       <button type="button" className="tbtn" onClick={onNew} data-tip={t('toolbar.newTip')}>
         <IconNew /> {t('toolbar.new')}
       </button>
-      <button type="button" className="tbtn" onClick={onOpen} data-tip={t('toolbar.openTip')}>
-        <IconOpen /> {t('toolbar.open')}
-      </button>
       <button
         type="button"
         className="tbtn"
@@ -65,8 +84,21 @@ export function Toolbar({
       >
         <IconTemplate /> {t('toolbar.templates')}
       </button>
-      <button type="button" className="tbtn" onClick={onSave} data-tip={t('toolbar.saveTip')}>
-        <IconSave /> {t('toolbar.save')}
+      <button
+        type="button"
+        className="tbtn"
+        onClick={onOpenProject}
+        data-tip={t('toolbar.openProjectTip')}
+      >
+        <IconProjectOpen /> {t('toolbar.openProject')}
+      </button>
+      <button
+        type="button"
+        className="tbtn"
+        onClick={onSaveProject}
+        data-tip={t('toolbar.saveProjectTip')}
+      >
+        <IconProjectSave /> {t('toolbar.saveProject')}
       </button>
       <button
         type="button"
@@ -76,25 +108,31 @@ export function Toolbar({
       >
         <IconExport /> {t('toolbar.export')}
       </button>
-
-      <span className="toolbar-sep" aria-hidden="true" />
-
-      <button
-        type="button"
-        className="tbtn project"
-        onClick={onOpenProject}
-        data-tip={t('toolbar.openProjectTip')}
-      >
-        <IconProjectOpen /> {t('toolbar.openProject')}
-      </button>
-      <button
-        type="button"
-        className="tbtn project"
-        onClick={onSaveProject}
-        data-tip={t('toolbar.saveProjectTip')}
-      >
-        <IconProjectSave /> {t('toolbar.saveProject')}
-      </button>
+      <details className="toolbar-more" ref={jsonMenuRef}>
+        <summary className="tbtn">
+          {t('toolbar.jsonMenu')}
+        </summary>
+        <div className="toolbar-more-menu">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.closest('details')?.removeAttribute('open');
+              onOpen();
+            }}
+          >
+            <IconOpen /> {t('toolbar.importLabelJson')}
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.closest('details')?.removeAttribute('open');
+              onSave();
+            }}
+          >
+            <IconSave /> {t('toolbar.exportLabelJson')}
+          </button>
+        </div>
+      </details>
 
       <div className="spacer" />
 

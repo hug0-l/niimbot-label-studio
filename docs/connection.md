@@ -89,6 +89,13 @@ State machine in `app/src/hooks/usePrinter.ts`:
 
 ## Print queue
 
+- The Print tab shows a real raster preview rendered by the Rust backend
+  (`render_label_preview` returns a PNG data URL at document resolution);
+  technical counters collapse into one `Raster … dots · … dot rows · … dpi`
+  caption and the rotation override sits under an advanced disclosure.
+
+## Print queue
+
 Implemented in `app/src/hooks/usePrintQueue.ts` with pure helpers in
 `app/src/lib/printQueue.ts` (unit tested) and UI in
 `app/src/components/PrintQueuePanel.tsx` (Print tab).

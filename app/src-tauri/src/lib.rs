@@ -810,6 +810,27 @@ async fn print_job_with_timeout(
     }
 }
 
+/// Largest preview PNG returned to the frontend; labels above this are still
+/// printable but keep the schematic preview instead of moving huge payloads.
+const MAX_PREVIEW_BYTES: u32 = 4_000_000;
+
+/// Render the document in its physical (unrotated landscape) canvas
+/// orientation as a PNG data URL for the Print tab's real preview.
+#[tauri::command]
+fn render_label_preview(json: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let document = Document::from_json_str(&json).map_err(|err| err.to_string())?;
+    let rendered = render(&document).map_err(|err| err.to_string())?;
+    if rendered.width_px.saturating_mul(rendered.height_px) > MAX_PREVIEW_BYTES {
+        return Err("label too large for a live preview".to_string());
+    }
+    let png = rendered.to_png_bytes().map_err(|err| err.to_string())?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
+    ))
+}
+
 /// Describe a finished print job.
 fn print_summary(rendered: &Rendered, copies: u8) -> String {
     if copies > 1 {
@@ -2493,6 +2514,14 @@ mod tests {
     }
 
     #[test]
+    fn render_label_preview_returns_a_png_data_url() {
+        let json = r#"{"version":1,"width_mm":40,"height_mm":12,"dpi":300,"values":{},"elements":[]}"#;
+        let url = render_label_preview(json.to_string()).unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
+        assert!(render_label_preview("{ broken".to_string()).is_err());
+    }
+
+    #[test]
     fn configure_plan_skips_unset_settings_and_single_copy() {
         assert!(configure_plan(&ConfigureSettings::default()).is_empty());
         let plan = configure_plan(&ConfigureSettings {
@@ -3149,6 +3178,7 @@ pub fn run() {
             disconnect_printer,
             printer_status,
             printer_heartbeat,
+            render_label_preview,
             read_rfid,
             get_label_size,
             save_label_size,

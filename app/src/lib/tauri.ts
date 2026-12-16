@@ -226,6 +226,11 @@ export async function printerHeartbeat(): Promise<string> {
   return invokeCommand<string>('printer_heartbeat');
 }
 
+/** Render the label as a PNG data URL in physical canvas orientation. */
+export async function renderLabelPreview(json: string): Promise<string> {
+  return invokeCommand<string>('render_label_preview', { json });
+}
+
 /** Print settings sent to the printer by `configure_printer`. */
 export interface PrinterSettings {
   /** Print density (SetDensity 0x21). */

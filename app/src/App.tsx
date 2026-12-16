@@ -1360,6 +1360,7 @@ export default function App() {
                 onApplySize={applyLabelSize}
                 printer={printer}
                 onRollChange={applyRoll}
+                onNotify={notify}
               />
             </div>
             <div

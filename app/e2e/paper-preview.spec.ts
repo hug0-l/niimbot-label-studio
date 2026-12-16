@@ -100,7 +100,7 @@ test('canvas background follows the paper form and the export stays clean', asyn
     ink: gapPng.ink,
     hash: gapPng.hash,
   });
-  // 30 × 20 mm at 300 dpi.
-  expect(gapPng.width).toBe(354);
-  expect(gapPng.height).toBe(236);
+  // Default 40 × 12 mm at 300 dpi.
+  expect(gapPng.width).toBe(472);
+  expect(gapPng.height).toBe(142);
 });

@@ -7,7 +7,7 @@ test('loads the editor with the starter document and no console errors', async (
   await gotoApp(page);
 
   await expect(page).toHaveTitle(/Label Studio/);
-  await expect(footer(page)).toContainText('30 × 20 mm');
+  await expect(footer(page)).toContainText('40 × 12 mm');
   await expect(footer(page)).toContainText('300 dpi');
   await expect(footer(page)).toContainText('3 elements');
   await expect(page.getByRole('tab', { name: 'Element' })).toHaveAttribute(

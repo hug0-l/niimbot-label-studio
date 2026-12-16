@@ -2,18 +2,18 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { gotoApp } from './helpers';
 
-/** Stage geometry for the default 30 × 20 mm document at fit zoom. */
+/** Stage geometry for the default 40 × 12 mm document at fit zoom. */
 async function stageGeometry(page: Page) {
   const area = await page.locator('.canvas-area').boundingBox();
   if (!area) throw new Error('canvas area not visible');
   const fit = Math.max(
     0.5,
-    Math.min(40, (area.width - 128) / 30, (area.height - 128) / 20),
+    Math.min(40, (area.width - 128) / 40, (area.height - 128) / 12),
   );
   return {
     pxPerMm: fit,
-    ox: area.x + (area.width - 30 * fit) / 2,
-    oy: area.y + (area.height - 20 * fit) / 2,
+    ox: area.x + (area.width - 40 * fit) / 2,
+    oy: area.y + (area.height - 12 * fit) / 2,
   };
 }
 
@@ -38,10 +38,10 @@ test('snaps element moves to the selected grid and persists the setting', async 
   await expect(gridSelect).toHaveValue('1');
 
   const geom = await stageGeometry(page);
-  // The starter QR code sits at 12.5, 14.5 mm and is 5 × 5 mm.
+  // The starter QR code sits at 29, 1.5 mm and is 9 × 9 mm; its centre is (33.5, 6).
   const qrCenter = {
-    x: geom.ox + 15 * geom.pxPerMm,
-    y: geom.oy + 17 * geom.pxPerMm,
+    x: geom.ox + 33.5 * geom.pxPerMm,
+    y: geom.oy + 6 * geom.pxPerMm,
   };
 
   await drag(page, qrCenter.x, qrCenter.y, 63, 41);
@@ -52,14 +52,14 @@ test('snaps element moves to the selected grid and persists the setting', async 
   expect(x1 % 1).toBe(0);
   expect(y1 % 1).toBe(0);
 
-  // Switch to a 5 mm grid and drag the element again.
+  // Switch to a 5 mm grid and drag the element again (centre = top-left + 4.5 mm).
   await gridSelect.selectOption('5');
   await drag(
     page,
-    geom.ox + (x1 + 2.5) * geom.pxPerMm,
-    geom.oy + (y1 + 2.5) * geom.pxPerMm,
-    -74,
-    52,
+    geom.ox + (x1 + 4.5) * geom.pxPerMm,
+    geom.oy + (y1 + 4.5) * geom.pxPerMm,
+    -8 * geom.pxPerMm,
+    -4 * geom.pxPerMm,
   );
   const x2 = Number(await xInput.inputValue());
   const y2 = Number(await yInput.inputValue());

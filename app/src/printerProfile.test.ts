@@ -23,6 +23,7 @@ function doc(patch: Partial<LabelDocument> = {}): LabelDocument {
     width_mm: 12,
     height_mm: 20,
     dpi: 300,
+    print_rotation: undefined,
     ...patch,
   };
 }

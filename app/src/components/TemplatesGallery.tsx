@@ -402,9 +402,11 @@ export function TemplatesGallery({ open, onClose, onLoad, modelId }: Props) {
                               {t('templates.tooWideFor', { model: profile.displayName })}
                             </span>
                           )}
-                          <span className="template-badge">
-                            {categoryName(item.category, lang)}
-                          </span>
+                          {category !== item.category && (
+                            <span className="template-badge">
+                              {categoryName(item.category, lang)}
+                            </span>
+                          )}
                         </span>
                         <span className="template-id">{item.id}</span>
                         <span className="template-meta">

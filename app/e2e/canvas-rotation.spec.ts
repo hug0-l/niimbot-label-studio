@@ -13,7 +13,7 @@ async function exportPng(page: Page): Promise<Buffer> {
   return readFileSync(path);
 }
 
-/** Stage geometry of the default 30 × 20 mm document for the current view turn. */
+/** Stage geometry of the default 40 × 12 mm document for the current view turn. */
 async function stageGeometry(page: Page, rotation: number) {
   const area = await page.locator('.canvas-area').boundingBox();
   if (!area) throw new Error('canvas area not visible');
@@ -22,14 +22,14 @@ async function stageGeometry(page: Page, rotation: number) {
     0.5,
     Math.min(
       40,
-      (area.width - 128) / (swap ? 20 : 30),
-      (area.height - 128) / (swap ? 30 : 20),
+      (area.width - 128) / (swap ? 12 : 40),
+      (area.height - 128) / (swap ? 40 : 12),
     ),
   );
   return {
     fit,
-    ox: area.x + (area.width - 30 * fit) / 2,
-    oy: area.y + (area.height - 20 * fit) / 2,
+    ox: area.x + (area.width - 40 * fit) / 2,
+    oy: area.y + (area.height - 12 * fit) / 2,
   };
 }
 
@@ -47,7 +47,7 @@ test('view rotation never changes the exported PNG', async ({ page }) => {
       `Rotate view, currently ${degrees} degrees`,
     );
     // The document itself is untouched.
-    await expect(footer(page)).toContainText('30 × 20 mm');
+    await expect(footer(page)).toContainText('40 × 12 mm');
     const after = await exportPng(page);
     expect(after.equals(before)).toBe(true);
   }
@@ -57,8 +57,8 @@ test('elements stay selectable in every view rotation', async ({ page }) => {
   await gotoApp(page);
   const rotate = page.getByRole('button', { name: /Rotate view/ });
 
-  // The starter QR code is 5 × 5 mm centered at (15, 17) mm: 7 mm below the
-  // label centre. A clockwise view turn moves that point around the centre.
+  // The starter QR code is 9 × 9 mm centred at (33.5, 6) mm: 13.5 mm right of
+  // the label centre (20, 6). A clockwise view turn moves that point.
   for (const rotation of [90, 180, 270, 0]) {
     await rotate.click();
     await expect(rotate).toHaveAttribute(
@@ -66,12 +66,12 @@ test('elements stay selectable in every view rotation', async ({ page }) => {
       `Rotate view, currently ${rotation} degrees`,
     );
     const { fit, ox, oy } = await stageGeometry(page, rotation);
-    const center = { x: ox + 15 * fit, y: oy + 10 * fit };
+    const center = { x: ox + 20 * fit, y: oy + 6 * fit };
     const offsets: Record<number, { x: number; y: number }> = {
-      0: { x: 0, y: 7 * fit },
-      90: { x: -7 * fit, y: 0 },
-      180: { x: 0, y: -7 * fit },
-      270: { x: 7 * fit, y: 0 },
+      0: { x: 13.5 * fit, y: 0 },
+      90: { x: 0, y: 13.5 * fit },
+      180: { x: -13.5 * fit, y: 0 },
+      270: { x: 0, y: -13.5 * fit },
     };
     await page.mouse.click(center.x + offsets[rotation].x, center.y + offsets[rotation].y);
     await expect(footer(page)).toContainText('QR code selected');
@@ -84,8 +84,8 @@ test('dragging still snaps to the grid in a rotated view', async ({ page }) => {
   await rotate.click(); // 90 degrees
 
   const { fit, ox, oy } = await stageGeometry(page, 90);
-  // Rotated QR center: 7 mm left of the label centre.
-  const start = { x: ox + 8 * fit, y: oy + 10 * fit };
+  // Rotated QR center: 13.5 mm below the label centre.
+  const start = { x: ox + 20 * fit, y: oy + 19.5 * fit };
   const xInput = page.locator('#panel-element').getByRole('spinbutton', { name: /^X/ });
   const yInput = page.locator('#panel-element').getByRole('spinbutton', { name: /^Y/ });
 

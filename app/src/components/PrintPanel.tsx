@@ -1,10 +1,13 @@
+import { useEffect, useState } from 'react';
 import type { LabelDocument } from '../types';
 import type { PrinterController } from '../hooks/usePrinter';
 import type { PrintQueueController } from '../hooks/usePrintQueue';
+import { serializeDocument } from '../document';
 import { useT } from '../i18n';
 import { remainingOnRoll } from '../lib/roll';
 import type { RollSnapshot } from '../lib/roll';
-import { effectiveMaxWidthMm, profileForModel } from '../printerProfile';
+import { renderLabelPreview } from '../lib/tauri';
+import { profileForModel } from '../printerProfile';
 import { printMetrics } from '../lib/printMetrics';
 import { normalizeRotation } from '../rotation';
 import type { Rotation } from '../rotation';
@@ -35,7 +38,7 @@ interface Props {
 }
 
 /**
- * Print tab: printer connection, print-quality settings, a preview of the
+ * Print tab: printer connection, print-quality settings, a real preview of the
  * current label at the model's resolution and the batch entry point. Design
  * geometry and paper stay in the Label tab; hardware maintenance lives in the
  * device settings dialog opened from the printer panel.
@@ -58,33 +61,84 @@ export function PrintPanel({
   const profile = profileForModel(modelId);
   const metrics = printMetrics(doc, profile.spec);
   const remaining = roll ? remainingOnRoll(roll) : null;
+  const desktop = printer.desktop;
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  // Real raster preview in the desktop app (browser preview keeps the cheap
+  // schematic thumbnail). Debounced so dragging elements stays smooth.
+  useEffect(() => {
+    if (!desktop) {
+      setPreviewUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      renderLabelPreview(JSON.stringify(serializeDocument(doc)))
+        .then((url) => {
+          if (!cancelled) setPreviewUrl(url);
+        })
+        .catch(() => {
+          if (!cancelled) setPreviewUrl(null);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [desktop, doc]);
 
   return (
     <div>
       <section className="section">
         <h3>{t('printer.title')}</h3>
-        <PrinterPanel printer={printer} />
-        {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
-        <div className="btn-row">
-          <button type="button" className="btn primary" disabled={!canPrint} onClick={onPrint}>
-            {t('print.printLabel')}
-          </button>
-          <button type="button" className="btn ghost" disabled={backendBusy} onClick={onTestBackend}>
-            {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
-          </button>
-        </div>
+        {desktop ? (
+          <>
+            <PrinterPanel printer={printer} />
+            {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
+            <div className="btn-row">
+              <button type="button" className="btn primary" disabled={!canPrint} onClick={onPrint}>
+                {t('print.printLabel')}
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={backendBusy}
+                onClick={onTestBackend}
+              >
+                {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="desktop-card">
+            <p className="desktop-card-title">{t('print.desktopTitle')}</p>
+            <p className="hint">{t('print.desktopBody')}</p>
+          </div>
+        )}
       </section>
 
       <PrintQueuePanel queue={queue} />
 
-      <section className="section">
-        <h3>{t('printSettings.title')}</h3>
-        <PrintSettings key={modelId} spec={profile.spec} paperType={paperType} printer={printer} />
-      </section>
+      {desktop && (
+        <section className="section">
+          <h3>{t('printSettings.title')}</h3>
+          <PrintSettings key={modelId} spec={profile.spec} paperType={paperType} printer={printer} />
+        </section>
+      )}
 
       <section className="section print-preview">
         <h3>{t('print.previewTitle')}</h3>
-        <TemplatePreview doc={doc} />
+        <div className={previewUrl ? 'print-preview-frame real' : 'print-preview-frame'}>
+          {previewUrl ? (
+            <img
+              className="print-preview-image"
+              src={previewUrl}
+              alt={t('print.previewAlt')}
+            />
+          ) : (
+            <TemplatePreview doc={doc} />
+          )}
+        </div>
         <dl className="printer-meta">
           <div>
             <dt>{t('print.previewSize')}</dt>
@@ -96,27 +150,15 @@ export function PrintPanel({
             <dt>{t('print.previewRotation')}</dt>
             <dd>{t('print.rotationAuto', { degrees: normalizeRotation(doc.print_rotation) })}</dd>
           </div>
-          <div>
-            <dt>{t('print.previewDots')}</dt>
-            <dd>
-              {metrics.widthDots} × {metrics.heightDots} dots
-            </dd>
-          </div>
-          <div>
-            <dt>{t('print.previewRows')}</dt>
-            <dd>{t('print.previewRowsValue', { count: metrics.rows })}</dd>
-          </div>
-          <div>
-            <dt>{t('print.previewHead')}</dt>
-            <dd>
-              {metrics.headDots} dots · {effectiveMaxWidthMm(profile.spec)} mm
-            </dd>
-          </div>
-          <div>
-            <dt>{t('print.previewResolution')}</dt>
-            <dd>{profile.spec.dpi} dpi</dd>
-          </div>
         </dl>
+        <p className="hint raster-summary">
+          {t('print.rasterSummary', {
+            width: metrics.widthDots,
+            height: metrics.heightDots,
+            rows: metrics.rows,
+            dpi: profile.spec.dpi,
+          })}
+        </p>
         {!metrics.fitsHead && (
           <div className="model-warning warn">
             {t('print.previewTooWide', {

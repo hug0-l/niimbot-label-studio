@@ -20,16 +20,21 @@ test('paper presets resize the label and changing the form hints at calibration'
   await expect(page.getByText(/Run calibration on the printer/)).toBeHidden();
 });
 
-test('print settings are desktop-gated and disabled without a printer', async ({ page }) => {
+test('print settings are desktop-gated in the browser preview', async ({ page }) => {
   await gotoApp(page);
   await page.getByRole('tab', { name: 'Print' }).click();
 
-  const settings = page
-    .locator('section')
-    .filter({ has: page.getByRole('button', { name: 'Test page' }) });
-  await expect(settings.getByText(/Desktop app only/)).toBeVisible();
-  await expect(settings.getByRole('button', { name: 'Test page' })).toBeDisabled();
-  await expect(settings.getByRole('slider').first()).toBeDisabled();
+  // One clear card replaces the disabled printer form in the browser preview.
+  await expect(page.getByText('Connect a printer in the desktop app')).toBeVisible();
+  await expect(
+    page.getByText(
+      /Printing, RFID roll detection and printer settings are available in the desktop app/,
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Test page' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Print label' })).toHaveCount(0);
+  // The design preview stays available.
+  await expect(page.getByText('Print preview')).toBeVisible();
 });
 
 test('the Print tab previews the label at printer resolution', async ({ page }) => {
@@ -37,12 +42,12 @@ test('the Print tab previews the label at printer resolution', async ({ page }) 
   await page.getByRole('tab', { name: 'Print' }).click();
 
   const preview = page.locator('section').filter({ hasText: 'Print preview' });
-  // Default document 30 × 20 mm at the D11 Pro's 300 dpi -> 354 × 236 dots.
-  await expect(preview.getByText('354 × 236 dots')).toBeVisible();
-  await expect(preview.getByText('236 dot rows')).toBeVisible();
-  // 12 mm print head at 300 dpi = 142 dots; the label is wider.
-  await expect(preview.getByText('142 dots · 12 mm')).toBeVisible();
-  await expect(preview.getByText(/print head only has 142 dots/)).toBeVisible();
+  // Default 40 × 12 mm label, rotated 90°: 142 dots across the head, 472 rows.
+  await expect(preview.getByText('40 × 12 mm').first()).toBeVisible();
+  await expect(preview.getByText('90° (automatic)')).toBeVisible();
+  await expect(preview.getByText(/Raster 142 × 472 dots/)).toBeVisible();
+  await expect(preview.getByText(/472 dot rows/)).toBeVisible();
+  await expect(preview.getByText(/300 dpi/)).toBeVisible();
 
   // Batch entry point opens the mail-merge tab.
   await page.getByRole('button', { name: 'Open batch / mail merge' }).click();

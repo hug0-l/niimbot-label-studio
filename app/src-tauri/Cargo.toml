@@ -24,6 +24,7 @@ futures = "0.3"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+base64 = "0.22"
 
 [features]
 default = []

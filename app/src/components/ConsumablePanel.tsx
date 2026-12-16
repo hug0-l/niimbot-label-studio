@@ -30,6 +30,8 @@ interface Props {
   onApplySize: (widthMm: number, heightMm: number) => void;
   /** Publish the current roll (bounds + catalog state) to the app. */
   onRollChange: (roll: RollSnapshot | null) => void;
+  /** Show a page-level toast for automatic roll application. */
+  onNotify?: (text: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
 interface Notice {
@@ -73,6 +75,7 @@ export function ConsumablePanel({
   onPaperTypeChange,
   onApplySize,
   onRollChange,
+  onNotify,
 }: Props) {
   const t = useT();
   const desktop = printer.desktop;
@@ -139,11 +142,11 @@ export function ConsumablePanel({
       });
       return;
     }
-    setNotice({
-      key: source === 'cloud' ? 'consumable.autoAppliedCloud' : 'consumable.autoApplied',
-      params: { width: size.width_mm, height: size.height_mm, paperWidth: size.paper_width_mm },
-      kind: 'success',
-    });
+    const noticeKey =
+      source === 'cloud' ? 'consumable.autoAppliedCloud' : 'consumable.autoApplied';
+    const params = { width: size.width_mm, height: size.height_mm };
+    setNotice({ key: noticeKey, params, kind: 'success' });
+    onNotify?.(t(noticeKey, params), 'success');
   };
 
   /**
