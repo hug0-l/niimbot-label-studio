@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "width_mm": 40,
+  "height_mm": 12,
+  "dpi": 300,
+  "values": {
+    "name": "冷萃咖啡 400ml",
+    "price": "$89",
+    "was": "原價 $110",
+    "sku": "N-0001"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1.2,
+      "y_mm": 0.7,
+      "w_mm": 37.6,
+      "h_mm": 2.8,
+      "text": "{name}",
+      "font_size_mm": 2.0,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1.2,
+      "y_mm": 3.7,
+      "w_mm": 15,
+      "h_mm": 4.8,
+      "text": "{price}",
+      "font_size_mm": 4.2,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1.2,
+      "y_mm": 8.5,
+      "w_mm": 15,
+      "h_mm": 2.2,
+      "text": "{was}",
+      "font_size_mm": 1.4,
+      "align": "left"
+    },
+    {
+      "type": "barcode",
+      "x_mm": 18.0,
+      "y_mm": 4.2,
+      "w_mm": 20,
+      "h_mm": 4.6,
+      "sym": "code128",
+      "data": "{sku}"
+    }
+  ],
+  "print_rotation": 90
+}

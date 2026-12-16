@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { DEVICE_BY_ID } from './deviceCatalog';
+import { validateDocument } from './printerProfile';
 import {
   BUILTIN_TEMPLATES,
   TEMPLATE_CATEGORIES,
@@ -14,7 +16,7 @@ const area = (template: (typeof BUILTIN_TEMPLATES)[number]): number =>
 
 describe('built-in template library', () => {
   it('loads a document for every template in index.json', () => {
-    expect(BUILTIN_TEMPLATES.length).toBe(28);
+    expect(BUILTIN_TEMPLATES.length).toBe(47);
     expect(BUILTIN_TEMPLATES.every((template) => template.doc !== null)).toBe(true);
   });
 
@@ -62,19 +64,29 @@ describe('built-in template library', () => {
       fitsWidthMm: 12,
     });
     expect(narrow).toHaveLength(
-      BUILTIN_TEMPLATES.filter((template) => template.width_mm <= 12).length,
+      BUILTIN_TEMPLATES.filter((template) => templateWidthMm(template) <= 12).length,
     );
     expect(narrow.length).toBeGreaterThan(0);
     expect(narrow.length).toBeLessThan(all.length);
-    expect(narrow.every((template) => template.width_mm <= 12)).toBe(true);
+    expect(narrow.every((template) => templateWidthMm(template) <= 12)).toBe(true);
   });
 
-  it('checks template widths against a printer', () => {
-    const wide = BUILTIN_TEMPLATES.find((template) => template.width_mm > 12);
+  it('checks the short side of a template against a printer', () => {
+    // Physical 40 × 12 mm templates are landscape: the 12 mm side faces the head.
+    const set = filterTemplates(BUILTIN_TEMPLATES, { query: '', category: 'd11-40x12' });
+    expect(set).toHaveLength(19);
+    expect(set.every((template) => template.width_mm === 40 && template.height_mm === 12)).toBe(
+      true,
+    );
+    expect(set.every((template) => template.doc?.print_rotation === 90)).toBe(true);
+    expect(set.every((template) => templateFitsPrinter(template, 12))).toBe(true);
+
+    const wide = BUILTIN_TEMPLATES.find((template) => templateWidthMm(template) > 12);
     expect(wide).toBeDefined();
-    expect(templateWidthMm(wide!)).toBe(wide!.width_mm);
+    expect(templateWidthMm(wide!)).toBe(Math.min(wide!.width_mm, wide!.height_mm));
     expect(templateFitsPrinter(wide!, 12)).toBe(false);
-    expect(templateFitsPrinter(wide!, wide!.width_mm)).toBe(true);
+    expect(templateFitsPrinter(wide!, templateWidthMm(wide!))).toBe(true);
+    expect(templateFitsPrinter(set[0], 10)).toBe(false);
   });
 
   it('sorts by size, element count, category and name', () => {
@@ -99,6 +111,27 @@ describe('built-in template library', () => {
       expect(order.get(byCategory[i - 1].category) ?? 99).toBeLessThanOrEqual(
         order.get(byCategory[i].category) ?? 99,
       );
+    }
+  });
+
+  it('keeps every 40 × 12 design inside the paper and valid for the D11 Pro', () => {
+    const spec = DEVICE_BY_ID['10039'];
+    const set = filterTemplates(BUILTIN_TEMPLATES, { query: '', category: 'd11-40x12' });
+    for (const template of set) {
+      const doc = template.doc!;
+      expect(doc.values).toBeDefined();
+      expect(Object.keys(doc.values).length).toBeGreaterThan(0);
+      for (const el of doc.elements) {
+        expect(el.x_mm, `${template.id} x`).toBeGreaterThanOrEqual(0);
+        expect(el.y_mm, `${template.id} y`).toBeGreaterThanOrEqual(0);
+        expect(el.x_mm + el.w_mm, `${template.id} right`).toBeLessThanOrEqual(40.01);
+        expect(el.y_mm + el.h_mm, `${template.id} bottom`).toBeLessThanOrEqual(12.01);
+        if ('font_size_mm' in el) {
+          expect(el.font_size_mm, `${template.id} font`).toBeGreaterThanOrEqual(1.4);
+        }
+      }
+      const errors = validateDocument(doc, spec).filter((w) => w.level === 'error');
+      expect(errors, template.id).toEqual([]);
     }
   });
 

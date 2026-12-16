@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "width_mm": 40,
+  "height_mm": 12,
+  "dpi": 300,
+  "values": {
+    "code": "NIIM-40x12-001"
+  },
+  "elements": [
+    {
+      "type": "barcode",
+      "x_mm": 2.5,
+      "y_mm": 1.8,
+      "w_mm": 35,
+      "h_mm": 5.8,
+      "sym": "code128",
+      "data": "{code}"
+    },
+    {
+      "type": "text",
+      "x_mm": 2.5,
+      "y_mm": 8.2,
+      "w_mm": 35,
+      "h_mm": 2.2,
+      "text": "{code}",
+      "font_size_mm": 1.8,
+      "align": "center"
+    }
+  ],
+  "print_rotation": 90
+}

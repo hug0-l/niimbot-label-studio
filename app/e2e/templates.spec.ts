@@ -7,7 +7,7 @@ test('gallery filters, searches, sorts and loads a built-in template', async ({ 
 
   const dialog = page.getByRole('dialog', { name: 'Templates' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('28 templates')).toBeVisible();
+  await expect(dialog.getByText('47 templates')).toBeVisible();
 
   // Category filter: the retail category has six templates.
   await dialog.getByRole('button', { name: 'Retail', exact: true }).click();
@@ -22,7 +22,7 @@ test('gallery filters, searches, sorts and loads a built-in template', async ({ 
   // Clearing the search and the category brings everything back.
   await search.fill('');
   await dialog.getByRole('button', { name: 'All', exact: true }).click();
-  await expect(dialog.getByText('28 templates')).toBeVisible();
+  await expect(dialog.getByText('47 templates')).toBeVisible();
 
   // Sorting by name puts asset-equipment before retail-price-simple.
   await dialog.getByLabel('Sort').selectOption('name');
@@ -41,4 +41,33 @@ test('gallery filters, searches, sorts and loads a built-in template', async ({ 
   await expect(footer(page)).toContainText('300 dpi');
   await expect(footer(page)).toContainText('3 elements');
   await expect(page.getByRole('status')).toContainText('Loaded template price tag');
+});
+
+test('D11 Pro 40 x 12 set adapts to the current roll paper size', async ({ page }) => {
+  await gotoApp(page);
+  await page.getByRole('tab', { name: 'Label' }).click();
+  await page.getByRole('button', { name: '40 × 12 mm' }).click();
+  await expect(footer(page)).toContainText('40 × 12 mm');
+
+  await page.getByRole('button', { name: 'Templates' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Templates' });
+  await dialog.getByRole('button', { name: 'D11 Pro 40 × 12', exact: true }).click();
+  await expect(dialog.getByText('19 templates')).toBeVisible();
+  await dialog.getByRole('button', { name: /d11-40x12-name-badge/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(footer(page)).toContainText('40 × 12 mm');
+  await expect(footer(page)).toContainText('4 elements');
+
+  // Changing the roll length scales the loaded design, and the next template
+  // loads adapted to that same 30 × 12 mm roll instead of its native 40 mm.
+  await page.getByRole('tab', { name: 'Label' }).click();
+  await page.getByRole('button', { name: '30 × 12 mm' }).click();
+  await expect(footer(page)).toContainText('30 × 12 mm');
+  await page.getByRole('button', { name: 'Templates' }).click();
+  const second = page.getByRole('dialog', { name: 'Templates' });
+  await second.getByRole('button', { name: 'D11 Pro 40 × 12', exact: true }).click();
+  await second.getByRole('button', { name: /d11-40x12-cable-patch/ }).click();
+  await expect(second).toBeHidden();
+  await expect(footer(page)).toContainText('30 × 12 mm');
+  await expect(footer(page)).toContainText('4 elements');
 });

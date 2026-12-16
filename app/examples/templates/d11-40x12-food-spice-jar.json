@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "width_mm": 40,
+  "height_mm": 12,
+  "dpi": 300,
+  "values": {
+    "spice": "黑胡椒粒",
+    "opened": "2026-12-14",
+    "best": "2027-12-14",
+    "note": "開封後請密封，置於陰涼處"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1.2,
+      "y_mm": 1.0,
+      "w_mm": 37.6,
+      "h_mm": 4.0,
+      "text": "{spice}",
+      "font_size_mm": 3.0,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1.2,
+      "y_mm": 5.3,
+      "w_mm": 37.6,
+      "h_mm": 2.4,
+      "text": "開封 {opened} · 賞味 {best}",
+      "font_size_mm": 1.8,
+      "align": "center"
+    },
+    {
+      "type": "text",
+      "x_mm": 1.2,
+      "y_mm": 7.9,
+      "w_mm": 37.6,
+      "h_mm": 2.4,
+      "text": "{note}",
+      "font_size_mm": 1.7,
+      "align": "center"
+    }
+  ],
+  "print_rotation": 90
+}

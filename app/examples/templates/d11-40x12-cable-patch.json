@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "width_mm": 40,
+  "height_mm": 12,
+  "dpi": 300,
+  "values": {
+    "cable": "PATCH-12-A",
+    "from": "SW1 Gi1/0/12",
+    "to": "PC-042",
+    "vlan": "20"
+  },
+  "elements": [
+    {
+      "type": "text",
+      "x_mm": 1.4,
+      "y_mm": 1.6,
+      "w_mm": 26,
+      "h_mm": 4.0,
+      "text": "{cable}",
+      "font_size_mm": 2.8,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1.4,
+      "y_mm": 5.6,
+      "w_mm": 26,
+      "h_mm": 2.4,
+      "text": "{from} 到 {to}",
+      "font_size_mm": 1.8,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 1.4,
+      "y_mm": 8.2,
+      "w_mm": 26,
+      "h_mm": 2.2,
+      "text": "VLAN {vlan}",
+      "font_size_mm": 1.7,
+      "align": "left"
+    },
+    {
+      "type": "qr",
+      "x_mm": 31.0,
+      "y_mm": 1.5,
+      "w_mm": 8.8,
+      "h_mm": 8.8,
+      "data": "{cable}",
+      "ec": "M"
+    }
+  ],
+  "print_rotation": 90
+}

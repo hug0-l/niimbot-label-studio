@@ -2,6 +2,13 @@
   "version": 1,
   "categories": [
     {
+      "id": "d11-40x12",
+      "name": {
+        "en": "D11 Pro 40 × 12",
+        "zh-TW": "D11 Pro 40 × 12 標籤組"
+      }
+    },
+    {
       "id": "retail",
       "name": {
         "en": "Retail",
@@ -59,6 +66,290 @@
     }
   ],
   "templates": [
+    {
+      "id": "d11-40x12-name-badge",
+      "category": "d11-40x12",
+      "usecase": "name badge",
+      "tags": [
+        "text",
+        "qr",
+        "office"
+      ],
+      "file": "d11-40x12-name-badge.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-name-tag",
+      "category": "d11-40x12",
+      "usecase": "visitor badge",
+      "tags": [
+        "text",
+        "qr",
+        "office"
+      ],
+      "file": "d11-40x12-name-tag.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-cable-patch",
+      "category": "d11-40x12",
+      "usecase": "cable label",
+      "tags": [
+        "text",
+        "qr",
+        "cable"
+      ],
+      "file": "d11-40x12-cable-patch.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-cable-port",
+      "category": "d11-40x12",
+      "usecase": "patch panel",
+      "tags": [
+        "text",
+        "qr",
+        "cable"
+      ],
+      "file": "d11-40x12-cable-port.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-asset-tag",
+      "category": "d11-40x12",
+      "usecase": "asset tag",
+      "tags": [
+        "text",
+        "qr",
+        "asset"
+      ],
+      "file": "d11-40x12-asset-tag.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-asset-warranty",
+      "category": "d11-40x12",
+      "usecase": "warranty",
+      "tags": [
+        "text",
+        "qr",
+        "asset"
+      ],
+      "file": "d11-40x12-asset-warranty.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-inventory-bin",
+      "category": "d11-40x12",
+      "usecase": "bin label",
+      "tags": [
+        "text",
+        "datamatrix",
+        "asset"
+      ],
+      "file": "d11-40x12-inventory-bin.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-storage-box",
+      "category": "d11-40x12",
+      "usecase": "storage box",
+      "tags": [
+        "text",
+        "qr",
+        "asset"
+      ],
+      "file": "d11-40x12-storage-box.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-food-prep",
+      "category": "d11-40x12",
+      "usecase": "prep label",
+      "tags": [
+        "text",
+        "qr",
+        "food"
+      ],
+      "file": "d11-40x12-food-prep.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-food-spice-jar",
+      "category": "d11-40x12",
+      "usecase": "spice jar",
+      "tags": [
+        "text",
+        "food",
+        "date"
+      ],
+      "file": "d11-40x12-food-spice-jar.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 3
+    },
+    {
+      "id": "d11-40x12-food-allergen",
+      "category": "d11-40x12",
+      "usecase": "allergen",
+      "tags": [
+        "text",
+        "qr",
+        "food"
+      ],
+      "file": "d11-40x12-food-allergen.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-pharmacy-dose",
+      "category": "d11-40x12",
+      "usecase": "medicine",
+      "tags": [
+        "text",
+        "qr",
+        "pharmacy"
+      ],
+      "file": "d11-40x12-pharmacy-dose.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-pharmacy-specimen",
+      "category": "d11-40x12",
+      "usecase": "specimen",
+      "tags": [
+        "text",
+        "qr",
+        "pharmacy"
+      ],
+      "file": "d11-40x12-pharmacy-specimen.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-retail-price",
+      "category": "d11-40x12",
+      "usecase": "price tag",
+      "tags": [
+        "text",
+        "barcode",
+        "retail"
+      ],
+      "file": "d11-40x12-retail-price.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-retail-product",
+      "category": "d11-40x12",
+      "usecase": "product tag",
+      "tags": [
+        "text",
+        "qr",
+        "price",
+        "retail"
+      ],
+      "file": "d11-40x12-retail-product.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-logistics-parcel",
+      "category": "d11-40x12",
+      "usecase": "parcel label",
+      "tags": [
+        "text",
+        "qr",
+        "logistics"
+      ],
+      "file": "d11-40x12-logistics-parcel.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-codes-barcode",
+      "category": "d11-40x12",
+      "usecase": "barcode label",
+      "tags": [
+        "barcode",
+        "codes"
+      ],
+      "file": "d11-40x12-codes-barcode.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 2
+    },
+    {
+      "id": "d11-40x12-codes-qr",
+      "category": "d11-40x12",
+      "usecase": "QR label",
+      "tags": [
+        "qr",
+        "codes"
+      ],
+      "file": "d11-40x12-codes-qr.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
+    {
+      "id": "d11-40x12-codes-serial",
+      "category": "d11-40x12",
+      "usecase": "serial label",
+      "tags": [
+        "text",
+        "qr",
+        "codes"
+      ],
+      "file": "d11-40x12-codes-serial.json",
+      "width_mm": 40,
+      "height_mm": 12,
+      "dpi": 300,
+      "elementCount": 4
+    },
     {
       "id": "retail-price-simple",
       "category": "retail",

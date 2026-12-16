@@ -91,12 +91,18 @@ export interface TemplateFilter {
   fitsWidthMm?: number;
 }
 
-/** Width the template needs: the parsed document's, else the index metadata. */
+/** Smallest canvas side in mm: the width that has to fit across the head. */
 export function templateWidthMm(template: BuiltinTemplate): number {
-  return template.doc?.width_mm ?? template.width_mm;
+  const width = template.doc?.width_mm ?? template.width_mm;
+  const height = template.doc?.height_mm ?? template.height_mm;
+  return Math.min(width, height);
 }
 
-/** Whether a template fits a printer whose widest settable label is `maxWidthMm`. */
+/**
+ * Whether a template fits a printer whose widest settable label is
+ * `maxWidthMm`. Physical-orientation templates are landscape (e.g. 40 × 12),
+ * so the short side, not the canvas width, is what must fit across the head.
+ */
 export function templateFitsPrinter(template: BuiltinTemplate, maxWidthMm: number): boolean {
   return templateWidthMm(template) <= maxWidthMm + 0.01;
 }

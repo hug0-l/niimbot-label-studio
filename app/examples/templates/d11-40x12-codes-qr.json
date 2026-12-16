@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "width_mm": 40,
+  "height_mm": 12,
+  "dpi": 300,
+  "values": {
+    "title": "掃我看菜單",
+    "caption": "台中店 · 2F",
+    "url": "https://menu.example.com/taichung"
+  },
+  "elements": [
+    {
+      "type": "qr",
+      "x_mm": 1.4,
+      "y_mm": 1.4,
+      "w_mm": 9.2,
+      "h_mm": 9.2,
+      "data": "{url}",
+      "ec": "L"
+    },
+    {
+      "type": "text",
+      "x_mm": 12.4,
+      "y_mm": 1.4,
+      "w_mm": 26,
+      "h_mm": 3.6,
+      "text": "{title}",
+      "font_size_mm": 2.8,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 12.4,
+      "y_mm": 5.4,
+      "w_mm": 26,
+      "h_mm": 2.6,
+      "text": "{caption}",
+      "font_size_mm": 1.9,
+      "align": "left"
+    },
+    {
+      "type": "text",
+      "x_mm": 12.4,
+      "y_mm": 8.2,
+      "w_mm": 26,
+      "h_mm": 2.2,
+      "text": "掃描 QR 看更多",
+      "font_size_mm": 1.6,
+      "align": "left"
+    }
+  ],
+  "print_rotation": 90
+}
