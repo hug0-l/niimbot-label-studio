@@ -2964,6 +2964,57 @@ mod tests {
         }
     }
 
+    /// Hardware check: print one 40 x 12 mm label (with Chinese text) on
+    /// COM11 and report timings. Run with
+    /// `cargo test hardware_serial_print -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn hardware_serial_print_40x12_timed() {
+        let state = PrinterState::default();
+        let snapshot = connect_serial_in(&state, "COM11").await.unwrap();
+        println!("connected: {:?}", snapshot.message);
+        let json = r#"{
+            "version": 1, "width_mm": 40, "height_mm": 12, "dpi": 300,
+            "print_rotation": 90,
+            "values": {"title": "無線吸塵器", "value": "NIIM-001"},
+            "elements": [
+                {"type": "text", "x_mm": 1, "y_mm": 1, "w_mm": 20, "h_mm": 4,
+                 "text": "{title}", "font_size_mm": 2.6, "align": "left",
+                 "font_family": "Microsoft JhengHei"},
+                {"type": "text", "x_mm": 1, "y_mm": 5.5, "w_mm": 20, "h_mm": 4,
+                 "text": "NIIMBOT {value}", "font_size_mm": 2.2, "align": "left"},
+                {"type": "barcode", "x_mm": 21, "y_mm": 3, "w_mm": 17, "h_mm": 6,
+                 "sym": "code128", "data": "{value}"}
+            ]
+        }"#;
+        let head_width = {
+            let guard = state.printer.lock().await;
+            guard.as_ref().unwrap().printhead_width()
+        };
+        let render_started = std::time::Instant::now();
+        let (rendered, width) = prepare_label(json, head_width).unwrap();
+        let render_ms = render_started.elapsed().as_millis();
+        let print_started = std::time::Instant::now();
+        {
+            let mut guard = state.printer.lock().await;
+            let link = guard.as_mut().unwrap();
+            print_job_with_timeout(link, &rendered.rows, width)
+                .await
+                .unwrap();
+        }
+        let print_ms = print_started.elapsed().as_millis();
+        println!(
+            "render {render_ms} ms, print {print_ms} ms, {} rows, {} dots wide",
+            rendered.rows.len(),
+            rendered.width_px
+        );
+        assert!(print_ms < 30_000, "print took {print_ms} ms");
+        let mut guard = state.printer.lock().await;
+        if let Some(mut link) = guard.take() {
+            println!("disconnect: {}", link.disconnect().await);
+        }
+    }
+
     #[tokio::test]
     async fn serial_connect_rejects_an_empty_port() {
         let state = PrinterState::default();
