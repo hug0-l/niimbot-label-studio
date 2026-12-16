@@ -12,6 +12,19 @@ export type PaperForm = 'gap' | 'black' | 'continuous' | 'transparent';
 /** Display order of the paper forms. */
 export const PAPER_FORMS: PaperForm[] = ['gap', 'black', 'continuous', 'transparent'];
 
+/** Map a code or label-form name (e.g. official `paperType` "5") to a paper form. */
+export function paperFormFromLabelType(labelType: string): PaperForm | null {
+  const text = labelType.trim().toLowerCase();
+  if (!text) return null;
+  if (isPaperForm(text)) return text;
+  const numeric = Number(text);
+  if (!Number.isFinite(numeric)) return null;
+  for (const [form, code] of Object.entries(PAPER_FORM_CODES) as Array<[PaperForm, number]>) {
+    if (code === numeric) return form;
+  }
+  return null;
+}
+
 export const DEFAULT_PAPER_FORM: PaperForm = 'gap';
 
 /** SetLabelType (`0x23`) code for each paper form (NIIMBOT paper types). */

@@ -61,6 +61,32 @@ State machine in `app/src/hooks/usePrinter.ts`:
 - The panel, toolbar chip and footer show the state (`Reconnecting (attempt
   N)…`).
 
+## Automatic roll setup and adaptive designs
+
+- On connect (and when pressing **Read RFID & apply**) the paper RFID tag is
+  read. The key (barcode, UUID fallback) is looked up in the local catalog
+  first; when missing, one official lookup is made and the result is cached in
+  `consumables.json` for offline reuse.
+- Catalog / official sizes describe the outer paper (e.g. a 14 × 40 mm roll
+  reports `40 × 14`). `rollCanvasSize` turns that into the physical canvas:
+  length on x, printable width on y clipped to the model's printable width
+  (`40 × 14` on the D11 Pro becomes `40 × 12`).
+- The size is applied automatically, and the current design is adapted with
+  `adaptDocumentToSize`: boxes scale by the width/height ratios, text and
+  corner radii scale by the smaller ratio (so changing only the label length
+  stretches the layout without changing glyph size), QR/Data Matrix boxes stay
+  square and centred, and every box is clamped inside the new paper.
+- Printer settings are sent automatically after applying the size: the model's
+  default density, speed 2, the label-type code of the detected paper form,
+  thermal mode and one copy (`defaultPrinterSettings`). The official lookup's
+  `paperType` (1 gap, 2 black mark, 3 continuous, 5 transparent) selects and
+  saves the paper form when present.
+- Paper preset chips use the same size-apply path, so switching preset scales
+  the current design instead of leaving elements overflowing.
+- Loading a template while the document is on a roll canvas adapts the
+  template to the current paper size; on a default/unsized document the
+  template keeps its native size.
+
 ## Print queue
 
 Implemented in `app/src/hooks/usePrintQueue.ts` with pure helpers in

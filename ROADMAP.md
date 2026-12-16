@@ -32,6 +32,11 @@ Updated: 2026-12-15
   rotation (0/90/180/270 around the centre on canvas, export and print),
   landscape physical-orientation paper presets, automatic print-rotation fit
   on size changes, direct print-rotation buttons in the Print tab
+- Automatic roll setup: on connect / RFID read, resolve paper size from the
+  local catalog or one cached official lookup, normalize outer paper size to
+  the printable canvas (e.g. `40 × 14` → `40 × 12`), scale the design with
+  `adaptDocumentToSize`, send printer settings automatically; paper presets
+  and templates adapt to the current paper size
 
 ## Queued
 

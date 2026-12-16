@@ -7,6 +7,7 @@ import {
   PAPER_PRESET_HEIGHTS_MM,
   isPaperForm,
   matchesPreset,
+  paperFormFromLabelType,
   paperPresets,
   paperPreview,
   presetFitsModel,
@@ -52,6 +53,17 @@ describe('paper helpers', () => {
     expect(isPaperForm('ribbon')).toBe(false);
     expect(sanitizePaperForm(undefined)).toBe('gap');
     expect(sanitizePaperForm('ribbon')).toBe('gap');
+  });
+
+  it('maps paper-type codes and names to paper forms', () => {
+    expect(paperFormFromLabelType('1')).toBe('gap');
+    expect(paperFormFromLabelType('2')).toBe('black');
+    expect(paperFormFromLabelType(' 5 ')).toBe('transparent');
+    expect(paperFormFromLabelType('continuous')).toBe('continuous');
+    expect(paperFormFromLabelType('GAP')).toBe('gap');
+    expect(paperFormFromLabelType('99')).toBeNull();
+    expect(paperFormFromLabelType('')).toBeNull();
+    expect(paperFormFromLabelType('ribbon')).toBeNull();
   });
 
   it('maps every paper form to its protocol label type', () => {

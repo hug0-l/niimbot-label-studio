@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createElement, elementSummary, parseDocument, serializeDocument } from './document';
+import {
+  adaptDocumentToSize,
+  createElement,
+  elementSummary,
+  parseDocument,
+  serializeDocument,
+} from './document';
 import type { ElementType, LabelDocument } from './types';
 
 function blank(elements: LabelDocument['elements'] = []): LabelDocument {
@@ -146,5 +152,85 @@ describe('document model', () => {
     expect(json.elements[2]).not.toHaveProperty('rotation');
     const restored = parseDocument(JSON.parse(JSON.stringify(json)));
     expect(restored.elements.map((el) => el.rotation ?? 0)).toEqual([90, 90, 0]);
+  });
+
+  it('adapts a design to a new label size without spilling off the paper', () => {
+    const doc: LabelDocument = {
+      ...blank([
+        {
+          id: 't',
+          type: 'text',
+          x_mm: 2,
+          y_mm: 2,
+          w_mm: 26,
+          h_mm: 4,
+          text: 'Title',
+          font_size_mm: 3,
+          align: 'left',
+        },
+        {
+          id: 'q',
+          type: 'qr',
+          x_mm: 22,
+          y_mm: 7,
+          w_mm: 5,
+          h_mm: 5,
+          data: 'X',
+          ec: 'M',
+        },
+        {
+          id: 'r',
+          type: 'material',
+          x_mm: 1,
+          y_mm: 1,
+          w_mm: 4,
+          h_mm: 4,
+          material: 'PET',
+          fill: false,
+          radius_mm: 1,
+          font_size_mm: 2,
+        },
+      ]),
+      width_mm: 30,
+      height_mm: 12,
+    };
+
+    // Wider paper (same height): x stretches, y/font size stay unchanged.
+    const wide = adaptDocumentToSize(doc, 40, 12);
+    expect(wide.width_mm).toBe(40);
+    expect(wide.height_mm).toBe(12);
+    const wideText = wide.elements[0] as Extract<LabelDocument['elements'][number], { type: 'text' }>;
+    expect(wideText.x_mm).toBeCloseTo(2 * (40 / 30), 1);
+    expect(wideText.w_mm).toBeCloseTo(26 * (40 / 30), 1);
+    expect(wideText.y_mm).toBe(2);
+    expect(wideText.h_mm).toBe(4);
+    expect(wideText.font_size_mm).toBe(3);
+
+    // Narrower paper: widths, positions and text shrink along x (min ratio).
+    const narrow = adaptDocumentToSize(doc, 15, 12);
+    const narrowText = narrow.elements[0] as typeof wideText;
+    expect(narrowText.w_mm).toBeCloseTo(13, 1);
+    expect(narrowText.font_size_mm).toBeCloseTo(1.5, 2);
+    expect(narrowText.y_mm).toBe(2);
+
+    // The QR code stays square even when the canvas aspect changes.
+    const taller = adaptDocumentToSize(doc, 30, 18);
+    const qr = taller.elements[1] as Extract<LabelDocument['elements'][number], { type: 'qr' }>;
+    expect(qr.w_mm).toBe(qr.h_mm);
+    expect(qr.x_mm + qr.w_mm).toBeLessThanOrEqual(30);
+    expect(qr.y_mm + qr.h_mm).toBeLessThanOrEqual(18);
+
+    // Every adapted element box stays inside the target paper.
+    for (const target of [wide, narrow, taller]) {
+      for (const el of target.elements) {
+        expect(el.x_mm).toBeGreaterThanOrEqual(0);
+        expect(el.y_mm).toBeGreaterThanOrEqual(0);
+        expect(el.x_mm + el.w_mm).toBeLessThanOrEqual(target.width_mm + 0.011);
+        expect(el.y_mm + el.h_mm).toBeLessThanOrEqual(target.height_mm + 0.011);
+      }
+    }
+
+    // Same size returns the document untouched (same reference).
+    expect(adaptDocumentToSize(doc, 30, 12)).toBe(doc);
   });
 });

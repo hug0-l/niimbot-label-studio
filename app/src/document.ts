@@ -524,6 +524,70 @@ export function serializeDocument(doc: LabelDocument): LabelDocumentJson {
   };
 }
 
+/**
+ * Adapt a document (design or template) to a new canvas size.
+ *
+ * Boxes scale with the target aspect (x by width ratio, y by height ratio),
+ * text and corner radii scale by the smaller ratio so only the changed axis
+ * stretches when the paper width stays the same (e.g. 40 × 12 → 30 × 12).
+ * QR/Data Matrix boxes stay square and are centred in their scaled cell;
+ * every box is clamped inside the new paper so nothing spills off the label.
+ * Element rotation and the document's values are preserved.
+ */
+export function adaptDocumentToSize(
+  doc: LabelDocument,
+  widthMm: number,
+  heightMm: number,
+): LabelDocument {
+  const width = round2(Math.max(1, widthMm));
+  const height = round2(Math.max(1, heightMm));
+  if (
+    Math.abs(doc.width_mm - width) < 0.005 &&
+    Math.abs(doc.height_mm - height) < 0.005
+  ) {
+    return doc;
+  }
+  const sx = width / Math.max(0.01, doc.width_mm);
+  const sy = height / Math.max(0.01, doc.height_mm);
+  const fontScale = Math.min(sx, sy);
+  const minSide = 0.5;
+  const elements = doc.elements.map((el) => {
+    const scaledW = el.w_mm * sx;
+    const scaledH = el.h_mm * sy;
+    let x = el.x_mm * sx;
+    let y = el.y_mm * sy;
+    let w = scaledW;
+    let h = scaledH;
+    if (el.type === 'qr' || el.type === 'datamatrix') {
+      const side = Math.max(minSide, Math.min(scaledW, scaledH));
+      x += (scaledW - side) / 2;
+      y += (scaledH - side) / 2;
+      w = side;
+      h = side;
+    }
+    w = Math.min(width, Math.max(minSide, w));
+    h = Math.min(height, Math.max(minSide, h));
+    x = Math.min(Math.max(0, x), Math.max(0, width - w));
+    y = Math.min(Math.max(0, y), Math.max(0, height - h));
+    const next = {
+      ...el,
+      x_mm: round2(x),
+      y_mm: round2(y),
+      w_mm: round2(w),
+      h_mm: round2(h),
+    } as LabelElement;
+    const sized = next as unknown as { font_size_mm?: number; radius_mm?: number };
+    if (typeof sized.font_size_mm === 'number') {
+      sized.font_size_mm = round2(Math.max(0.5, sized.font_size_mm * fontScale));
+    }
+    if (typeof sized.radius_mm === 'number') {
+      sized.radius_mm = round2(Math.max(0, sized.radius_mm * fontScale));
+    }
+    return next;
+  });
+  return { ...doc, width_mm: width, height_mm: height, elements };
+}
+
 export function duplicateElement(el: LabelElement): LabelElement {
   return {
     ...el,

@@ -125,10 +125,19 @@ test('overflowing elements get a red outline on the part outside the paper', asy
   page,
 }) => {
   await gotoApp(page);
-  // The starter 30 x 20 mm label is taller than the 12 mm printable width after
-  // switching the paper preset: its elements stick out below the paper.
+  // Switching to the 30 x 12 mm preset adapts the design to fit, so no
+  // overflow. Manually shrinking the custom height afterwards (without the
+  // preset adaptation) makes the lower elements stick out below the paper.
   await page.getByRole('tab', { name: 'Label' }).click();
   await page.getByRole('button', { name: '30 × 12 mm' }).click();
+  expect((await canvasColorCounts(page)).red).toBeLessThan(50);
+
+  await page.getByRole('button', { name: 'Custom', exact: true }).click();
+  const height = page
+    .locator('#panel-label')
+    .getByRole('spinbutton', { name: /^Height/ });
+  await height.fill('8');
+  await height.press('Enter');
 
   const guidesOn = (await canvasColorCounts(page)).red;
   expect(guidesOn).toBeGreaterThan(2000);

@@ -2107,6 +2107,27 @@ fn find_label_size(value: &serde_json::Value) -> Option<(f64, f64)> {
     None
 }
 
+/// First `paperType` code in a JSON tree (1 gap, 2 black mark, 3 continuous,
+/// 5 transparent), if the endpoint reports one.
+fn find_paper_type(value: &serde_json::Value) -> Option<u8> {
+    let mut queue = std::collections::VecDeque::from([value]);
+    while let Some(node) = queue.pop_front() {
+        match node {
+            serde_json::Value::Object(map) => {
+                if let Some(code) = map.get("paperType").and_then(|v| v.as_u64()) {
+                    if (1..=255).contains(&code) {
+                        return Some(code as u8);
+                    }
+                }
+                queue.extend(map.values());
+            }
+            serde_json::Value::Array(items) => queue.extend(items),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Look up an official label size by consumable one-code (read-only).
 ///
 /// Uses the public endpoint documented by the community wiki; no account token
@@ -2140,10 +2161,13 @@ async fn query_official_label_size(barcode: String) -> Result<LabelSizeEntry, St
         let preview: String = body.to_string().chars().take(300).collect();
         format!("official lookup response has no label size: {preview}")
     })?;
+    let label_type = find_paper_type(&body)
+        .map(|code| code.to_string())
+        .unwrap_or_default();
     Ok(LabelSizeEntry {
         width_mm,
         height_mm,
-        label_type: String::new(),
+        label_type,
         material: String::new(),
         note: "official".to_string(),
         updated: iso_now(),
@@ -2152,18 +2176,24 @@ async fn query_official_label_size(barcode: String) -> Result<LabelSizeEntry, St
 
 #[cfg(test)]
 mod official_tests {
-    use super::find_label_size;
+    use super::{find_label_size, find_paper_type};
 
     #[test]
-    fn finds_the_first_label_size_pair() {
+    fn finds_the_first_label_size_pair_and_paper_type() {
         let v = serde_json::json!({
-            "data": { "template": {
-                "width": 12.0, "height": 22.0,
-                "elements": [{ "width": 3, "height": 3 }]
-            }}
+            "data": {
+                "width": 40.0, "height": 14.0, "paperType": 5,
+                "template": {
+                    "width": 12.0, "height": 22.0,
+                    "elements": [{ "width": 3, "height": 3 }]
+                }
+            }
         });
-        assert_eq!(find_label_size(&v), Some((12.0, 22.0)));
+        assert_eq!(find_label_size(&v), Some((40.0, 14.0)));
+        assert_eq!(find_paper_type(&v), Some(5));
         assert_eq!(find_label_size(&serde_json::json!({ "x": 1 })), None);
+        assert_eq!(find_paper_type(&serde_json::json!({ "paperType": 0 })), None);
+        assert_eq!(find_paper_type(&serde_json::json!({ "paperType": "gap" })), None);
         assert_eq!(find_label_size(&serde_json::json!([{ "width": 0, "height": 5 }])), None);
     }
 }

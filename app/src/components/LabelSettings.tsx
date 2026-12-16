@@ -33,6 +33,8 @@ interface Props {
   onPaperTypeChange: (paperType: PaperForm) => void;
   /** Apply the model's dpi and width limit to the document. */
   onApplyModelDefaults: () => void;
+  /** Apply a paper size, scaling the current design to fit it. */
+  onApplySize: (widthMm: number, heightMm: number) => void;
   printer: PrinterController;
   /** Last RFID roll read, shared with the Data tab's batch estimate. */
   onRollChange: (roll: RollSnapshot | null) => void;
@@ -46,6 +48,7 @@ export function LabelSettings({
   paperType,
   onPaperTypeChange,
   onApplyModelDefaults,
+  onApplySize,
   printer,
   onRollChange,
 }: Props) {
@@ -213,7 +216,7 @@ export function LabelSettings({
                 title={fits ? undefined : t('paper.presetTooLong')}
                 onClick={() => {
                   setCustomOpen(false);
-                  onChange({ width_mm: preset.width_mm, height_mm: preset.height_mm });
+                  onApplySize(preset.width_mm, preset.height_mm);
                 }}
               >
                 {preset.width_mm} × {preset.height_mm} mm
@@ -284,7 +287,10 @@ export function LabelSettings({
         <h3>{t('consumable.title')}</h3>
         <ConsumablePanel
           printer={printer}
-          onApplySize={(width_mm, height_mm) => onChange({ width_mm, height_mm })}
+          spec={profile.spec}
+          paperType={paperType}
+          onPaperTypeChange={onPaperTypeChange}
+          onApplySize={onApplySize}
           onRollChange={onRollChange}
         />
       </section>

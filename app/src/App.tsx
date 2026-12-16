@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { ElementType, ImageElement, LabelDocument, LabelElement } from './types';
 import {
+  adaptDocumentToSize,
   createBlankDocument,
   createElement,
   createStarterDocument,
@@ -72,6 +73,7 @@ import {
 } from './printerProfile';
 import { fitPrintRotation, normalizeRotation } from './rotation';
 import type { Rotation } from './rotation';
+import { isRollCanvas } from './lib/rollAuto';
 import { CanvasStage } from './components/CanvasStage';
 import type { CanvasStageHandle } from './components/CanvasStage';
 import type { ElementPatch } from './components/ElementNode';
@@ -636,6 +638,30 @@ export default function App() {
     [editDoc],
   );
 
+  /**
+   * Apply a paper/roll size and adapt the design to it: elements scale and
+   * clamp inside the new label, and the print rotation is refitted to the
+   * model's head. Used by paper presets and the RFID auto-apply flow.
+   */
+  const applyLabelSize = useCallback(
+    (widthMm: number, heightMm: number) => {
+      editDoc((d) => {
+        const spec = profileForModel(modelId).spec;
+        const adapted = adaptDocumentToSize(d, widthMm, heightMm);
+        return {
+          ...adapted,
+          print_rotation: fitPrintRotation(
+            adapted.width_mm,
+            adapted.height_mm,
+            adapted.print_rotation,
+            effectiveMaxWidthMm(spec),
+          ),
+        };
+      });
+    },
+    [editDoc, modelId],
+  );
+
   /** Move one element up/down in the stack (up = towards the front). */
   const moveLayer = useCallback((id: string, dir: 'up' | 'down') => {
     editDoc((d) => {
@@ -973,7 +999,24 @@ export default function App() {
   };
 
   const loadTemplate = (template: LabelDocument, name: string) => {
-    setDoc(template);
+    const spec = profileForModel(modelId).spec;
+    // When the document is already on a physical roll canvas, adapt the
+    // template to that paper size instead of replacing it with the template's
+    // native size. A default/unsized canvas keeps the template's own size.
+    const target = isRollCanvas(doc, spec)
+      ? {
+          ...adaptDocumentToSize(template, doc.width_mm, doc.height_mm),
+        }
+      : template;
+    setDoc({
+      ...target,
+      print_rotation: fitPrintRotation(
+        target.width_mm,
+        target.height_mm,
+        target.print_rotation,
+        effectiveMaxWidthMm(spec),
+      ),
+    });
     setSelectedId(null);
     setEditorState({});
     setTab('element');
@@ -1314,6 +1357,7 @@ export default function App() {
                 paperType={paperType}
                 onPaperTypeChange={setPaperType}
                 onApplyModelDefaults={applyDefaults}
+                onApplySize={applyLabelSize}
                 printer={printer}
                 onRollChange={applyRoll}
               />

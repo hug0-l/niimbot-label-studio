@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { DeviceSpec } from '../deviceCatalog';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
 import { consumableKey, remainingLabels } from '../lib/consumable';
 import type { RollSnapshot } from '../lib/roll';
+import { defaultPrinterSettings, rollCanvasSize } from '../lib/rollAuto';
+import { paperFormFromLabelType } from '../paper';
+import type { PaperForm } from '../paper';
 import {
+  configurePrinter,
   deleteLabelSize,
   getLabelSize,
   queryOfficialLabelSize,
@@ -15,7 +20,13 @@ import { NumberInput } from './NumberInput';
 
 interface Props {
   printer: PrinterController;
-  /** Apply a catalog size to the label document. */
+  /** Selected printer model; its printable width clips wide rolls. */
+  spec: DeviceSpec;
+  /** Paper form applied to the printer's label-type setting. */
+  paperType: PaperForm;
+  /** Update the paper form when the roll metadata names one (e.g. paperType 5). */
+  onPaperTypeChange: (paperType: PaperForm) => void;
+  /** Apply a catalog size to the label document (adapts the design). */
   onApplySize: (widthMm: number, heightMm: number) => void;
   /** Publish the current roll (bounds + catalog state) to the app. */
   onRollChange: (roll: RollSnapshot | null) => void;
@@ -38,7 +49,7 @@ interface FormState {
 const EMPTY_FORM: FormState = { width: 30, height: 20, labelType: '', material: '', note: '' };
 
 /** Which catalog action is in flight, for button labels and disabling. */
-type BusyAction = 'lookup' | 'save' | 'delete' | 'official' | null;
+type BusyAction = 'lookup' | 'save' | 'delete' | 'official' | 'apply' | null;
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -55,10 +66,21 @@ function formFromEntry(entry: LabelSizeEntry): FormState {
 }
 
 /** RFID tag reader and local consumable catalog, shown in the Label tab. */
-export function ConsumablePanel({ printer, onApplySize, onRollChange }: Props) {
+export function ConsumablePanel({
+  printer,
+  spec,
+  paperType,
+  onPaperTypeChange,
+  onApplySize,
+  onRollChange,
+}: Props) {
   const t = useT();
   const desktop = printer.desktop;
   const connected = printer.connected !== null;
+  const connectedAddress = printer.connected?.address ?? null;
+  const connectedSerial = printer.connected?.serial_number ?? null;
+  /** Last connection for which the RFID tag was read automatically. */
+  const autoReadKey = useRef<string | null>(null);
   const [tag, setTag] = useState<RfidInfo | null>(null);
   const [reading, setReading] = useState(false);
   const [key, setKey] = useState('');
@@ -98,6 +120,37 @@ export function ConsumablePanel({ printer, onApplySize, onRollChange }: Props) {
     }
   };
 
+  /** Apply a looked-up size to the canvas and push matching printer settings. */
+  const applyResolved = async (
+    found: LabelSizeEntry,
+    source: 'local' | 'cloud' | 'manual',
+  ) => {
+    const size = rollCanvasSize(found.width_mm, found.height_mm, spec);
+    onApplySize(size.width_mm, size.height_mm);
+    const form = paperFormFromLabelType(found.label_type) ?? paperType;
+    if (form !== paperType) onPaperTypeChange(form);
+    try {
+      await configurePrinter(defaultPrinterSettings(spec, form));
+    } catch (err) {
+      setNotice({
+        key: 'consumable.autoSettingsFailed',
+        params: { error: errorText(err) },
+        kind: 'error',
+      });
+      return;
+    }
+    setNotice({
+      key: source === 'cloud' ? 'consumable.autoAppliedCloud' : 'consumable.autoApplied',
+      params: { width: size.width_mm, height: size.height_mm, paperWidth: size.paper_width_mm },
+      kind: 'success',
+    });
+  };
+
+  /**
+   * Read the paper RFID tag, resolve its size from the local catalog (falling
+   * back to one official cloud lookup and caching the result), then apply the
+   * size to the canvas and the model/paper settings to the printer.
+   */
   const read = async () => {
     setReading(true);
     setNotice(null);
@@ -105,13 +158,51 @@ export function ConsumablePanel({ printer, onApplySize, onRollChange }: Props) {
       const info = await readRfid('paper');
       setTag(info);
       const tagKey = consumableKey(info);
-      if (tagKey) {
-        setKey(tagKey);
-        await lookup(tagKey);
-      } else {
+      if (!tagKey) {
         setEntry(null);
         setLookedUp(false);
+        return;
       }
+      setKey(tagKey);
+      let found: LabelSizeEntry | null = null;
+      let source: 'local' | 'cloud' = 'local';
+      try {
+        found = await getLabelSize(tagKey);
+      } catch {
+        found = null;
+      }
+      if (!found) {
+        try {
+          const official = await queryOfficialLabelSize(tagKey);
+          source = 'cloud';
+          found = official;
+          try {
+            found = await saveLabelSize(tagKey, {
+              width_mm: official.width_mm,
+              height_mm: official.height_mm,
+              label_type: official.label_type,
+              material: official.material,
+              note: official.note || 'official',
+            });
+          } catch {
+            // Caching is best effort; the size is still applied below.
+          }
+        } catch (err) {
+          setEntry(null);
+          setLookedUp(true);
+          setForm(EMPTY_FORM);
+          setNotice({
+            key: 'consumable.autoUnknown',
+            params: { key: tagKey, error: errorText(err) },
+            kind: 'error',
+          });
+          return;
+        }
+      }
+      setEntry(found);
+      setLookedUp(true);
+      setForm(formFromEntry(found));
+      await applyResolved(found, source);
     } catch (err) {
       setNotice({ key: 'consumable.readFailed', params: { error: errorText(err) }, kind: 'error' });
     } finally {
@@ -175,7 +266,20 @@ export function ConsumablePanel({ printer, onApplySize, onRollChange }: Props) {
     setBusy('official');
     setNotice(null);
     try {
-      const found = await queryOfficialLabelSize(target);
+      const official = await queryOfficialLabelSize(target);
+      let found = official;
+      try {
+        // Cache the one-off cloud lookup locally for offline reuse.
+        found = await saveLabelSize(target, {
+          width_mm: official.width_mm,
+          height_mm: official.height_mm,
+          label_type: official.label_type,
+          material: official.material,
+          note: official.note || 'official',
+        });
+      } catch {
+        // Keep showing the cloud result even if the cache write fails.
+      }
       setEntry(found);
       setLookedUp(true);
       setForm(formFromEntry(found));
@@ -190,14 +294,15 @@ export function ConsumablePanel({ printer, onApplySize, onRollChange }: Props) {
     }
   };
 
-  const apply = () => {
-    if (!entry) return;
-    onApplySize(entry.width_mm, entry.height_mm);
-    setNotice({
-      key: 'consumable.applied',
-      params: { width: entry.width_mm, height: entry.height_mm },
-      kind: 'success',
-    });
+  const apply = async () => {
+    if (!entry || busy !== null) return;
+    setBusy('apply');
+    setNotice(null);
+    try {
+      await applyResolved(entry, 'manual');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const remaining = tag ? remainingLabels(tag) : null;
@@ -217,6 +322,21 @@ export function ConsumablePanel({ printer, onApplySize, onRollChange }: Props) {
       updated: new Date().toISOString(),
     });
   }, [tag, entry, onRollChange]);
+
+  // When the printer connects (or reconnects), read the paper roll once and
+  // auto-apply its size and printer settings. A manual read button stays
+  // available for swapping rolls while connected.
+  useEffect(() => {
+    if (!desktop || !connectedAddress) {
+      autoReadKey.current = null;
+      return;
+    }
+    const key = `${connectedAddress}:${connectedSerial ?? ''}`;
+    if (autoReadKey.current === key) return;
+    autoReadKey.current = key;
+    void read();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop, connectedAddress, connectedSerial]);
 
   return (
     <div className="printer-panel">
@@ -351,8 +471,13 @@ export function ConsumablePanel({ printer, onApplySize, onRollChange }: Props) {
               <p className="hint">{t('consumable.updated', { date: entry.updated })}</p>
             )}
             <div className="btn-row">
-              <button type="button" className="btn" onClick={apply}>
-                {t('consumable.apply')}
+              <button
+                type="button"
+                className="btn"
+                disabled={busy !== null}
+                onClick={() => void apply()}
+              >
+                {busy === 'apply' ? t('consumable.applying') : t('consumable.apply')}
               </button>
               <button
                 type="button"
