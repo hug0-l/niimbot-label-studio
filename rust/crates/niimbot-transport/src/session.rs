@@ -786,6 +786,11 @@ impl<T: Transport> PrinterSession<T> {
             let mut last_error = 0;
             for poll in 0..=self.config.max_polls {
                 let status = self.print_status().await?;
+                #[cfg(debug_assertions)]
+                eprintln!(
+                    "[niimbot] PrintStatus poll {poll}: page {} print {} feed {}",
+                    status.page, status.print_percent, status.feed_percent
+                );
                 if status.is_page_complete(pages) {
                     complete = true;
                     break;
