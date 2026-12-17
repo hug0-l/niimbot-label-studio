@@ -1,6 +1,6 @@
 [package]
 name = "niimbot-label-studio"
-version = "0.1.0"
+version = "0.5.0"
 description = "Desktop label editor for NIIMBOT printers"
 edition = "2021"
 

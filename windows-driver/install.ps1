@@ -7,7 +7,8 @@
 param(
     [string]$BuildTools = 'C:\BuildTools',
     [string]$PrinterName = 'NIIMBOT D11 Pro',
-    [string]$SignCertSubject = 'CN=NIIMBOT Community Test Driver'
+    [string]$SignCertSubject = 'CN=NIIMBOT Community Test Driver',
+    [switch]$Rebuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,15 +39,18 @@ foreach ($tool in @($inf2cat, $signtool)) {
     if (-not (Test-Path $tool)) { throw "Required tool not found: $tool" }
 }
 
-# 1. Build the port monitor DLL (x64).
-$vcvars = Join-Path $BuildTools 'VC\Auxiliary\Build\vcvars64.bat'
-if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found: $vcvars" }
-$buildCmd = 'call "' + $vcvars + '" >nul && cd /d "' + $root + '" && ' +
-    'cl /nologo /O2 /LD /EHsc /DUNICODE /D_UNICODE NiimbotPortMonitor.cpp ' +
-    '/link /DEF:NiimbotPortMonitor.def /OUT:NiimbotPortMonitor.dll ' +
-    'winspool.lib user32.lib advapi32.lib'
-cmd /c $buildCmd
-if ($LASTEXITCODE -ne 0) { throw 'Failed to build NiimbotPortMonitor.dll.' }
+# 1. Build the port monitor DLL (x64) unless a prebuilt DLL is shipped and no
+#    rebuild was requested (end-user driver packages bundle the DLL).
+if ($Rebuild -or -not (Test-Path $monitorDll)) {
+    $vcvars = Join-Path $BuildTools 'VC\Auxiliary\Build\vcvars64.bat'
+    if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found: $vcvars (install VS Build Tools or ship NiimbotPortMonitor.dll)" }
+    $buildCmd = 'call "' + $vcvars + '" >nul && cd /d "' + $root + '" && ' +
+        'cl /nologo /O2 /LD /EHsc /DUNICODE /D_UNICODE NiimbotPortMonitor.cpp ' +
+        '/link /DEF:NiimbotPortMonitor.def /OUT:NiimbotPortMonitor.dll ' +
+        'winspool.lib user32.lib advapi32.lib'
+    cmd /c $buildCmd
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to build NiimbotPortMonitor.dll.' }
+}
 if (-not (Test-Path $monitorDll)) { throw 'NiimbotPortMonitor.dll was not produced.' }
 
 # 2. Ensure a local test-signing certificate exists and is trusted.
