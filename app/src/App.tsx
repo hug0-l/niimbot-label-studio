@@ -588,12 +588,23 @@ export default function App() {
     writeCutRadius(radiusMm);
   }, []);
 
-  /** Select a printer model; remembered across sessions in localStorage. */
-  const changeModel = useCallback((id: string) => {
-    const next = sanitizeModelId(id);
-    setModelId(next);
-    writeModelId(next);
-  }, []);
+  /** Select a printer model; remembered across sessions in localStorage.
+   * Document DPI and the default print turn follow the model so templates and
+   * existing designs print at the right physical scale on 203/300 dpi models. */
+  const changeModel = useCallback(
+    (id: string) => {
+      const next = sanitizeModelId(id);
+      setModelId(next);
+      writeModelId(next);
+      const spec = profileForModel(next).spec;
+      editDoc((d) => ({
+        ...d,
+        dpi: spec.dpi,
+        print_rotation: normalizeRotation(spec.printDirection),
+      }));
+    },
+    [editDoc],
+  );
 
   /** Apply the selected model's resolution and width limit to the document. */
   const applyDefaults = useCallback(() => {
@@ -1010,6 +1021,9 @@ export default function App() {
       : template;
     setDoc({
       ...target,
+      // Templates are authored in millimetres; rasterise at the selected
+      // model's resolution so 203 dpi models do not print at 300 dpi scale.
+      dpi: spec.dpi,
       print_rotation: fitPrintRotation(
         target.width_mm,
         target.height_mm,
