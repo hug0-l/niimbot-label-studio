@@ -3184,6 +3184,40 @@ mod tests {
         }
     }
 
+    /// Hardware check: apply the automatic roll printer settings (no 0x22) on
+    /// COM11 and verify the commands are accepted/skipped cleanly.
+    #[tokio::test]
+    #[ignore]
+    async fn hardware_serial_configure_auto_settings() {
+        let state = PrinterState::default();
+        let _snapshot = connect_serial_in(&state, "COM11").await.unwrap();
+        let settings = ConfigureSettings {
+            density: Some(3),
+            label_type: Some(1),
+            print_mode: Some(1),
+            ..ConfigureSettings::default()
+        };
+        let plan = configure_plan(&settings);
+        let mut guard = state.printer.lock().await;
+        let connected = guard.as_mut().unwrap();
+        let mut sent = 0;
+        let mut skipped = Vec::new();
+        for command in &plan {
+            match send_printer_command(connected, command).await {
+                Ok(()) => sent += 1,
+                Err(err) if is_unsupported_setting(&err) => {
+                    skipped.push(format!("0x{:02x}", command.opcode));
+                }
+                Err(err) => panic!("configure command failed: {err}"),
+            }
+        }
+        println!("auto settings: sent {sent}, skipped {skipped:?}");
+        assert!(sent >= 2, "expected density/label type commands to be accepted");
+        if let Some(mut link) = guard.take() {
+            println!("disconnect: {}", link.disconnect().await);
+        }
+    }
+
     #[tokio::test]
     async fn serial_connect_rejects_an_empty_port() {
         let state = PrinterState::default();
