@@ -105,7 +105,8 @@ hardware validation with a real Windows print job.
 - Print via the bridge uses the same verified SPP sequence as the app/CLI.
 - The app cannot hold COM4 open at the same time as the bridge opens it for a
   native print job; disconnect the app while using the Windows printer.
-- BLE is still not a reliable native transport on Windows: on firmware 4.27,
-  live GATT enumeration shows the documented service/characteristic UUIDs,
-  but the first characteristic read/write/notify (CCCD) drops the link. The
-  firmware 4.28 Bluetooth-optimisation update is the next step to test.
+- Classic SPP + native IPP is the verified working path (D11 Pro flashed to
+  4.28; COM4 when awake/paired).
+- BLE after 4.28 is still not reliable on Windows: even after a power cycle
+  and fresh BLE pairing, the first characteristic read/notify/write drops the
+  link (MediaTek RZ616 adapter on this host). Use SPP for now.

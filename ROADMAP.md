@@ -51,10 +51,13 @@ Updated: 2026-12-17
   D11 Pro 4.28 = `优化蓝牙连接`, header/payload CRC valid) and full printer-driven
   flashing path (`0xF5` -> `0x90` -> `0x91` -> `0x9A`/`0x9B` -> `0x9C` -> `0x9D` -> `0x92` -> `0x9E`)
   in protocol/session/mock with CRC32 frame reassembly; `niimbot firmware`
-  CLI (dry-run by default, `--flash`, `--port COM11`, `--mock`, `--force`),
+  CLI (dry-run by default, `--flash`, `--port COM4`, `--mock`, `--force`),
   desktop `validate_firmware`/`flash_firmware` commands + Device settings UI
-  section + MCP tools (`flash_firmware` requires `confirm=true`); real-device
-  flash not yet attempted
+  section + MCP tools (`flash_firmware` requires `confirm=true`). Real D11 Pro
+  flash succeeded on 2026-12-17 (4.27 -> 4.28, `PrinterInfo 0x09` verified
+  `[4, 28]`); BLE on Windows still drops on first GATT op even after power
+  cycle and fresh BLE pairing, so native Windows printing uses classic SPP
+  through `niimbot-ippd`.
 - CLI `--port COM11` serial target for print/batch/image/status as well as
   firmware (`serial` is now a default CLI feature)
 

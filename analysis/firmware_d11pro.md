@@ -146,11 +146,22 @@ chunks of 200 bytes.
   tools of the same name; MCP flashing additionally requires `confirm=true`)
   plus a Firmware update section in Device settings with explicit confirm.
 
-- **Not yet flashed.** The 4.28 image has not been flashed to the D11 Pro
-  (still on 4.27). Printer is now on and paired again over classic SPP
-  (`COM4`); next step is to flash 4.28 through `niimbot firmware --flash
-  --port COM4`, power-cycle, and re-run the BLE GATT read/write/notify test.
-  Before flashing ensure battery is healthy and power is stable.
+- **Flashed to 4.28 on 2026-12-17** through `niimbot firmware --flash
+  --port COM4`: 741 chunks, whole-image CRC32 `49C96124`, printer answered
+  `FirmwareResult 0x9E = 1` (commit accepted). Re-querying `PrinterInfo 0x09`
+  on COM4 returned bytes `[4, 28]`, model `0x0213` (531). Firmware update used
+  no labels. Native IPP bridge was restarted on COM4 after flashing.
+- **Post-flash BLE tests (2026-12-17, 4.28 after manual power cycle):**
+  `PrinterInfo 0x09` returned `[4, 28]` before the power cycle; after power
+  cycle the printer was re-paired over BLE (unpaired old bond, custom pairing
+  succeeded) and tested again: still disconnected on `start_notify`
+  ("Could not start notify ... Unreachable") and on `write-without-response`.
+  Unpairing BLE restored classic SPP earlier, but after the printer later
+  went idle/asleep it disappeared from BLE scan and COM4 returned Windows
+  error 1231 ("network location unreachable"), so the printer needs another
+  power cycle before printing again. BLE remains unusable on this Windows
+  host/adapter (MediaTek RZ616) with 4.28; classic SPP + native IPP is the
+  working path.
 
 ## Deeper static findings (2026-12-17)
 
@@ -169,6 +180,7 @@ Using `analysis/lab/firmware_inspect.py` (Capstone + string/UUID scans):
 - **Device names:** `D11_Pro-` at payload offsets `0x44d8` and `0x1a1b4`
   (plus `D11_H-`, `FD11_H-`, `D11S_H-`) are the prefixes used to build the
   advertised Bluetooth name; the suffix is the printer serial (`IB27010469`).
+  -4.28 韌體已透過 COM4 實際刷入成功（741 chunks, CRC32 `49C96124`, FirmwareResult=1），重新查詢 PrinterInfo 0x09 確認版本 `[4, 28]`、型號 531；尚未花費標籤。刷寫後第一次 BLE 測試（未斷電重開）仍會在 start_notify 斷線，等待重新上電後再測。
 - **Live GATT confirmation (2026-12-17, firmware 4.27, printer on):**
   Windows/Bleak scanning shows the printer at BLE `C0:AF:5C:01:04:69`
   (`D11_Pro-IB27010469`). GATT service discovery exposes:
