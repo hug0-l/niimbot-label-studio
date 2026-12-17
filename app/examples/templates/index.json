@@ -2,13 +2,6 @@
   "version": 1,
   "categories": [
     {
-      "id": "d11-40x12",
-      "name": {
-        "en": "D11 Pro 40 × 12",
-        "zh-TW": "D11 Pro 40 × 12 標籤組"
-      }
-    },
-    {
       "id": "retail",
       "name": {
         "en": "Retail",
@@ -68,7 +61,7 @@
   "templates": [
     {
       "id": "d11-40x12-name-badge",
-      "category": "d11-40x12",
+      "category": "office",
       "usecase": "name badge",
       "tags": [
         "text",
@@ -83,7 +76,7 @@
     },
     {
       "id": "d11-40x12-name-tag",
-      "category": "d11-40x12",
+      "category": "office",
       "usecase": "visitor badge",
       "tags": [
         "text",
@@ -98,7 +91,7 @@
     },
     {
       "id": "d11-40x12-cable-patch",
-      "category": "d11-40x12",
+      "category": "cable",
       "usecase": "cable label",
       "tags": [
         "text",
@@ -113,7 +106,7 @@
     },
     {
       "id": "d11-40x12-cable-port",
-      "category": "d11-40x12",
+      "category": "cable",
       "usecase": "patch panel",
       "tags": [
         "text",
@@ -128,7 +121,7 @@
     },
     {
       "id": "d11-40x12-asset-tag",
-      "category": "d11-40x12",
+      "category": "asset",
       "usecase": "asset tag",
       "tags": [
         "text",
@@ -143,7 +136,7 @@
     },
     {
       "id": "d11-40x12-asset-warranty",
-      "category": "d11-40x12",
+      "category": "asset",
       "usecase": "warranty",
       "tags": [
         "text",
@@ -158,7 +151,7 @@
     },
     {
       "id": "d11-40x12-inventory-bin",
-      "category": "d11-40x12",
+      "category": "asset",
       "usecase": "bin label",
       "tags": [
         "text",
@@ -173,7 +166,7 @@
     },
     {
       "id": "d11-40x12-storage-box",
-      "category": "d11-40x12",
+      "category": "asset",
       "usecase": "storage box",
       "tags": [
         "text",
@@ -188,7 +181,7 @@
     },
     {
       "id": "d11-40x12-food-prep",
-      "category": "d11-40x12",
+      "category": "food",
       "usecase": "prep label",
       "tags": [
         "text",
@@ -203,7 +196,7 @@
     },
     {
       "id": "d11-40x12-food-spice-jar",
-      "category": "d11-40x12",
+      "category": "food",
       "usecase": "spice jar",
       "tags": [
         "text",
@@ -218,7 +211,7 @@
     },
     {
       "id": "d11-40x12-food-allergen",
-      "category": "d11-40x12",
+      "category": "food",
       "usecase": "allergen",
       "tags": [
         "text",
@@ -233,7 +226,7 @@
     },
     {
       "id": "d11-40x12-pharmacy-dose",
-      "category": "d11-40x12",
+      "category": "pharmacy",
       "usecase": "medicine",
       "tags": [
         "text",
@@ -248,7 +241,7 @@
     },
     {
       "id": "d11-40x12-pharmacy-specimen",
-      "category": "d11-40x12",
+      "category": "pharmacy",
       "usecase": "specimen",
       "tags": [
         "text",
@@ -263,7 +256,7 @@
     },
     {
       "id": "d11-40x12-retail-price",
-      "category": "d11-40x12",
+      "category": "retail",
       "usecase": "price tag",
       "tags": [
         "text",
@@ -278,7 +271,7 @@
     },
     {
       "id": "d11-40x12-retail-product",
-      "category": "d11-40x12",
+      "category": "retail",
       "usecase": "product tag",
       "tags": [
         "text",
@@ -294,7 +287,7 @@
     },
     {
       "id": "d11-40x12-logistics-parcel",
-      "category": "d11-40x12",
+      "category": "logistics",
       "usecase": "parcel label",
       "tags": [
         "text",
@@ -309,7 +302,7 @@
     },
     {
       "id": "d11-40x12-codes-barcode",
-      "category": "d11-40x12",
+      "category": "codes",
       "usecase": "barcode label",
       "tags": [
         "barcode",
@@ -323,7 +316,7 @@
     },
     {
       "id": "d11-40x12-codes-qr",
-      "category": "d11-40x12",
+      "category": "codes",
       "usecase": "QR label",
       "tags": [
         "qr",
@@ -337,7 +330,7 @@
     },
     {
       "id": "d11-40x12-codes-serial",
-      "category": "d11-40x12",
+      "category": "codes",
       "usecase": "serial label",
       "tags": [
         "text",

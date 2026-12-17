@@ -72,9 +72,12 @@ describe('built-in template library', () => {
   });
 
   it('checks the short side of a template against a printer', () => {
-    // Physical 40 × 12 mm templates are landscape: the 12 mm side faces the head.
-    const set = filterTemplates(BUILTIN_TEMPLATES, { query: '', category: 'd11-40x12' });
+    // The 40 × 12 mm labels are spread across the normal use-case categories
+    // (retail, asset, office, ...), not a dedicated D11 Pro group.
+    const set = BUILTIN_TEMPLATES.filter((template) => template.id.startsWith('d11-40x12-'));
     expect(set).toHaveLength(19);
+    expect(set.every((template) => template.category !== 'd11-40x12')).toBe(true);
+    expect(new Set(set.map((template) => template.category)).size).toBeGreaterThanOrEqual(6);
     expect(set.every((template) => template.width_mm === 40 && template.height_mm === 12)).toBe(
       true,
     );
@@ -116,7 +119,7 @@ describe('built-in template library', () => {
 
   it('keeps every 40 × 12 design inside the paper and valid for the D11 Pro', () => {
     const spec = DEVICE_BY_ID['10039'];
-    const set = filterTemplates(BUILTIN_TEMPLATES, { query: '', category: 'd11-40x12' });
+    const set = BUILTIN_TEMPLATES.filter((template) => template.id.startsWith('d11-40x12-'));
     for (const template of set) {
       const doc = template.doc!;
       expect(doc.values).toBeDefined();
