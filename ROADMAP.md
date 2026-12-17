@@ -50,22 +50,7 @@ Updated: 2026-12-15
 
 ## Queued
 
-### 1. AI-agent interface (MCP server or local API)
-- Nothing exposes the editor's label creation/printing to external agents yet.
-- Recommended: a small stdio MCP server (new crate or Node script) with tools
-  `list_templates`, `create_label` (returns/validates label JSON),
-  `render_label` (calls `niimbot-render` / `niimbot render`), `print_label`
-  (serial SPP + BLE via `niimbot-transport`, optionally mock), `printer_status`
-  and `read_rfid`.
-- Alternative: a loopback-only HTTP/JSON API hosted by the Tauri app (needs a
-  tiny HTTP listener in `app/src-tauri`), sharing the same print queue and
-  connection state as the UI.
-- Existing building blocks: `niimbot` CLI (`render`, `print`, `batch`, `scan`,
-  `status`, `image`; BLE/mock only, no serial port flag yet), `niimbot-ippd`
-  IPP printer bridge, JSON label schema and templates under
-  `app/examples/templates/`.
-
-### 2. Other-printer interoperability
+### 1. Other-printer interoperability
 - The editor/template/paper/RFID layers follow the model catalog, and model
   switching now updates DPI and print rotation; template loading uses the
   model DPI and adapts to the current roll size.
@@ -80,7 +65,7 @@ Updated: 2026-12-15
 - `niimbot-ippd` has mock transport tests only; validate IPP printing with a
   real printer (CUPS / macOS / Windows IPP class driver).
 
-### 3. Remaining local features
+### 2. Remaining local features
 - PDF import in the editor (rasterize pages/labels to images), more barcode
   symbologies (GS1-128, ITF, ...), printer key-function settings and printing
   history.
@@ -90,7 +75,7 @@ Updated: 2026-12-15
 - Optional horizontal head-offset calibration for the D11 Pro (the 0.9 mm
   margin is currently symmetric).
 
-### 4. Minor polish
+### 3. Minor polish
 - Template card thumbnails for very wide (40 × 12) labels could use a larger
   preview area in the gallery.
 - Add a `--port COM11` serial option to the `niimbot` CLI (currently mock or
