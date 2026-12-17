@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use calamine::{open_workbook_auto, Data, Reader};
@@ -113,12 +114,12 @@ pub enum Link<B: Transport = BtleTransport, S: Transport = SerialTransport> {
 ///
 /// The mutex is async because printer operations (connect, status, disconnect)
 /// are awaited while it is held.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PrinterState {
-    printer: Mutex<Option<Link>>,
+    printer: Arc<Mutex<Option<Link>>>,
     /// Last print settings sent by the UI/auto roll flow; reused by print jobs
     /// so SetLabelType/SetDensity in the job match the paper form and density.
-    settings: Mutex<ConfigureSettings>,
+    settings: Arc<Mutex<ConfigureSettings>>,
 }
 
 /// Build PrintOptions from the last applied printer settings.
@@ -752,7 +753,15 @@ async fn read_rfid(
     tag: Option<String>,
     state: State<'_, PrinterState>,
 ) -> Result<RfidInfo, String> {
-    let ribbon = rfid_tag_kind(tag.as_deref())?;
+    read_rfid_in(&state, tag.as_deref()).await
+}
+
+/// Core RFID read shared by the Tauri command and the MCP server.
+pub(crate) async fn read_rfid_in(
+    state: &PrinterState,
+    tag: Option<&str>,
+) -> Result<RfidInfo, String> {
+    let ribbon = rfid_tag_kind(tag)?;
     let mut guard = state.printer.lock().await;
     let Some(connected) = guard.as_mut() else {
         return Err("not connected".to_string());
@@ -771,6 +780,21 @@ async fn read_rfid(
         }
     })?;
     Ok(parse_rfid(&data))
+}
+
+/// Disconnect helper shared by the Tauri command and the MCP server.
+pub(crate) async fn disconnect_printer_in(state: &PrinterState) -> String {
+    let mut guard = state.printer.lock().await;
+    match guard.take() {
+        Some(mut link) => link.disconnect().await,
+        None => "not connected".to_string(),
+    }
+}
+
+/// Cached printer snapshot without touching the link (for MCP status).
+pub(crate) async fn printer_status_snapshot(state: &PrinterState) -> Option<PrinterStatus> {
+    let guard = state.printer.lock().await;
+    guard.as_ref().map(|link| link.status().clone())
 }
 
 /// Render a label JSON document into the packed 1-bit rows the printer takes.
@@ -838,20 +862,28 @@ async fn print_job_with_timeout(
 /// printable but keep the schematic preview instead of moving huge payloads.
 const MAX_PREVIEW_BYTES: u32 = 4_000_000;
 
+mod mcp;
+
 /// Render the document in its physical (unrotated landscape) canvas
-/// orientation as a PNG data URL for the Print tab's real preview.
-#[tauri::command]
-fn render_label_preview(json: String) -> Result<String, String> {
+/// orientation to PNG base64 bytes (no data URL prefix).
+pub(crate) fn preview_png_base64(json: &str) -> Result<String, String> {
     use base64::Engine as _;
-    let document = Document::from_json_str(&json).map_err(|err| err.to_string())?;
+    let document = Document::from_json_str(json).map_err(|err| err.to_string())?;
     let rendered = render(&document).map_err(|err| err.to_string())?;
     if rendered.width_px.saturating_mul(rendered.height_px) > MAX_PREVIEW_BYTES {
         return Err("label too large for a live preview".to_string());
     }
     let png = rendered.to_png_bytes().map_err(|err| err.to_string())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+/// Render the document in its physical (unrotated landscape) canvas
+/// orientation as a PNG data URL for the Print tab's real preview.
+#[tauri::command]
+fn render_label_preview(json: String) -> Result<String, String> {
     Ok(format!(
         "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(png)
+        preview_png_base64(&json)?
     ))
 }
 
@@ -885,7 +917,15 @@ fn partial_results(messages: &[String]) -> String {
 /// when no printer is connected.
 #[tauri::command]
 async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<String, String> {
-    let options = saved_print_options(&state).await;
+    print_label_in(&state, json).await
+}
+
+/// Core single-label print shared by the Tauri command and the MCP server.
+pub(crate) async fn print_label_in(
+    state: &PrinterState,
+    json: String,
+) -> Result<String, String> {
+    let options = saved_print_options(state).await;
     // Read the head width first so rendering stays off the printer lock.
     let head_width = {
         let guard = state.printer.lock().await;
@@ -3260,10 +3300,12 @@ mod tests {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let printer_state = PrinterState::default();
+    mcp::start(printer_state.clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .manage(PrinterState::default())
+        .manage(printer_state)
         .invoke_handler(tauri::generate_handler![
             print_label,
             print_batch,
