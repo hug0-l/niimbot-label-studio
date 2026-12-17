@@ -116,6 +116,25 @@ pub enum Link<B: Transport = BtleTransport, S: Transport = SerialTransport> {
 #[derive(Default)]
 pub struct PrinterState {
     printer: Mutex<Option<Link>>,
+    /// Last print settings sent by the UI/auto roll flow; reused by print jobs
+    /// so SetLabelType/SetDensity in the job match the paper form and density.
+    settings: Mutex<ConfigureSettings>,
+}
+
+/// Build PrintOptions from the last applied printer settings.
+async fn saved_print_options(state: &PrinterState) -> PrintOptions {
+    let saved = state.settings.lock().await;
+    let mut options = PrintOptions::default();
+    if let Some(density) = saved.density {
+        options.density = density;
+    }
+    if let Some(label_type) = saved.label_type {
+        options.label_type = label_type;
+    }
+    if let Some(speed) = saved.speed {
+        options.speed = speed;
+    }
+    options
 }
 
 /// Turn a BLE error into an actionable message for the UI.
@@ -240,6 +259,14 @@ impl<B: Transport, S: Transport> Link<B, S> {
         match self {
             Link::Ble(connected) => connected.session.request(cmd, data).await.map(|f| f.data),
             Link::Serial(connected) => connected.session.request(cmd, data).await.map(|f| f.data),
+        }
+    }
+
+    /// Send one request with a single attempt over whichever link is active.
+    async fn request_once(&mut self, cmd: u8, data: &[u8]) -> Result<(), SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.request_once(cmd, data).await.map(|_| ()),
+            Link::Serial(connected) => connected.session.request_once(cmd, data).await.map(|_| ()),
         }
     }
 
@@ -784,13 +811,10 @@ async fn print_job_with_timeout(
     link: &mut Link,
     rows: &[Vec<u8>],
     width: u16,
+    options: &PrintOptions,
 ) -> Result<(), String> {
     let started = std::time::Instant::now();
-    let outcome = tokio::time::timeout(
-        PRINT_JOB_TIMEOUT,
-        link.print_job(rows, width, &PrintOptions::default()),
-    )
-    .await;
+    let outcome = tokio::time::timeout(PRINT_JOB_TIMEOUT, link.print_job(rows, width, options)).await;
     match outcome {
         Ok(Ok(())) => {
             #[cfg(debug_assertions)]
@@ -861,6 +885,7 @@ fn partial_results(messages: &[String]) -> String {
 /// when no printer is connected.
 #[tauri::command]
 async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<String, String> {
+    let options = saved_print_options(&state).await;
     // Read the head width first so rendering stays off the printer lock.
     let head_width = {
         let guard = state.printer.lock().await;
@@ -875,7 +900,7 @@ async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<Str
     let Some(connected) = guard.as_mut() else {
         return Err("not connected".to_string());
     };
-    print_job_with_timeout(connected, &rendered.rows, width).await?;
+    print_job_with_timeout(connected, &rendered.rows, width, &options).await?;
     Ok(print_summary(&rendered, 1))
 }
 
@@ -894,6 +919,7 @@ async fn print_batch(
         return Ok(Vec::new());
     }
     let copies = copies.unwrap_or(1).max(1);
+    let options = saved_print_options(&state).await;
     // Read the head width first so rendering stays off the printer lock.
     let head_width = {
         let guard = state.printer.lock().await;
@@ -924,7 +950,7 @@ async fn print_batch(
         };
         for copy in 0..copies {
             if let Err(err) =
-                print_job_with_timeout(connected, &rendered.rows, *width).await
+                print_job_with_timeout(connected, &rendered.rows, *width, &options).await
             {
                 return Err(format!(
                     "label {} (copy {}/{}): {err}. Partial results: {}",
@@ -1031,8 +1057,9 @@ async fn send_printer_command<B: Transport, S: Transport>(
     command: &PrinterCommand,
 ) -> Result<(), String> {
     let opcode = command.opcode;
-    match connected.request(opcode, &command.payload).await {
-        Ok(_) => Ok(()),
+    // One attempt only: a silent/unsupported setting must not block the rest.
+    match connected.request_once(opcode, &command.payload).await {
+        Ok(()) => Ok(()),
         Err(SessionError::NoResponseMapping(_)) => connected
             .send(opcode, &command.payload)
             .await
@@ -1041,9 +1068,17 @@ async fn send_printer_command<B: Transport, S: Transport>(
     }
 }
 
+/// Unsupported optional settings (the printer silently ignores them) are
+/// reported but do not fail the whole configuration.
+fn is_unsupported_setting(err: &str) -> bool {
+    err.contains("no response")
+}
+
 /// Apply print settings on the connected printer and optionally print a test page.
 ///
-/// Errors with `not connected` when no printer is connected.
+/// Errors with `not connected` when no printer is connected. Settings the
+/// model does not answer (e.g. SetPrintSpeed `0x22` on the D11 Pro) are
+/// skipped; the result string lists them.
 #[tauri::command]
 async fn configure_printer(
     settings: ConfigureSettings,
@@ -1054,10 +1089,41 @@ async fn configure_printer(
     let Some(connected) = guard.as_mut() else {
         return Err("not connected".to_string());
     };
+    let mut sent = 0usize;
+    let mut skipped: Vec<String> = Vec::new();
     for command in &plan {
-        send_printer_command(connected, command).await?;
+        match send_printer_command(connected, command).await {
+            Ok(()) => sent += 1,
+            Err(err) if is_unsupported_setting(&err) => {
+                skipped.push(format!("0x{:02x}", command.opcode));
+            }
+            Err(err) => return Err(err),
+        }
     }
-    Ok(format!("sent {} setting command(s)", plan.len()))
+    drop(guard);
+    {
+        let mut saved = state.settings.lock().await;
+        if let Some(v) = settings.density {
+            saved.density = Some(v);
+        }
+        if let Some(v) = settings.speed {
+            saved.speed = Some(v);
+        }
+        if let Some(v) = settings.label_type {
+            saved.label_type = Some(v);
+        }
+        if let Some(v) = settings.print_mode {
+            saved.print_mode = Some(v);
+        }
+    }
+    if skipped.is_empty() {
+        Ok(format!("sent {sent} setting command(s)"))
+    } else {
+        Ok(format!(
+            "sent {sent} setting command(s); not supported by this printer: {}",
+            skipped.join(", ")
+        ))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3057,7 +3123,7 @@ mod tests {
         {
             let mut guard = state.printer.lock().await;
             let link = guard.as_mut().unwrap();
-            print_job_with_timeout(link, &rendered.rows, width)
+            print_job_with_timeout(link, &rendered.rows, width, &PrintOptions::default())
                 .await
                 .unwrap();
         }
@@ -3106,7 +3172,7 @@ mod tests {
             {
                 let mut guard = state.printer.lock().await;
                 let link = guard.as_mut().unwrap();
-                print_job_with_timeout(link, &rendered.rows, width)
+                print_job_with_timeout(link, &rendered.rows, width, &PrintOptions::default())
                     .await
                     .unwrap();
             }

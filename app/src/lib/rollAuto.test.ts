@@ -49,7 +49,6 @@ describe('roll auto-apply helpers', () => {
   it('builds printer settings from model defaults and the paper form', () => {
     expect(defaultPrinterSettings(d11Pro, 'gap')).toEqual({
       density: 3,
-      speed: 2,
       label_type: 1,
       print_mode: 1,
       copies: 1,

@@ -48,9 +48,10 @@ export function defaultPrinterSettings(
   spec: DeviceSpec,
   paperType: PaperForm,
 ): PrinterSettings {
+  // Speed is carried in the PrintStart payload; SetPrintSpeed (0x22) is not
+  // answered by every model (the D11 Pro times out), so it is not sent here.
   return {
     density: spec.density.default,
-    speed: 2,
     label_type: PAPER_FORM_CODES[paperType],
     print_mode: 1,
     copies: 1,

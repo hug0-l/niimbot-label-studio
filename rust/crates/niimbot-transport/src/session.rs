@@ -545,6 +545,17 @@ impl<T: Transport> PrinterSession<T> {
             .await
     }
 
+    /// Send a request and wait for its canonical response once (no retry).
+    ///
+    /// Best-effort setting commands use this so an unsupported command (for
+    /// example SetPrintSpeed `0x22` on the D11 Pro) times out after one attempt
+    /// instead of holding up the rest of the settings.
+    pub async fn request_once(&mut self, cmd: u8, data: &[u8]) -> Result<Frame, SessionError> {
+        let expected = opcodes::response_for(cmd).ok_or(SessionError::NoResponseMapping(cmd))?;
+        self.request_frame(Frame::new(cmd, data.to_vec()), &[expected], false)
+            .await
+    }
+
     /// Send a one-way command (no response expected), e.g. a bitmap row.
     pub async fn send(&mut self, cmd: u8, data: &[u8]) -> Result<(), SessionError> {
         self.write_frame(&Frame::new(cmd, data.to_vec()))
