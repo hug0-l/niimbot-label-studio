@@ -10,24 +10,40 @@ application can print to it, without the official NIIMBOT application.
 - BLE GATT on Windows currently drops on the first operation; firmware 4.28
   ("优化蓝牙连接" / Bluetooth connection optimisation) has been downloaded but
   not flashed yet. See `analysis/firmware_d11pro.md`.
-- `niimbot-ipp` now has a **serial backend** (`BackendKind::Serial`), so the
-  IPP Everywhere server can drive the real printer over SPP instead of only
-  the virtual printer or BLE.
-- Windows 10 Pro build 26300 on this machine has the built-in
-  **Microsoft IPP Class Driver** and `Add-Printer -IppURL`.
-- Hardware validation of the full IPP path is still pending (the printer was
-  not connected/paired when the serial backend was added; only the mock IPP
-  flow and the serial backend error path have been exercised).
+- `niimbot-ipp` has a **serial backend** (`BackendKind::Serial`), so the IPP
+  Everywhere server drives the real printer over SPP instead of only the
+  virtual printer or BLE. PDF jobs are rasterized with Windows' built-in
+  `Windows.Data.Pdf` renderer (no Poppler/MuPDF install needed).
+- Windows 10 Pro build 26300 has the built-in **Microsoft IPP Class Driver**
+  and `Add-Printer -IppURL`.
+- **Verified on hardware (2026-12-17):**
+  - D11 Pro classic Bluetooth paired (`00:AF:5C:69:04:01`; the BLE side is
+    `C0:AF:5C:01:04:69`). Windows assigned classic SPP **COM4** (not COM11).
+  - `niimbot-ippd --serial-port COM4 --port 631 --no-mdns` reported backend
+    `serial COM4`, printhead 142 dots @ 300 dpi, default media 12 x 40 mm.
+  - Admin PowerShell:
+    `Add-Printer -Name "NIIMBOT D11 Pro" -IppURL "http://127.0.0.1:631/ipp/print"`
+    created `NIIMBOT D11 Pro` with driver `Microsoft IPP Class Driver`.
+  - A Windows GDI `PrintDocument` job (12 x 40 mm page) was rendered by the
+    driver to `application/pdf` (72,878 bytes), received by `niimbot-ippd`,
+    rasterized by `Windows.Data.Pdf` to 142 x 471 dots, printed over COM4,
+    and completed (`PrintStatus page 1, print 100 %, feed 100 %`). One label
+    was used.
+  - Windows' own "Test Page" used a Letter/A4 PDF; before the Windows PDF
+    renderer was added it failed with `needs pdftoppm or mutool` (no label
+    consumed). With the built-in renderer the PDF path works.
 
 ## Run the bridge
 
-The printer must be paired and visible as a COM port (for example `COM11`).
+The printer must be paired and visible as a COM port (on this machine the
+classic SPP port is currently `COM4`).
 
 ```powershell
 cd C:\Users\hug0-l\Projects\niimbot-re\rust
 cargo run -p niimbot-ipp --bin niimbot-ippd -- `
-  --serial-port COM11 `
+  --serial-port COM4 `
   --port 631 `
+  --label-height 40 `
   --name "NIIMBOT D11 Pro"
 ```
 
@@ -81,11 +97,15 @@ driver page size should be set to the label geometry (for example 40 × 12 mm,
 landscape) so the printed content is oriented and sized correctly; this needs
 hardware validation with a real Windows print job.
 
-## Limitations / next steps
+## Known limitations / next steps
 
-- This is a user-space IPP bridge that must be running (future: Windows
-  service / scheduled task wrapper for auto-start).
+- This is a user-space IPP bridge that must be running while printing
+  (currently process `niimbot-ippd`; future: Windows service / scheduled task
+  wrapper for auto-start).
 - Print via the bridge uses the same verified SPP sequence as the app/CLI.
-- BLE is still not a reliable native transport on Windows; the firmware
-  4.28 Bluetooth-optimisation update and live GATT characteristic discovery
-  are the next steps there.
+- The app cannot hold COM4 open at the same time as the bridge opens it for a
+  native print job; disconnect the app while using the Windows printer.
+- BLE is still not a reliable native transport on Windows: on firmware 4.27,
+  live GATT enumeration shows the documented service/characteristic UUIDs,
+  but the first characteristic read/write/notify (CCCD) drops the link. The
+  firmware 4.28 Bluetooth-optimisation update is the next step to test.

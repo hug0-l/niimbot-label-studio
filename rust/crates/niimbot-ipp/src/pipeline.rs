@@ -1,7 +1,9 @@
 //! Document decoding: IPP document data -> packed 1-bit rows.
 
 use std::fmt;
+use std::future::IntoFuture;
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -113,7 +115,7 @@ pub fn decode(data: &[u8], format: &str, target: Target) -> Result<Decoded, Deco
         "image/png" => decode_image(data, ImageFormat::Png, target),
         "image/jpeg" | "image/jpg" => decode_image(data, ImageFormat::Jpeg, target),
         "application/pdf" => {
-            let png = rasterize_pdf(data, target.dpi)?;
+            let png = rasterize_pdf(data, target.dpi, target.width)?;
             decode_image(&png, ImageFormat::Png, target)
         }
         "application/pwg-raster" => decode_pwg_raster(data, target),
@@ -274,6 +276,7 @@ fn decode_pwg_raster(data: &[u8], target: Target) -> Result<Decoded, DecodeError
 // PDF rasterization through an external tool
 // ---------------------------------------------------------------------------
 
+#[cfg(not(windows))]
 /// Locate an executable on `PATH` (honours `PATHEXT` on Windows).
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
@@ -299,17 +302,7 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn rasterize_pdf(data: &[u8], dpi: u32) -> Result<Vec<u8>, DecodeError> {
-    let (tool, program) = if let Some(pdftoppm) = find_in_path("pdftoppm") {
-        ("pdftoppm", pdftoppm)
-    } else if let Some(mutool) = find_in_path("mutool") {
-        ("mutool", mutool)
-    } else {
-        return Err(DecodeError::Unsupported(
-            "application/pdf needs pdftoppm (poppler) or mutool on PATH".into(),
-        ));
-    };
-
+fn temp_work_dir() -> Result<PathBuf, DecodeError> {
     let unique = format!(
         "niimbot-ipp-{}-{}-{}",
         std::process::id(),
@@ -322,6 +315,127 @@ fn rasterize_pdf(data: &[u8], dpi: u32) -> Result<Vec<u8>, DecodeError> {
     let dir = std::env::temp_dir().join(unique);
     std::fs::create_dir_all(&dir)
         .map_err(|e| DecodeError::Io(format!("cannot create {}: {e}", dir.display())))?;
+    Ok(dir)
+}
+
+/// Rasterize the first PDF page. On Windows this uses the built-in
+/// `Windows.Data.Pdf` renderer (no Poppler/MuPDF dependency); elsewhere it
+/// shells out to `pdftoppm` or `mutool`.
+fn rasterize_pdf(data: &[u8], dpi: u32, width: u16) -> Result<Vec<u8>, DecodeError> {
+    #[cfg(windows)]
+    {
+        let _ = dpi;
+        rasterize_pdf_windows(data, width)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = width;
+        rasterize_pdf_external(data, dpi)
+    }
+}
+
+#[cfg(windows)]
+fn rasterize_pdf_windows(data: &[u8], width: u16) -> Result<Vec<u8>, DecodeError> {
+    use futures::executor::block_on;
+    use windows::core::HSTRING;
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Graphics::Imaging::BitmapEncoder;
+    use windows::Storage::StorageFile;
+    use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
+
+    let win_err = |stage: &str, err: windows::core::Error| {
+        DecodeError::Io(format!("Windows.Data.Pdf {stage} failed: {err}"))
+    };
+    let dir = temp_work_dir()?;
+    let result = (|| {
+        let pdf = dir.join("input.pdf");
+        std::fs::write(&pdf, data)
+            .map_err(|e| DecodeError::Io(format!("cannot write {}: {e}", pdf.display())))?;
+        let path = pdf
+            .to_str()
+            .ok_or_else(|| DecodeError::Io("PDF temp path is not UTF-8".into()))?;
+        let file = block_on(
+            StorageFile::GetFileFromPathAsync(&HSTRING::from(path))
+                .map_err(|e| win_err("open file", e))?
+                .into_future(),
+        )
+        .map_err(|e| win_err("load file", e))?;
+        let document = block_on(
+            PdfDocument::LoadFromFileAsync(&file)
+                .map_err(|e| win_err("load", e))?
+                .into_future(),
+        )
+        .map_err(|e| win_err("load", e))?;
+        let page = document.GetPage(0).map_err(|e| win_err("page 0", e))?;
+        let size = page.Size().map_err(|e| win_err("page size", e))?;
+        if size.Width <= 0.0 || size.Height <= 0.0 {
+            return Err(DecodeError::Invalid("PDF page has no size".into()));
+        }
+        let dest_width = u32::from(width).max(1);
+        let dest_height =
+            ((size.Height / size.Width) * f32::from(width)).round().max(1.0) as u32;
+        if dest_height > 16_000 {
+            return Err(DecodeError::Invalid(format!(
+                "PDF page raster is too tall ({dest_height} rows)"
+            )));
+        }
+        let options = PdfPageRenderOptions::new().map_err(|e| win_err("options", e))?;
+        options
+            .SetDestinationWidth(dest_width)
+            .map_err(|e| win_err("width", e))?;
+        options
+            .SetDestinationHeight(dest_height)
+            .map_err(|e| win_err("height", e))?;
+        options
+            .SetBitmapEncoderId(
+                BitmapEncoder::PngEncoderId().map_err(|e| win_err("PNG encoder", e))?,
+            )
+            .map_err(|e| win_err("encoder", e))?;
+        let stream = InMemoryRandomAccessStream::new().map_err(|e| win_err("stream", e))?;
+        block_on(
+            page.RenderWithOptionsToStreamAsync(&stream, &options)
+                .map_err(|e| win_err("render", e))?
+                .into_future(),
+        )
+        .map_err(|e| win_err("render", e))?;
+        let total = stream.Size().map_err(|e| win_err("size", e))?;
+        if total == 0 || total > 32 * 1024 * 1024 {
+            return Err(DecodeError::Io(format!(
+                "Windows.Data.Pdf produced an invalid PNG size ({total} bytes)"
+            )));
+        }
+        let input = stream.GetInputStreamAt(0).map_err(|e| win_err("rewind", e))?;
+        let reader = DataReader::CreateDataReader(&input).map_err(|e| win_err("reader", e))?;
+        let loaded = block_on(
+            reader
+                .LoadAsync(total as u32)
+                .map_err(|e| win_err("read", e))?
+                .into_future(),
+        )
+        .map_err(|e| win_err("read", e))?;
+        let mut bytes = vec![0u8; loaded as usize];
+        reader
+            .ReadBytes(&mut bytes)
+            .map_err(|e| win_err("read bytes", e))?;
+        Ok(bytes)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+#[cfg(not(windows))]
+fn rasterize_pdf_external(data: &[u8], dpi: u32) -> Result<Vec<u8>, DecodeError> {
+    let (tool, program) = if let Some(pdftoppm) = find_in_path("pdftoppm") {
+        ("pdftoppm", pdftoppm)
+    } else if let Some(mutool) = find_in_path("mutool") {
+        ("mutool", mutool)
+    } else {
+        return Err(DecodeError::Unsupported(
+            "application/pdf needs pdftoppm (poppler) or mutool on PATH".into(),
+        ));
+    };
+
+    let dir = temp_work_dir()?;
     let result = (|| {
         let pdf = dir.join("input.pdf");
         std::fs::write(&pdf, data)

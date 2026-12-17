@@ -72,11 +72,13 @@ Updated: 2026-12-17
 - Wide-head / `printDirection = 0` models (B21, B3S, B1, ...) still use the
   narrow-roll landscape convention for presets, orientation and RFID roll
   sizing; verify axis mapping and printable-width clamping on hardware.
-- `niimbot-ippd` now has a serial backend (`--serial-port COM11`, default
-  `serial` feature), so it can expose the real D11 Pro over classic SPP as an
-  IPP Everywhere printer for the Windows built-in Microsoft IPP Class Driver
-  (`docs/native-printing.md`). Mock IPP flow + serial error path tested; real
-  hardware IPP validation still pending (printer was off when implemented).
+- `niimbot-ippd` now has a serial backend (`--serial-port COM4` on this
+  machine, default `serial` feature), built-in `Windows.Data.Pdf` PDF
+  rasterization (no Poppler/MuPDF needed), `--label-height` media default
+  (12 x 40 mm), and was validated end-to-end against the D11 Pro through the
+  Windows native `NIIMBOT D11 Pro` queue (`Microsoft IPP Class Driver`):
+  GDI 12x40 mm page -> PDF -> bridge 142x471 dots -> serial print completed
+  (`docs/native-printing.md`). One label was used for the hardware test.
 
 ### 2. Remaining local features
 - PDF import in the editor (rasterize pages/labels to images), more barcode

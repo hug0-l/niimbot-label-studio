@@ -34,6 +34,9 @@ pub struct Config {
     pub dpi: u32,
     /// Reject documents taller than this many dots.
     pub max_height: u32,
+    /// Default label length along the feed, in millimetres (advertised as the
+    /// default IPP media size together with the head width).
+    pub label_height_mm: u32,
     /// Print destination.
     pub backend: BackendKind,
     /// Largest accepted HTTP body (IPP message + document).
@@ -49,6 +52,7 @@ impl Default for Config {
             width: 142,
             dpi: 300,
             max_height: 2000,
+            label_height_mm: 40,
             backend: BackendKind::Mock,
             max_body: 32 * 1024 * 1024,
             printer_name: "NIIMBOT D11 Pro".into(),
@@ -77,6 +81,13 @@ impl Config {
     /// Maximum label height in millimetres.
     pub fn max_height_mm(&self) -> f64 {
         f64::from(self.max_height) * 25.4 / f64::from(self.dpi)
+    }
+
+    /// Label length along the feed in dots for the default media size.
+    pub fn label_height_dots(&self) -> u32 {
+        (u64::from(self.label_height_mm) * u64::from(self.dpi) / 25)
+            .try_into()
+            .unwrap_or(u32::MAX)
     }
 }
 

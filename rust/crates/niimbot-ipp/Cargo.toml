@@ -25,5 +25,9 @@ ble = ["niimbot-transport/ble"]
 # Classic SPP / USB serial backend via niimbot-transport/serial.
 serial = ["niimbot-transport/serial"]
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Graphics_Imaging", "Storage", "Storage_Streams"] }
+futures = "0.3"
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

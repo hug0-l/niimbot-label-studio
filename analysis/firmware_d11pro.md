@@ -146,10 +146,11 @@ chunks of 200 bytes.
   tools of the same name; MCP flashing additionally requires `confirm=true`)
   plus a Firmware update section in Device settings with explicit confirm.
 
-**Not yet validated on real hardware.** The 4.28 image has not been flashed
-to the D11 Pro yet. Before flashing ensure the printer is connected over
-COM11, battery is healthy, power is stable, and re-check the model/version on
-the actual device. A wrong image or interrupted transfer can brick it.
+- **Not yet flashed.** The 4.28 image has not been flashed to the D11 Pro
+  (still on 4.27). Printer is now on and paired again over classic SPP
+  (`COM4`); next step is to flash 4.28 through `niimbot firmware --flash
+  --port COM4`, power-cycle, and re-run the BLE GATT read/write/notify test.
+  Before flashing ensure battery is healthy and power is stable.
 
 ## Deeper static findings (2026-12-17)
 
@@ -168,22 +169,27 @@ Using `analysis/lab/firmware_inspect.py` (Capstone + string/UUID scans):
 - **Device names:** `D11_Pro-` at payload offsets `0x44d8` and `0x1a1b4`
   (plus `D11_H-`, `FD11_H-`, `D11S_H-`) are the prefixes used to build the
   advertised Bluetooth name; the suffix is the printer serial (`IB27010469`).
-- **GATT table:** the NIIMBOT service UUID
+- **Live GATT confirmation (2026-12-17, firmware 4.27, printer on):**
+  Windows/Bleak scanning shows the printer at BLE `C0:AF:5C:01:04:69`
+  (`D11_Pro-IB27010469`). GATT service discovery exposes:
+  - service `e7810a71-73ae-499d-8c15-faa9aef0c3f2` (handle 8)
+  - characteristic `bef8d6c9-9c21-4c9e-b632-bd58c1009f9f` (handle 9,
+    properties read + write + write-without-response + notify)
+  - CCCD `00002902-...` (handle 11)
+  So the public characteristic UUID is correct; the static table bytes at
+  `0x23fd1` are a compact/overlapping representation, not a different UUID.
+  However, every first GATT operation after discovery — `read_gatt_char`,
+  `start_notify` (CCCD write), or `write-without-response` — immediately
+  disconnects; even a fresh connect + write-only drops. Windows classic SPP
+  on the same printer remains reliable (paired as `00:AF:5C:69:04:01`, COM4).
+- **Firmware GATT table detail:** the NIIMBOT service UUID
   `e7810a71-73ae-499d-8c15-faa9aef0c3f2` is present at payload offset
   `0x23fbf` in little-endian on-air byte order
-  (`f2 c3 f0 ae a9 fa 15 8c 9d 49 ae 73 71 0a 81 e7`). The public
-  characteristic UUID `bef8d6c9-9c21-4c9e-b632-bd58c1009f9f` does **not**
-  appear as a contiguous 16-byte value; immediately after the service UUID
-  the table contains bytes
-  `9f 9f 10 0f c1 58 bd 32 b6 9e 4c 21 9c c9 d6 f8 be` — the expected
-  reversed characteristic is
-  `9f 9f 00 c1 58 bd 32 b6 9e 4c 21 9c c9 d6 f8 be`. The middle differs
-  (`10 0f` vs `00`), so either the table uses a compact/chunked encoding or
-  the D11 Pro exposes a model-specific characteristic UUID. A live GATT
-  enumeration (listing all services/characteristics handles and UUIDs after
-  re-pairing) is needed to settle this; if the characteristic differs, that
-  would explain why a Windows client using only the documented UUID cannot
-  complete the first operation.
+  (`f2 c3 f0 ae a9 fa 15 8c 9d 49 ae 73 71 0a 81 e7`). The bytes immediately
+  after it (`9f 9f 10 0f c1 58 bd 32 b6 9e 4c 21 9c c9 d6 f8 be`) resemble the
+  reversed characteristic UUID but are not the plain 16-byte value; live GATT
+  discovery confirms the characteristic UUID is standard, so this is a
+  compact table layout rather than a model-specific UUID.
 - No literal pointer table referencing the BT status strings was found with
   naive 32-bit LE scans at either `0x01000000` or `0x01010000`, so the next
   disassembly step is targeted code-path tracing (vector/xrefs to the BLE

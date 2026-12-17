@@ -16,6 +16,7 @@ OPTIONS:
     --width <DOTS>       Printhead width in dots (default 142)
     --dpi <DPI>          Printer resolution (default 300)
     --max-height <DOTS>  Reject labels taller than this (default 2000)
+    --label-height <MM>  Default label length along the feed (default 40)
     --bind <IP>          Bind address (default 127.0.0.1)
     --mock               Use the virtual printer (default)
     --serial-port <PORT> Serial / Bluetooth SPP port, e.g. COM11 (needs `serial`)
@@ -32,6 +33,7 @@ struct Options {
     width: u16,
     dpi: u32,
     max_height: u32,
+    label_height_mm: u32,
     bind: IpAddr,
     address: Option<String>,
     serial_port: Option<String>,
@@ -47,6 +49,7 @@ impl Default for Options {
             width: 142,
             dpi: 300,
             max_height: 2000,
+            label_height_mm: 40,
             bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
             address: None,
             serial_port: None,
@@ -87,6 +90,11 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Option<Option
                     .parse()
                     .map_err(|e| format!("bad --max-height: {e}"))?
             }
+            "--label-height" => {
+                options.label_height_mm = value("--label-height")?
+                    .parse()
+                    .map_err(|e| format!("bad --label-height: {e}"))?
+            }
             "--bind" => {
                 options.bind = value("--bind")?
                     .parse()
@@ -109,6 +117,9 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Option<Option
     }
     if options.dpi == 0 {
         return Err("--dpi must be at least 1".into());
+    }
+    if options.label_height_mm == 0 {
+        return Err("--label-height must be at least 1".into());
     }
     Ok(Some(options))
 }
@@ -182,6 +193,7 @@ fn main() -> ExitCode {
         width: options.width,
         dpi: options.dpi,
         max_height: options.max_height,
+        label_height_mm: options.label_height_mm,
         backend,
         max_body: 32 * 1024 * 1024,
         printer_name: options.name.clone(),
@@ -198,10 +210,11 @@ fn main() -> ExitCode {
     println!("niimbot-ippd");
     println!("  IPP URL: {}", handle.printer_uri());
     println!(
-        "  printhead: {} dots @ {} dpi ({:.1} mm)",
+        "  printhead: {} dots @ {} dpi ({:.1} mm), default label length {} mm",
         config.width,
         config.dpi,
-        config.width_mm()
+        config.width_mm(),
+        config.label_height_mm
     );
     println!(
         "  backend: {}",

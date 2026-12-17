@@ -484,9 +484,8 @@ fn http_base(shared: &Shared) -> String {
 fn printer_attributes(shared: &Shared) -> Vec<Attribute> {
     let config = &shared.config;
     let width_mm = config.width_mm().round() as i64;
-    let min_mm = 10i64;
     let max_mm = config.max_height_mm().round() as i64;
-    let media_min = format!("custom_{width_mm}x{min_mm}mm");
+    let label_media = format!("custom_{width_mm}x{}mm", config.label_height_mm.max(1));
     let media_max = format!("custom_{width_mm}x{max_mm}mm");
     let queued = shared
         .jobs
@@ -561,9 +560,9 @@ fn printer_attributes(shared: &Shared) -> Vec<Attribute> {
         set_attribute(
             tag::KEYWORD,
             "media-supported",
-            [media_min.clone(), media_max],
+            [label_media.clone(), media_max],
         ),
-        string_attribute(tag::KEYWORD, "media-default", media_min),
+        string_attribute(tag::KEYWORD, "media-default", label_media),
         boolean_attribute("color-supported", false),
         set_attribute(tag::KEYWORD, "compression-supported", ["none".to_string()]),
         string_attribute(tag::KEYWORD, "pdl-override-supported", "not-attempted"),
@@ -718,6 +717,11 @@ fn update_job(shared: &Shared, id: i32, update: impl FnOnce(&mut JobInfo)) {
 }
 
 fn process_job(shared: &Shared, id: i32, data: &[u8], format: &str) -> Result<(), JobFailure> {
+    eprintln!(
+        "[niimbot-ippd] job {id}: format {format}, {} bytes, backend {}",
+        data.len(),
+        shared.backend.name()
+    );
     update_job(shared, id, |job| {
         job.state = JobState::Processing;
         job.state_message = None;
@@ -731,6 +735,7 @@ fn process_job(shared: &Shared, id: i32, data: &[u8], format: &str) -> Result<()
     let decoded = match pipeline::decode(data, format, target) {
         Ok(decoded) => decoded,
         Err(err) => {
+            eprintln!("[niimbot-ippd] job {id}: decode failed: {err}");
             let code = match &err {
                 DecodeError::Unsupported(_) => status::DOCUMENT_FORMAT_NOT_SUPPORTED,
                 DecodeError::TooLarge { .. } => status::ATTRIBUTES_OR_VALUES_NOT_SUPPORTED,
@@ -751,6 +756,7 @@ fn process_job(shared: &Shared, id: i32, data: &[u8], format: &str) -> Result<()
         dpi: shared.config.dpi,
         rows: &decoded.rows,
     }) {
+        eprintln!("[niimbot-ippd] job {id}: printer failed: {message}");
         update_job(shared, id, |job| {
             job.state = JobState::Aborted;
             job.state_message = Some(message.clone());
@@ -760,11 +766,16 @@ fn process_job(shared: &Shared, id: i32, data: &[u8], format: &str) -> Result<()
             message,
         });
     }
+    let decoded_height = decoded.height();
     update_job(shared, id, |job| {
         job.state = JobState::Completed;
         job.width = decoded.width;
-        job.height = decoded.height();
+        job.height = decoded_height;
     });
+    eprintln!(
+        "[niimbot-ippd] job {id}: printed {}x{} dots",
+        decoded.width, decoded_height
+    );
     Ok(())
 }
 

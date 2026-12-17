@@ -941,11 +941,13 @@ dependencies = [
 name = "niimbot-ipp"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "image",
  "mdns-sd",
  "niimbot-render",
  "niimbot-transport",
  "tokio",
+ "windows",
 ]
 
 [[package]]
