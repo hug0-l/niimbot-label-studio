@@ -50,78 +50,51 @@ Updated: 2026-12-15
 
 ## Queued
 
-### 1. Printer-aware editor (drive the UI from `printerList.json`)
-1. **Model profile**: pick a printer model -> max width, dpi, printhead dots,
-   max label length, density range, supported transports, calibration/cutter/
-   RFID support, and model-id lookup from `PrinterInfo 0x08` (e.g. 10039 = D11 Pro).
-2. **Paper/label presets**: common roll sizes (12x22, 12x30, 12x40, 12x50,
-   12x75 mm for D-series) plus paper form (gap / black mark / continuous /
-   transparent) mapped to `SetLabelType 0x23`, blind zone and calibration prompts.
-3. **Design-time validation**: over-width/over-height warnings, barcode module
-   < 2 dots, tiny text, unsupported element for the model, export guard.
-4. **Consumable status**: read RFID (`0x1a`) for capacity/used -> remaining
-   labels estimate, low-paper warning, paper-vs-setting mismatch warning.
-5. **Print settings panel**: density, speed, copies, print mode (thermal /
-   transfer), half cut, test page - shown only when the model supports them.
-6. **Templates and batch**: filter the built-in templates by the selected model
-   width, estimate labels per roll, warn when a batch exceeds the remaining paper.
+### 1. AI-agent interface (MCP server or local API)
+- Nothing exposes the editor's label creation/printing to external agents yet.
+- Recommended: a small stdio MCP server (new crate or Node script) with tools
+  `list_templates`, `create_label` (returns/validates label JSON),
+  `render_label` (calls `niimbot-render` / `niimbot render`), `print_label`
+  (serial SPP + BLE via `niimbot-transport`, optionally mock), `printer_status`
+  and `read_rfid`.
+- Alternative: a loopback-only HTTP/JSON API hosted by the Tauri app (needs a
+  tiny HTTP listener in `app/src-tauri`), sharing the same print queue and
+  connection state as the UI.
+- Existing building blocks: `niimbot` CLI (`render`, `print`, `batch`, `scan`,
+  `status`, `image`; BLE/mock only, no serial port flag yet), `niimbot-ippd`
+  IPP printer bridge, JSON label schema and templates under
+  `app/examples/templates/`.
 
-### 2. Label size resolution (RFID -> size)
-- **Local catalog (recommended)**: read the RFID barcode/uuid, remember the
-  size the user enters once, store it locally (`consumable.json`), and apply it
-  automatically the next time the same roll is inserted. Fully offline.
-- **Optional official query**: the app fetches dimensions from
-  `print.niimbot.com` by label barcode. Candidate endpoints found in the app:
-  `/materialLib/`, `/product/customStorage/scanCode/v2`,
-  `/template/getCloudTemplateByScanCode`. Needs the user's token
-  (`NIIMBOT_TOKEN` env or `~\.niimbot_token`); implement read-only, only for the
-  user's own account, once the endpoint is confirmed.
+### 2. Other-printer interoperability
+- The editor/template/paper/RFID layers follow the model catalog, and model
+  switching now updates DPI and print rotation; template loading uses the
+  model DPI and adapts to the current roll size.
+- Still D11 Pro-specific at the protocol layer: PrintStart 9-byte and
+  SetPageSize 13-byte variants and the PrintStatus completion rule are verified
+  only on the D11 Pro. Add a per-model/hardware-code print-task profile
+  (PrintStart/SetPageSize variants, protocol generation v2-v6, gray support)
+  from the SDK inventory and test on each printer family.
+- Wide-head / `printDirection = 0` models (B21, B3S, B1, ...) still use the
+  narrow-roll landscape convention for presets, orientation and RFID roll
+  sizing; verify axis mapping and printable-width clamping on hardware.
+- `niimbot-ippd` has mock transport tests only; validate IPP printing with a
+  real printer (CUPS / macOS / Windows IPP class driver).
 
 ### 3. Remaining local features
-- Date, serial, table, graph, material and bind-value elements.
-- Local font manager (bundled + user fonts) and glyph fallback.
-- Device settings pages: calibration, paper info, auto shutdown, key functions,
-  volume, usage counters, printing history.
-- PDF import, GS1-128 and more barcode types, expressions for data transforms.
+- PDF import in the editor (rasterize pages/labels to images), more barcode
+  symbologies (GS1-128, ITF, ...), printer key-function settings and printing
+  history.
+- Expose the 16-level grayscale print path in the desktop app UI when the
+  printer capabilities advertise gray support (Rust renderer + CLI `--gray`
+  already exist; app still always uses the 1-bit path).
+- Optional horizontal head-offset calibration for the D11 Pro (the 0.9 mm
+  margin is currently symmetric).
 
-### 4. Grayscale (16-level) across the Rust stack
-- `niimbot-render`: 16-level gray output (Rec.601 luminance, `level = clamp(round(v/16), 0, 15)`,
-  error diffusion 5/16, 2/16, 6/16, 3/16, LUT `level*17`), matching the verified Python path.
-- `niimbot-protocol`: `0x8d` gray-row payload encoder (sub-commands `0x84` blank / `0x86` data,
-  16-bit length, run descriptors).
-- CLI/GUI: gray print option when the printer reports 16-gray support.
-
-### 5. Virtual standard printer bridge (IPP / RAW)
-- Goal: the NIIMBOT appears as a normal OS printer so any application can print
-  to it, not only our editor.
-- Design A (recommended): a local IPP Everywhere server inside the desktop app,
-  advertised with mDNS/Bonjour. macOS and Windows 10+ both add it as a network
-  printer with the built-in IPP class driver. Accept PDF, PNG/JPEG and PWG Raster.
-- Design B (fallback): a RAW TCP 9100 endpoint that accepts NIIMBOT frames /
-  packed rows for tooling that already speaks the protocol.
-- Pipeline: spool job -> rasterize (images natively; PDF via an external engine
-  such as pdfium or pdftoppm) -> 1-bit at printer dpi -> scale/crop to printhead
-  width -> one label per page -> BLE transport -> printer.
-- Risks: PDF rasterization dependency, driverless IPP compatibility matrices,
-  label length from page size, and no hardware for end-to-end validation yet
-  (mock transport tests only).
-
-### 6. UI polish: context menu + motion- Canvas right-click context menu: duplicate, delete, copy/paste, bring to
-  front / send to back, lock, hide; on empty canvas: paste, select all.
-  Keyboard-accessible (Shift+F10 or the context-menu key), closes on Escape or
-  outside click.
-- Subtle motion system: 120-200 ms ease-out for panel/tab switches, modal and
-  toast enter/exit, drop indicator, hover/active feedback. Every animation must
-  respect `prefers-reduced-motion: reduce` with an instant fallback.
-- i18n (en + zh-TW), Playwright coverage for the menu and a reduced-motion check.
-
-### 7. Canvas rotation and settings IA
-- Apply a template's `canvasRotate` when loading it (currently ignored - likely
-  why some NIIMBOT templates look wrong), and add a view-only rotation control
-  (0/90/180/270) that does not change the exported output.
-- Reorganise the right panel: Label (design geometry/paper/model), Print
-  (density/speed/copies/mode/half cut/test page/preview), Device (connection,
-  RFID, calibration, usage, firmware - the existing modal).
+### 4. Minor polish
+- Template card thumbnails for very wide (40 × 12) labels could use a larger
+  preview area in the gallery.
+- Add a `--port COM11` serial option to the `niimbot` CLI (currently mock or
+  BLE only) so scripts and future MCP tools can print over classic SPP.
 
 ## Cloud policy
 
@@ -136,8 +109,9 @@ Updated: 2026-12-15
 
 ## Later (needs hardware)
 
-- Validate BLE discovery/GATT on the D11 Pro (142 dots, 300 dpi).
-- Test the per-model print task sequences documented by the community wiki
-  (D11_V1, D110, B1, D110M_V4) on the D11 Pro and pick the matching one.
-- Confirm PrintStart / SetPageSize variants and row timing with a real print.
-- RFID tag read on real consumed labels.
+- Validate BLE discovery/GATT on the D11 Pro (bonding on Windows is unreliable;
+  classic SPP COM11 is the verified transport).
+- Confirm additional printer families (D11 203 dpi, D110, B1/B3S/B21, B16,
+  B18, ...) with real print jobs and pick their task variants.
+- Optional: read the physical gap between the printed 144-dot ruler bars and
+  the paper edges to add a non-symmetric safe margin.
