@@ -4,6 +4,8 @@ use std::fmt;
 use std::sync::Mutex;
 
 use niimbot_transport::{MockTransport, PrintOptions, PrinterSession};
+#[cfg(feature = "serial")]
+use niimbot_transport::Transport;
 
 /// One label handed to a backend.
 #[derive(Debug, Clone, Copy)]
@@ -98,6 +100,80 @@ impl Backend for MockBackend {
             rows: job.rows.to_vec(),
         });
         Ok(())
+    }
+}
+
+/// Serial backend: open the SPP / USB CDC port, handshake, print, close.
+///
+/// A mutex serializes jobs because one COM port can only serve one print at
+/// a time.
+#[cfg(feature = "serial")]
+#[derive(Debug)]
+pub struct SerialBackend {
+    /// OS port name (`COM11`, `/dev/ttyACM0`, ...).
+    pub port: String,
+    lock: Mutex<()>,
+}
+
+#[cfg(feature = "serial")]
+impl SerialBackend {
+    pub fn new(port: impl Into<String>) -> Self {
+        Self {
+            port: port.into(),
+            lock: Mutex::new(()),
+        }
+    }
+}
+
+#[cfg(feature = "serial")]
+impl Backend for SerialBackend {
+    fn name(&self) -> &str {
+        "serial"
+    }
+
+    fn print(&self, job: PrintJobData<'_>) -> Result<(), String> {
+        let _guard = self.lock.lock().map_err(|_| "serial backend lock poisoned".to_string())?;
+        let runtime = runtime()?;
+        runtime.block_on(async {
+            let transport = niimbot_transport::serial::SerialTransport::open(&self.port)
+                .map_err(|e| format!("cannot open serial port {}: {e}", self.port))?;
+            let mut session = PrinterSession::new(transport);
+            session
+                .connect()
+                .await
+                .map_err(|e| format!("printer handshake failed on {}: {e}", self.port))?;
+            // Status both verifies the link and tells the session its limits.
+            let _status = session
+                .status()
+                .await
+                .map_err(|e| format!("printer status failed on {}: {e}", self.port))?;
+            session
+                .print_job(job.rows, job.width, &PrintOptions::default())
+                .await
+                .map_err(|e| format!("print failed: {e}"))?;
+            let _ = session.transport_mut().close().await;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(all(test, feature = "serial"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serial_backend_reports_an_unopenable_port() {
+        let backend = SerialBackend::new("NIIMBOT_NO_SUCH_PORT_999");
+        let rows = vec![vec![0u8; 8]; 2];
+        let err = backend
+            .print(PrintJobData {
+                job_id: 1,
+                width: 64,
+                dpi: 300,
+                rows: &rows,
+            })
+            .unwrap_err();
+        assert!(err.contains("cannot open serial port"), "unexpected: {err}");
     }
 }
 

@@ -18,7 +18,8 @@ OPTIONS:
     --max-height <DOTS>  Reject labels taller than this (default 2000)
     --bind <IP>          Bind address (default 127.0.0.1)
     --mock               Use the virtual printer (default)
-    --address <ADDR>     BLE address / peripheral id / name substring
+    --serial-port <PORT> Serial / Bluetooth SPP port, e.g. COM11 (needs `serial`)
+    --address <ADDR>     BLE address / peripheral id / name substring (needs `ble`)
     --name <NAME>        Printer name shown to the OS
     --once               Serve one connection and exit (tests)
     --no-mdns            Do not advertise via mDNS/Bonjour
@@ -33,6 +34,7 @@ struct Options {
     max_height: u32,
     bind: IpAddr,
     address: Option<String>,
+    serial_port: Option<String>,
     name: String,
     once: bool,
     no_mdns: bool,
@@ -47,6 +49,7 @@ impl Default for Options {
             max_height: 2000,
             bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
             address: None,
+            serial_port: None,
             name: "NIIMBOT D11 Pro".into(),
             once: false,
             no_mdns: false,
@@ -89,9 +92,13 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Option<Option
                     .parse()
                     .map_err(|e| format!("bad --bind: {e}"))?
             }
+            "--serial-port" => options.serial_port = Some(value("--serial-port")?),
             "--address" => options.address = Some(value("--address")?),
             "--name" => options.name = value("--name")?,
-            "--mock" => options.address = None,
+            "--mock" => {
+                options.address = None;
+                options.serial_port = None;
+            }
             "--once" => options.once = true,
             "--no-mdns" => options.no_mdns = true,
             other => return Err(format!("unknown argument {other:?}\n\n{USAGE}")),
@@ -117,6 +124,39 @@ fn local_ipv4() -> IpAddr {
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
 }
 
+fn selected_backend(options: &Options) -> Result<BackendKind, String> {
+    if let Some(port) = &options.serial_port {
+        #[cfg(feature = "serial")]
+        {
+            return Ok(BackendKind::Serial { port: port.clone() });
+        }
+        #[cfg(not(feature = "serial"))]
+        {
+            let _ = port;
+            return Err(
+                "this build has no serial support (enable the `serial` feature for --serial-port)"
+                    .into(),
+            );
+        }
+    }
+    if let Some(address) = &options.address {
+        #[cfg(feature = "ble")]
+        {
+            return Ok(BackendKind::Ble {
+                address: address.clone(),
+            });
+        }
+        #[cfg(not(feature = "ble"))]
+        {
+            let _ = address;
+            return Err(
+                "this build has no BLE support (enable the `ble` feature for --address)".into(),
+            );
+        }
+    }
+    Ok(BackendKind::Mock)
+}
+
 fn main() -> ExitCode {
     let options = match parse_options(std::env::args().skip(1)) {
         Ok(Some(options)) => options,
@@ -129,21 +169,12 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-
-    #[cfg(feature = "ble")]
-    let backend = match &options.address {
-        Some(address) => BackendKind::Ble {
-            address: address.clone(),
-        },
-        None => BackendKind::Mock,
-    };
-    #[cfg(not(feature = "ble"))]
-    let backend = {
-        if options.address.is_some() {
-            eprintln!("niimbot-ippd: this build has no BLE support (enable the `ble` feature)");
+    let backend = match selected_backend(&options) {
+        Ok(backend) => backend,
+        Err(message) => {
+            eprintln!("niimbot-ippd: {message}");
             return ExitCode::from(2);
         }
-        BackendKind::Mock
     };
 
     let config = Config {
@@ -178,6 +209,8 @@ fn main() -> ExitCode {
             BackendKind::Mock => "mock (virtual printer)".to_string(),
             #[cfg(feature = "ble")]
             BackendKind::Ble { address } => format!("BLE {address}"),
+            #[cfg(feature = "serial")]
+            BackendKind::Serial { port } => format!("serial {port}"),
         }
     );
 

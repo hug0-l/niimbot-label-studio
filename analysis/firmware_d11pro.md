@@ -151,6 +151,48 @@ to the D11 Pro yet. Before flashing ensure the printer is connected over
 COM11, battery is healthy, power is stable, and re-check the model/version on
 the actual device. A wrong image or interrupted transfer can brick it.
 
+## Deeper static findings (2026-12-17)
+
+Using `analysis/lab/firmware_inspect.py` (Capstone + string/UUID scans):
+
+- **Architecture:** ARM Cortex-M0-class Thumb-1 code; the payload starts with
+  a vector table (initial SP `0x00070000`, reset vector `0x010100cd`), loaded
+  at `0x01010000` (matches the YC/Yichip low-mapped SRAM and peripheral
+  layout seen in the B1 notes). The reset handler and startup/memcpy code
+  disassemble cleanly at that base.
+- **Bluetooth stack:** strings at payload offsets `0x4038` (`yc_bt_mult.c`),
+  `0x7447` (`BT:%4.1f`), `0x16aac` (`bt status:%s`), `0x19fb7` (`SPP slave`)
+  and `0x1a26e` (`bt_concected_song` / `bt_no_concected_song`) confirm the
+  YC dual-mode Bluetooth stack handles both classic SPP and BLE in the same
+  firmware image.
+- **Device names:** `D11_Pro-` at payload offsets `0x44d8` and `0x1a1b4`
+  (plus `D11_H-`, `FD11_H-`, `D11S_H-`) are the prefixes used to build the
+  advertised Bluetooth name; the suffix is the printer serial (`IB27010469`).
+- **GATT table:** the NIIMBOT service UUID
+  `e7810a71-73ae-499d-8c15-faa9aef0c3f2` is present at payload offset
+  `0x23fbf` in little-endian on-air byte order
+  (`f2 c3 f0 ae a9 fa 15 8c 9d 49 ae 73 71 0a 81 e7`). The public
+  characteristic UUID `bef8d6c9-9c21-4c9e-b632-bd58c1009f9f` does **not**
+  appear as a contiguous 16-byte value; immediately after the service UUID
+  the table contains bytes
+  `9f 9f 10 0f c1 58 bd 32 b6 9e 4c 21 9c c9 d6 f8 be` — the expected
+  reversed characteristic is
+  `9f 9f 00 c1 58 bd 32 b6 9e 4c 21 9c c9 d6 f8 be`. The middle differs
+  (`10 0f` vs `00`), so either the table uses a compact/chunked encoding or
+  the D11 Pro exposes a model-specific characteristic UUID. A live GATT
+  enumeration (listing all services/characteristics handles and UUIDs after
+  re-pairing) is needed to settle this; if the characteristic differs, that
+  would explain why a Windows client using only the documented UUID cannot
+  complete the first operation.
+- No literal pointer table referencing the BT status strings was found with
+  naive 32-bit LE scans at either `0x01000000` or `0x01010000`, so the next
+  disassembly step is targeted code-path tracing (vector/xrefs to the BLE
+  init and GATT table around `0x23fbf`) rather than string-xref shortcuts.
+- The 4.28 update is still the only image served for D11_H/D11_Pro; it has
+  not been flashed, and the printer was not connected/paired at the time of
+  this analysis (only an unrelated SPP `COM10` device was present; no D11
+  PnP device).
+
 ## Next analysis steps
 
 1. Identify the CPU/architecture and load base (vector table candidate at

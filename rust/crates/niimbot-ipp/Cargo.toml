@@ -17,11 +17,13 @@ tokio = { version = "1", features = ["rt", "time"] }
 mdns-sd = { version = "0.23", optional = true }
 
 [features]
-default = ["mdns"]
+default = ["mdns", "serial"]
 # mDNS/Bonjour advertisement of _ipp._tcp.
 mdns = ["dep:mdns-sd"]
 # BLE backend via niimbot-transport/ble.
 ble = ["niimbot-transport/ble"]
+# Classic SPP / USB serial backend via niimbot-transport/serial.
+serial = ["niimbot-transport/serial"]
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

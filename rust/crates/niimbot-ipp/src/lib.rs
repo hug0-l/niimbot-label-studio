@@ -15,7 +15,8 @@
 //!                          |                  +-- label JSON (niimbot-render)
 //!                          |                  +-- raw packed rows
 //!                          v
-//!                   PrinterSession::print_job (MockTransport by default, BLE with `--address`)
+//!                   PrinterSession::print_job (MockTransport by default, Serial with `--port`,
+//!                                             BLE with `--address`)
 //! ```
 //!
 //! # Embedding

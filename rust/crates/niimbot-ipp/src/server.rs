@@ -153,6 +153,11 @@ impl Server {
                 Arc::new(crate::backend::BleBackend::new(address.clone())),
                 None,
             ),
+            #[cfg(feature = "serial")]
+            BackendKind::Serial { port } => (
+                Arc::new(crate::backend::SerialBackend::new(port.clone())),
+                None,
+            ),
         };
         let printer_uri = config.printer_uri();
         Ok(Self {

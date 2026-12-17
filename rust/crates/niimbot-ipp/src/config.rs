@@ -15,6 +15,12 @@ pub enum BackendKind {
         /// BLE address (Windows) / peripheral id (macOS), or a name substring.
         address: String,
     },
+    /// Classic SPP / USB CDC serial printer (e.g. Windows `COM11`).
+    #[cfg(feature = "serial")]
+    Serial {
+        /// OS port name.
+        port: String,
+    },
 }
 
 /// Everything the IPP server needs to know.
