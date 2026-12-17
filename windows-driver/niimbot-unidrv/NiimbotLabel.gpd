@@ -1,0 +1,96 @@
+*%
+*% NIIMBOT D11 Pro 12 x 40 mm label printer - Unidrv v3 minidriver
+*%
+*GPDSpecVersion: "1.0"
+*GPDFileVersion: "1.0"
+*GPDFileName: "niimbotlabel.gpd"
+*ModelName: "NIIMBOT D11 Pro Label Printer"
+*MasterUnits: PAIR(300, 300)
+*PrinterType: PAGE
+*MaxCopies: 1
+
+*Feature: Orientation
+{
+    *Name: "Orientation"
+    *DefaultOption: PORTRAIT
+    *Option: PORTRAIT
+    {
+        *Name: "Portrait"
+    }
+    *Option: LANDSCAPE_CC270
+    {
+        *Name: "Landscape"
+    }
+}
+
+*Feature: InputBin
+{
+    *DefaultOption: FORMSOURCE
+    *ConcealFromUI?: TRUE
+    *Name: "Input Bin"
+    *Option: FORMSOURCE
+    {
+        *Name: "Form Source"
+    }
+}
+
+*Feature: Resolution
+{
+    *Name: "Resolution"
+    *DefaultOption: Option1
+    *Option: Option1
+    {
+        *Name: "300x300"
+        *DPI: PAIR(300, 300)
+        *TextDPI: PAIR(300, 300)
+        *SpotDiameter: 100
+        *Command: CmdBeginRaster { *Cmd : "<4E4949524153544552>" }
+        *Command: CmdEndRaster { *Cmd : "<4E4949454E44>" }
+        *Command: CmdSendBlockData { *Cmd : "<4E4949524F57>" %d{NumOfDataBytes} "<3A>" }
+    }
+}
+
+*Feature: PaperSize
+{
+    *DefaultOption: LABEL
+    *Name: "Paper Size"
+    *Option: LABEL
+    {
+        *Name: "NIIMBOT 12 x 40 mm"
+        *PageDimensions: PAIR(144, 472)
+        *switch: Orientation
+        {
+            *case: PORTRAIT
+            {
+                *PrintableArea: PAIR(144, 472)
+                *PrintableOrigin: PAIR(0, 0)
+                *CursorOrigin: PAIR(0, 0)
+            }
+            *case: LANDSCAPE_CC270
+            {
+                *PrintableArea: PAIR(144, 472)
+                *PrintableOrigin: PAIR(0, 0)
+                *CursorOrigin: PAIR(0, 0)
+            }
+        }
+    }
+}
+
+*Feature: ColorMode
+{
+    *Name: "Color Mode"
+    *DefaultOption: Monochrome
+    *ConcealFromUI?: TRUE
+    *Option: Monochrome
+    {
+        *Name: "Monochrome"
+        *Color?: FALSE
+        *DevNumOfPlanes: 1
+        *DevBPP: 1
+        *DrvBPP: 1
+    }
+}
+
+*Command: CmdCR { *Cmd : "<0D>" }
+*Command: CmdLF { *Cmd : "<0A>" }
+*Command: CmdFF { *Cmd : "<0C>" }

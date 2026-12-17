@@ -1,0 +1,38 @@
+; NIIMBOT D11 Pro Unidrv minidriver package (package-aware v3)
+[Version]
+Signature="$Windows NT$"
+Provider="NIIMBOT Community"
+ClassGUID={4D36E979-E325-11CE-BFC1-08002BE10318}
+Class=Printer
+CatalogFile=NiimbotLabel.cat
+DriverVer=12/17/2026,1.0.0.0
+PnpLockdown=1
+
+[Manufacturer]
+"NIIMBOT Community"=NIIMBOT,NTamd64
+
+[NIIMBOT.NTamd64]
+"NIIMBOT D11 Pro Label Printer"=NIIMBOT_INSTALL,NIIMBOT_D11_PRO
+
+[NIIMBOT_INSTALL]
+CopyFiles=@NiimbotLabel.gpd
+DataFile=NiimbotLabel.gpd
+CoreDriverSections="{D20EA372-DD35-4950-9ED8-A6335AFE79F0},UNIDRV.OEM,UNIDRV_DATA,TTFSUB.OEM"
+
+[DestinationDirs]
+DefaultDestDir=66000
+
+[SourceDisksNames]
+1="NIIMBOT Driver Package",,,
+
+[SourceDisksFiles]
+NiimbotLabel.gpd=1
+
+[PrinterPackageInstallation.amd64]
+PackageAware=TRUE
+CoreDriverDependencies={D20EA372-DD35-4950-9ED8-A6335AFE79F0}
+InboxVersionRequired=06/21/2006,10.0.26100.10248
+
+[Strings]
+NIIMBOT="NIIMBOT Community"
+NIIMBOT_D11_PRO="NIIMBOT D11 Pro Label Printer"

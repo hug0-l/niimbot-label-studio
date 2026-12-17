@@ -61,6 +61,12 @@ Updated: 2026-12-17
 - CLI `--port COM11` serial target for print/batch/image/status as well as
   firmware (`serial` is now a default CLI feature)
 
+- Native Windows printing without a bridge: package-aware v3 Unidrv minidriver
+  `NIIMBOT D11 Pro Label Printer` + custom spooler port monitor
+  `NIIMBOT_NATIVE`; installs queue `NIIMBOT D11 Pro` with fixed
+  `NIIMBOT 12 x 40 mm` paper and prints through the paired Bluetooth SPP
+  COM port inside the spooler. GDI -> Unidrv -> 472 x 18 raster rows verified with DryRun and real hardware (single-page and two-page jobs, 3 labels); install/uninstall scripts in `windows-driver/`; see
+  `docs/native-printing.md`. Native queue hardware validation complete.
 ## Queued
 
 ### 1. Other-printer interoperability
