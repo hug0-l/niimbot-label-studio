@@ -12,8 +12,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::{
-    connect_serial_in, disconnect_printer_in, preview_png_base64, print_label_in,
-    printer_status_snapshot, read_rfid_in, PrinterState,
+    connect_serial_in, disconnect_printer_in, flash_firmware_in, preview_png_base64,
+    print_label_in, printer_status_snapshot, read_firmware_input, read_rfid_in, PrinterState,
 };
 
 const DEFAULT_PORT: u16 = 39411;
@@ -90,7 +90,7 @@ fn handle_connection(mut stream: TcpStream, state: PrinterState) -> std::io::Res
             "transport": "streamable-http (JSON responses)",
             "tools": ["create_label", "render_label", "print_label", "printer_status",
                       "list_templates", "list_serial_ports", "connect_serial",
-                      "disconnect_printer", "read_rfid"]
+                      "disconnect_printer", "read_rfid", "validate_firmware", "flash_firmware"]
         });
         return write_response(
             &mut stream,
@@ -275,6 +275,28 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {"tag": {"type": "string", "enum": ["paper", "ribbon"]}}
             }
+        },
+        {
+            "name": "validate_firmware",
+            "description": "Validate a local 0x18 NIIMBOT firmware file (header CRC, payload CRC, model, version, whole-image CRC32, chunk count) without contacting the printer.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Local firmware .bin path"}},
+                "required": ["path"]
+            }
+        },
+        {
+            "name": "flash_firmware",
+            "description": "DANGEROUS: write a validated firmware file to the currently connected printer over serial/BLE. Refuses on model/version guard mismatches unless force=true. Requires confirm=true as an explicit safety check; the printer may restart or shut down and a wrong image can brick it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Local firmware .bin path"},
+                    "confirm": {"type": "boolean", "description": "Must be true to actually flash"},
+                    "force": {"type": "boolean", "description": "Bypass model/version guard (dangerous)"}
+                },
+                "required": ["path", "confirm"]
+            }
         }
     ])
 }
@@ -420,6 +442,24 @@ fn call_tool(name: &str, args: &Value, state: &PrinterState) -> Value {
             tauri::async_runtime::block_on(read_rfid_in(state, tag))
                 .map(|info| text_result(serde_json::to_string_pretty(&info).unwrap_or_default(), false))
         }
+        "validate_firmware" => args
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "missing `path`".to_string())
+            .and_then(|path| read_firmware_input(path).map(|(info, _plan, _data)| info))
+            .map(|info| text_result(serde_json::to_string_pretty(&info).unwrap_or_default(), false)),
+        "flash_firmware" => (|| {
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing `path`".to_string())?;
+            if args.get("confirm").and_then(Value::as_bool) != Some(true) {
+                return Err("flash_firmware requires confirm=true (this writes firmware and can brick the printer)".to_string());
+            }
+            let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+            tauri::async_runtime::block_on(flash_firmware_in(state, path, force))
+                .map(|message| text_result(message, false))
+        })(),
         other => Err(format!("unknown tool: {other}")),
     };
     match outcome {

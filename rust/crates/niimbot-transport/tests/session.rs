@@ -205,6 +205,63 @@ async fn printhead_width_falls_back_when_the_field_is_missing() {
 }
 
 #[tokio::test]
+async fn firmware_upgrade_streams_chunks_and_verifies_crc() {
+    let printer = MockPrinter::new().with_identity(531, 4, 27);
+    let transport = MockTransport::new(printer).with_chunk_size(7);
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    session.connect().await.unwrap();
+
+    // 450 bytes -> three 200-byte chunks (last 50 bytes), fragmented reads.
+    let image: Vec<u8> = (0..450u32).map(|i| (i * 31 + 7) as u8).collect();
+    session.firmware_upgrade(&image, 4, 28).await.unwrap();
+
+    let printer = session.transport().printer();
+    assert_eq!(printer.firmware_version, Some((4, 28)));
+    assert_eq!(printer.firmware_crc, Some(niimbot_protocol::crc32(&image)));
+    assert_eq!(printer.firmware_chunks.len(), 3);
+    assert_eq!(printer.firmware_chunks[&0].len(), 200);
+    assert_eq!(printer.firmware_chunks[&1].len(), 200);
+    assert_eq!(printer.firmware_chunks[&2].len(), 50);
+    assert!(printer.firmware_crc_ok);
+    assert!(printer.firmware_committed);
+    assert_eq!(printer.firmware_data, image);
+    assert_eq!(printer.software_version, Some((4, 28)));
+}
+
+#[tokio::test]
+async fn printer_info_returns_the_crc_frame_fields() {
+    let transport = MockTransport::new(MockPrinter::new().with_identity(531, 4, 27));
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    session.connect().await.unwrap();
+
+    let model = session.printer_info(0x08).await.unwrap();
+    assert_eq!(model.cmd, 0x48);
+    assert_eq!(model.data, vec![0x02, 0x13]);
+    assert!(model.crc32.is_none());
+
+    let firmware = session.printer_info(0x09).await.unwrap();
+    assert_eq!(firmware.cmd, 0x49);
+    assert_eq!(firmware.data, vec![4, 27]);
+}
+
+#[tokio::test]
+async fn firmware_rejection_stops_before_commit() {
+    use niimbot_protocol::Frame;
+    // Start response, then the printer immediately rejects via 0x9e [0].
+    let responses = vec![
+        Frame::new(opcodes::FIRMWARE_START_RESP, [0x01]).to_bytes(),
+        Frame::firmware(opcodes::FIRMWARE_RESULT, 0, [0x00]).to_bytes(),
+    ];
+    let mut session =
+        PrinterSession::with_config(ScriptedTransport::new(responses), fast_config());
+    let err = session
+        .firmware_upgrade(&[1, 2, 3], 4, 27)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, SessionError::FirmwareRejected));
+}
+
+#[tokio::test]
 async fn request_retries_after_a_dropped_response() {
     let transport = MockTransport::new(MockPrinter::new());
     let mut session = PrinterSession::with_config(transport, fast_config());

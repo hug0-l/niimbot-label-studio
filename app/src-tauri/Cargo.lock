@@ -2185,6 +2185,7 @@ dependencies = [
  "calamine",
  "csv",
  "futures",
+ "niimbot-protocol",
  "niimbot-render",
  "niimbot-transport",
  "reqwest 0.12.28",

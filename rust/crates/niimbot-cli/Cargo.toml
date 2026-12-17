@@ -10,6 +10,7 @@ name = "niimbot"
 path = "src/main.rs"
 
 [dependencies]
+niimbot-mock = { path = "../niimbot-mock" }
 niimbot-protocol = { path = "../niimbot-protocol" }
 niimbot-render = { path = "../niimbot-render" }
 niimbot-transport = { path = "../niimbot-transport" }
@@ -23,9 +24,11 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [features]
-default = []
+default = ["serial"]
 # BLE transport via btleplug (Windows WinRT / macOS CoreBluetooth).
 ble = ["niimbot-transport/ble"]
+# Serial / Bluetooth SPP transport via serialport (COM11, /dev/tty.*, ...).
+serial = ["niimbot-transport/serial"]
 
 [dev-dependencies]
 tempfile = "3"

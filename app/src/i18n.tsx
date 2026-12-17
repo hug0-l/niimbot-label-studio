@@ -348,6 +348,23 @@ const en: Dict = {
   'device.firmwareResult': 'Firmware {version}',
   'device.serialResult': 'Serial number {serial}',
   'device.failed': 'Device command failed: {error}',
+  'device.firmwareUpdate': 'Firmware update',
+  'device.firmwareHint':
+    'Select an official .bin image, validate it, then flash over the active connection. Keep the printer powered; a wrong image can brick it.',
+  'device.chooseFirmware': 'Choose firmware file…',
+  'device.chooseAnother': 'Choose another file…',
+  'device.firmwareInvalid': 'Firmware validation failed: {error}',
+  'device.firmwareSummary':
+    'Image {version} · model {model} · {size} bytes · {chunks} chunks · CRC32 {crc}',
+  'device.flashFirmware': 'Flash firmware…',
+  'device.flashConfirm':
+    'Flash {version} (model {model}, CRC32 {crc}) to {printer}? Do not disconnect power during the transfer. A wrong image can brick the printer.',
+  'device.flashConfirmBtn': 'Confirm flash',
+  'device.cancel': 'Cancel',
+  'device.flashing': 'Flashing…',
+  'device.flashingHint': 'Keep the printer powered on and connected until the firmware result arrives.',
+  'device.flashDone': 'Firmware update: {message}',
+  'device.flashFailed': 'Firmware update failed: {error}',
 
   'printSettings.title': 'Print settings',
   'printSettings.density': 'Density',
@@ -935,6 +952,23 @@ const zhTW: Dict = {
   'device.firmwareResult': '韌體 {version}',
   'device.serialResult': '序號 {serial}',
   'device.failed': '裝置指令失敗：{error}',
+  'device.firmwareUpdate': '韌體更新',
+  'device.firmwareHint':
+    '選擇官方 .bin 映像，先驗證再透過目前連線刷寫。請保持印表機供電；刷錯映像可能使印表機無法開機。',
+  'device.chooseFirmware': '選擇韌體檔…',
+  'device.chooseAnother': '選擇其他檔案…',
+  'device.firmwareInvalid': '韌體驗證失敗：{error}',
+  'device.firmwareSummary':
+    '映像 {version} · 型號 {model} · {size} bytes · {chunks} 個區塊 · CRC32 {crc}',
+  'device.flashFirmware': '刷寫韌體…',
+  'device.flashConfirm':
+    '要將 {version}（型號 {model}，CRC32 {crc}）刷寫到 {printer} 嗎？傳輸期間請勿斷電。刷錯映像可能使印表機無法開機。',
+  'device.flashConfirmBtn': '確認刷寫',
+  'device.cancel': '取消',
+  'device.flashing': '刷寫中…',
+  'device.flashingHint': '請保持印表機供電並連線，直到收到韌體結果。',
+  'device.flashDone': '韌體更新：{message}',
+  'device.flashFailed': '韌體更新失敗：{error}',
 
   'printSettings.title': '列印設定',
   'printSettings.density': '濃度',

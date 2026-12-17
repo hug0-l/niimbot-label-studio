@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use niimbot_protocol::{opcodes, Frame, Reassembler};
+use niimbot_protocol::{crc32, opcodes, Frame, Reassembler};
 
 /// A virtual printer.
 #[derive(Debug)]
@@ -20,6 +20,23 @@ pub struct MockPrinter {
     pub protocol_version_raw: u16,
     /// Maximum BLE send size reported by the status response.
     pub max_send_size: u16,
+    /// Hardware model id reported for PrinterInfo key 0x08 (`None` answers
+    /// `[0x08, 0x00]` like the original minimal mock).
+    pub model_id: Option<u16>,
+    /// Software version reported for PrinterInfo key 0x09 as `(major, minor)`.
+    pub software_version: Option<(u8, u8)>,
+    /// Version received in StartFirmwareUpgrade (`major`, `minor`).
+    pub firmware_version: Option<(u8, u8)>,
+    /// Whole-image CRC32 supplied by FirmwareCrc (`0x91`).
+    pub firmware_crc: Option<u32>,
+    /// Chunks received by index (`0x9b`).
+    pub firmware_chunks: BTreeMap<u16, Vec<u8>>,
+    /// Reassembled firmware bytes after FirmwareNoMoreChunks (`0x9c`).
+    pub firmware_data: Vec<u8>,
+    /// Whether the reassembled bytes matched the supplied whole-image CRC.
+    pub firmware_crc_ok: bool,
+    /// Whether FirmwareCommit (`0x92`) was accepted.
+    pub firmware_committed: bool,
     /// Whether a Connect frame has been seen.
     pub connected: bool,
     /// Page height from SetPageSize.
@@ -64,6 +81,14 @@ impl MockPrinter {
             width,
             protocol_version_raw,
             max_send_size,
+            model_id: None,
+            software_version: None,
+            firmware_version: None,
+            firmware_crc: None,
+            firmware_chunks: BTreeMap::new(),
+            firmware_data: Vec::new(),
+            firmware_crc_ok: false,
+            firmware_committed: false,
             connected: false,
             page_rows: 0,
             page_cols: width,
@@ -77,6 +102,14 @@ impl MockPrinter {
             log: Vec::new(),
             buf: Reassembler::new(),
         }
+    }
+
+    /// Give the virtual printer a D11 Pro-like identity (model 531, firmware
+    /// `major.minor`) for CLI firmware guard tests.
+    pub fn with_identity(mut self, model_id: u16, major: u8, minor: u8) -> Self {
+        self.model_id = Some(model_id);
+        self.software_version = Some((major, minor));
+        self
     }
 
     /// Feed raw bytes; return concatenated raw response frames.
@@ -123,7 +156,12 @@ impl MockPrinter {
             }
             opcodes::PRINTER_INFO => {
                 let t = data.first().copied().unwrap_or(0);
-                vec![Frame::new(0x40u8.saturating_add(t), [t, 0x00])]
+                let payload = match (t, self.model_id, self.software_version) {
+                    (0x08, Some(model_id), _) => model_id.to_be_bytes().to_vec(),
+                    (0x09, _, Some((major, minor))) => vec![major, minor],
+                    _ => vec![t, 0x00],
+                };
+                vec![Frame::new(0x40u8.saturating_add(t), payload)]
             }
             opcodes::GET_PRINTER_CAPABILITIES => {
                 // TLV: field 0x0a is the printhead width (u16, dots).
@@ -213,6 +251,82 @@ impl MockPrinter {
             }
             opcodes::HEARTBEAT => {
                 vec![Frame::new(opcodes::HEARTBEAT_RESP[0], vec![0u8; 10])]
+            }
+            opcodes::FIRMWARE_START => {
+                self.firmware_version = match data.as_slice() {
+                    [major, minor, ..] => Some((*major, *minor)),
+                    _ => None,
+                };
+                self.firmware_crc = None;
+                self.firmware_chunks.clear();
+                self.firmware_data.clear();
+                self.firmware_crc_ok = false;
+                self.firmware_committed = false;
+                vec![
+                    Frame::new(opcodes::FIRMWARE_START_RESP, [0x01]),
+                    Frame::firmware(opcodes::FIRMWARE_CRC_REQUEST, 0, Vec::new()),
+                ]
+            }
+            opcodes::FIRMWARE_CRC => {
+                if data.len() == 4 {
+                    self.firmware_crc = Some(u32::from_be_bytes([data[0], data[1], data[2], data[3]]));
+                    self.firmware_chunks.clear();
+                    vec![Frame::firmware(
+                        opcodes::FIRMWARE_CHUNK_REQUEST,
+                        0,
+                        Vec::new(),
+                    )]
+                } else {
+                    Vec::new()
+                }
+            }
+            opcodes::FIRMWARE_CHUNK => {
+                self.firmware_chunks.insert(frame.index, data);
+                vec![Frame::firmware(
+                    opcodes::FIRMWARE_CHUNK_REQUEST,
+                    frame.index.saturating_add(1),
+                    Vec::new(),
+                )]
+            }
+            opcodes::FIRMWARE_END => {
+                // Reassemble contiguous chunks from index 0 and verify the
+                // whole-image CRC the client announced before streaming.
+                let mut assembled = Vec::new();
+                let count = self.firmware_chunks.len() as u16;
+                let mut contiguous = count > 0;
+                for index in 0..count {
+                    match self.firmware_chunks.get(&index) {
+                        Some(chunk) => assembled.extend_from_slice(chunk),
+                        None => {
+                            contiguous = false;
+                            break;
+                        }
+                    }
+                }
+                self.firmware_data = assembled;
+                self.firmware_crc_ok = contiguous
+                    && self
+                        .firmware_crc
+                        .is_some_and(|expected| crc32(&self.firmware_data) == expected);
+                vec![Frame::firmware(
+                    opcodes::FIRMWARE_CHECK_RESULT,
+                    0,
+                    vec![u8::from(self.firmware_crc_ok)],
+                )]
+            }
+            opcodes::FIRMWARE_COMMIT => {
+                self.firmware_committed =
+                    self.firmware_crc_ok && data.first().copied() == Some(0x01);
+                if self.firmware_committed {
+                    if let Some(version) = self.firmware_version {
+                        self.software_version = Some(version);
+                    }
+                }
+                vec![Frame::firmware(
+                    opcodes::FIRMWARE_RESULT,
+                    0,
+                    vec![u8::from(self.firmware_committed)],
+                )]
             }
             _ => Vec::new(),
         }

@@ -32,6 +32,10 @@ pub const DEFAULT_MAX_POLLS: u32 = 50;
 pub const DEFAULT_PRINTHEAD_WIDTH: u16 = 144;
 /// How long PageEnd may take: the printer starts printing before it answers.
 pub const PAGE_END_TIMEOUT: Duration = Duration::from_secs(10);
+/// Firmware chunk size requested by the printer (`0x9A` index * 200 bytes).
+pub const FIRMWARE_CHUNK_SIZE: usize = 200;
+/// How long each firmware-driven request may take.
+pub const FIRMWARE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bytes per batched row write. 16 rows (~24 bytes each) keep one serial
 /// WriteFile under the 100 ms write timeout at 115200 baud, while cutting a
 /// 472-row label from 472 writes (slow on Windows Bluetooth SPP) to ~30.
@@ -260,6 +264,14 @@ pub enum SessionError {
     PrintNotFinished,
     /// A print job with no rows.
     EmptyJob,
+    /// Firmware image is empty.
+    EmptyFirmware,
+    /// Firmware image needs more chunk indices than a u16 can address.
+    FirmwareTooLong(usize),
+    /// The printer reported that the firmware CRC check failed (`0x9D` data != 1).
+    FirmwareCheckRejected,
+    /// The printer reported a firmware error (`0x9E` data != 1 or early error).
+    FirmwareRejected,
 }
 
 impl fmt::Display for SessionError {
@@ -301,6 +313,16 @@ impl fmt::Display for SessionError {
             SessionError::PrintError(code) => write!(f, "printer error 0x{code:02x}"),
             SessionError::PrintNotFinished => f.write_str("print did not finish"),
             SessionError::EmptyJob => f.write_str("print job has no rows"),
+            SessionError::EmptyFirmware => f.write_str("firmware image is empty"),
+            SessionError::FirmwareTooLong(bytes) => {
+                write!(f, "firmware image is too large ({bytes} bytes)")
+            }
+            SessionError::FirmwareCheckRejected => {
+                f.write_str("printer rejected the firmware CRC check")
+            }
+            SessionError::FirmwareRejected => {
+                f.write_str("printer rejected the firmware (wrong model, downgrade protection or flash error)")
+            }
         }
     }
 }
@@ -529,6 +551,166 @@ impl<T: Transport> PrinterSession<T> {
             true,
         )
         .await
+    }
+
+    /// Query one `PrinterInfo` field (`0x40 [key]` -> `0x40 + key`).
+    ///
+    /// Key `0x08` is the model id, `0x09` the software version (`[major, minor]`
+    /// on the D11 Pro), `0x0a` battery level and `0x0b` serial number.
+    pub async fn printer_info(&mut self, key: u8) -> Result<Frame, SessionError> {
+        let response_cmd = opcodes::PRINTER_INFO + key;
+        self.request_frame(
+            Frame::new(opcodes::PRINTER_INFO, vec![key]),
+            &[response_cmd],
+            false,
+        )
+        .await
+    }
+
+    // -----------------------------------------------------------------
+    // Firmware upgrade (printer-driven CRC32 framing)
+    // -----------------------------------------------------------------
+
+    /// Flash a validated `0x18` firmware image over the active transport.
+    ///
+    /// Sequence (from the community protocol docs and NiimBlueLib):
+    /// 1. `StartFirmwareUpgrade` (`0xF5 [major, minor]`, normal frame) ->
+    ///    `0xF6`; the printer asks for the CRC with `0x90`.
+    /// 2. Send `FirmwareCrc` (`0x91`, CRC32 of the whole file, big-endian).
+    /// 3. The printer requests each 200-byte chunk with `0x9A index`; answer
+    ///    with `0x9B index <chunk>`. Stop when a requested offset is past the
+    ///    image.
+    /// 4. Send `FirmwareNoMoreChunks` (`0x9C [1]`); wait for `0x9D [1]`.
+    /// 5. Send `FirmwareCommit` (`0x92 [1]`); wait for `0x9E [1]`.
+    ///
+    /// The printer drives the transfer and may report an error (`0x9E [0]`)
+    /// at any point. This method only speaks the protocol; callers must
+    /// validate the image header, model and version before calling it.
+    pub async fn firmware_upgrade(
+        &mut self,
+        image: &[u8],
+        major: u8,
+        minor: u8,
+    ) -> Result<(), SessionError> {
+        if image.is_empty() {
+            return Err(SessionError::EmptyFirmware);
+        }
+        let chunk_count = image.len().div_ceil(FIRMWARE_CHUNK_SIZE);
+        if chunk_count > u16::MAX as usize + 1 {
+            return Err(SessionError::FirmwareTooLong(image.len()));
+        }
+
+        // 1. Start upgrade with the target version bytes (ordinary framing).
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::FIRMWARE_START, vec![major, minor]),
+                &[opcodes::FIRMWARE_START_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::FIRMWARE_START)?;
+
+        // 2. Wait until the printer asks for the whole-image CRC.
+        let request = self
+            .wait_for_event(
+                &[opcodes::FIRMWARE_CRC_REQUEST, opcodes::FIRMWARE_RESULT],
+                FIRMWARE_TIMEOUT,
+            )
+            .await?;
+        if request.cmd == opcodes::FIRMWARE_RESULT {
+            return Err(SessionError::FirmwareRejected);
+        }
+        let crc = niimbot_protocol::crc32(image).to_be_bytes();
+        self.write_frame(&Frame::firmware(opcodes::FIRMWARE_CRC, 0, crc))
+            .await?;
+
+        // 3. Answer each chunk request with the requested 200-byte slice.
+        loop {
+            let request = self
+                .wait_for_event(
+                    &[opcodes::FIRMWARE_CHUNK_REQUEST, opcodes::FIRMWARE_RESULT],
+                    FIRMWARE_TIMEOUT,
+                )
+                .await?;
+            if request.cmd == opcodes::FIRMWARE_RESULT {
+                return Err(SessionError::FirmwareRejected);
+            }
+            let offset = request.index as usize * FIRMWARE_CHUNK_SIZE;
+            if offset >= image.len() {
+                break;
+            }
+            let end = (offset + FIRMWARE_CHUNK_SIZE).min(image.len());
+            self.write_frame(&Frame::firmware(
+                opcodes::FIRMWARE_CHUNK,
+                request.index,
+                &image[offset..end],
+            ))
+            .await?;
+        }
+
+        // 4. No more chunks; wait for the CRC verification result.
+        self.write_frame(&Frame::firmware(opcodes::FIRMWARE_END, 0, [0x01]))
+            .await?;
+        let check = self
+            .wait_for_event(
+                &[opcodes::FIRMWARE_CHECK_RESULT, opcodes::FIRMWARE_RESULT],
+                FIRMWARE_TIMEOUT,
+            )
+            .await?;
+        if check.cmd == opcodes::FIRMWARE_RESULT {
+            return Err(SessionError::FirmwareRejected);
+        }
+        if check.data.first().copied() != Some(0x01) {
+            return Err(SessionError::FirmwareCheckRejected);
+        }
+
+        // 5. Commit and wait for the final result.
+        self.write_frame(&Frame::firmware(opcodes::FIRMWARE_COMMIT, 0, [0x01]))
+            .await?;
+        let result = self
+            .wait_for_event(&[opcodes::FIRMWARE_RESULT], FIRMWARE_TIMEOUT)
+            .await?;
+        if result.data.first().copied() == Some(0x01) {
+            Ok(())
+        } else {
+            Err(SessionError::FirmwareRejected)
+        }
+    }
+
+    /// Wait for one of `expected` frames, reading from the link and keeping
+    /// unrelated frames in the events queue for later.
+    async fn wait_for_event(
+        &mut self,
+        expected: &[u8],
+        timeout: Duration,
+    ) -> Result<Frame, SessionError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(pos) = self
+                .events
+                .iter()
+                .position(|frame| expected.contains(&frame.cmd))
+            {
+                return Ok(self.events.remove(pos).expect("position came from iter"));
+            }
+            match timeout_at(deadline, self.transport.read()).await {
+                Ok(Ok(chunk)) => {
+                    for item in self.reassembler.push(&chunk) {
+                        match item {
+                            Ok(frame) => self.events.push_back(frame),
+                            Err(err) => self.parse_errors.push_back(err),
+                        }
+                    }
+                }
+                Ok(Err(err)) => return Err(SessionError::Transport(err)),
+                Err(_) => {
+                    return Err(SessionError::Timeout {
+                        cmd: expected.first().copied().unwrap_or(0),
+                        attempts: 1,
+                    })
+                }
+            }
+        }
     }
 
     // -----------------------------------------------------------------

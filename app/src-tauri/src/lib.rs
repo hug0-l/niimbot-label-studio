@@ -16,6 +16,11 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::sync::Mutex;
 
+use niimbot_protocol::firmware::{
+    check_compatibility, parse_model_id_response, parse_software_version_response, plan_image,
+    FirmwarePlan,
+};
+use niimbot_protocol::Frame;
 use niimbot_render::{render, Document, Rendered};
 use niimbot_transport::ble::{scan, BleError, BtleConfig, BtleTransport};
 use niimbot_transport::serial::{
@@ -276,6 +281,29 @@ impl<B: Transport, S: Transport> Link<B, S> {
         match self {
             Link::Ble(connected) => connected.session.send(cmd, data).await,
             Link::Serial(connected) => connected.session.send(cmd, data).await,
+        }
+    }
+
+    /// Query one `PrinterInfo` field over whichever link is active.
+    async fn printer_info(&mut self, key: u8) -> Result<Frame, SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.printer_info(key).await,
+            Link::Serial(connected) => connected.session.printer_info(key).await,
+        }
+    }
+
+    /// Run the printer-driven firmware upload over whichever link is active.
+    async fn firmware_upgrade(
+        &mut self,
+        image: &[u8],
+        major: u8,
+        minor: u8,
+    ) -> Result<(), SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.firmware_upgrade(image, major, minor).await,
+            Link::Serial(connected) => {
+                connected.session.firmware_upgrade(image, major, minor).await
+            }
         }
     }
 
@@ -861,6 +889,108 @@ async fn print_job_with_timeout(
 /// Largest preview PNG returned to the frontend; labels above this are still
 /// printable but keep the schematic preview instead of moving huge payloads.
 const MAX_PREVIEW_BYTES: u32 = 4_000_000;
+
+/// Validated firmware image information returned to the UI / MCP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FirmwareInfo {
+    /// Selected file path.
+    pub path: String,
+    /// Version label (e.g. `4.28`).
+    pub version: String,
+    /// Raw little-endian header version field (428 for 4.28).
+    pub version_raw: u16,
+    /// Target major version byte sent in StartFirmwareUpgrade.
+    pub major: u8,
+    /// Target minor version byte.
+    pub minor: u8,
+    /// Header device model id (D11 Pro family = 528).
+    pub model_id: u16,
+    /// Payload bytes.
+    pub payload_len: usize,
+    /// Total file bytes.
+    pub total_len: usize,
+    /// Number of 200-byte chunks.
+    pub chunks: usize,
+    /// CRC32 of the whole file, uppercase hex (`49C96124`).
+    pub whole_crc32: String,
+    /// Whether this is a recognized shared D11_H/D11_Pro model id.
+    pub d11_pro_family: bool,
+}
+
+fn read_firmware_input(path: &str) -> Result<(FirmwareInfo, FirmwarePlan, Vec<u8>), String> {
+    let data = std::fs::read(path).map_err(|err| format!("reading firmware image {path}: {err}"))?;
+    let plan = plan_image(&data).map_err(|err| err.to_string())?;
+    let info = FirmwareInfo {
+        path: path.to_string(),
+        version: format!("{}.{:02}", plan.major, plan.minor),
+        version_raw: plan.version_raw,
+        major: plan.major,
+        minor: plan.minor,
+        model_id: plan.model_id,
+        payload_len: plan.payload_len,
+        total_len: plan.total_len,
+        chunks: plan.chunks,
+        whole_crc32: format!("{:08X}", plan.whole_crc32),
+        d11_pro_family: matches!(plan.model_id, 528 | 531),
+    };
+    Ok((info, plan, data))
+}
+
+/// Validate a local `0x18` firmware file without contacting the printer.
+#[tauri::command]
+fn validate_firmware(path: String) -> Result<FirmwareInfo, String> {
+    read_firmware_input(&path).map(|(info, _plan, _data)| info)
+}
+
+/// Flash a validated firmware image over the active printer connection.
+///
+/// Refuses on model/major-version/download-guard mismatches unless `force`
+/// is true. Returns a short human-readable result; the printer normally
+/// restarts or powers off after the commit.
+#[tauri::command]
+async fn flash_firmware(
+    path: String,
+    force: Option<bool>,
+    state: State<'_, PrinterState>,
+) -> Result<String, String> {
+    flash_firmware_in(&state, &path, force.unwrap_or(false)).await
+}
+
+/// Core shared by the Tauri command and the MCP server.
+pub(crate) async fn flash_firmware_in(
+    state: &PrinterState,
+    path: &str,
+    force: bool,
+) -> Result<String, String> {
+    let (info, plan, data) = read_firmware_input(path)?;
+    let mut guard = state.printer.lock().await;
+    let Some(link) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    let model = link
+        .printer_info(0x08)
+        .await
+        .ok()
+        .and_then(|frame| parse_model_id_response(&frame.data));
+    let version = link
+        .printer_info(0x09)
+        .await
+        .ok()
+        .and_then(|frame| parse_software_version_response(&frame.data));
+    let warnings = check_compatibility(&plan, model, version, force)?;
+    link.firmware_upgrade(&data, plan.major, plan.minor)
+        .await
+        .map_err(|err| format!("firmware upgrade failed: {err}"))?;
+    let mut message = format!(
+        "Firmware {} committed (model {}, {} bytes, {} chunks, CRC32 {}). The printer may restart or power off; power-cycle it and verify the version.",
+        info.version, info.model_id, info.total_len, info.chunks, info.whole_crc32
+    );
+    for warning in warnings {
+        message.push_str(" Warning: ");
+        message.push_str(&warning);
+    }
+    Ok(message)
+}
 
 mod mcp;
 
@@ -3311,6 +3441,8 @@ pub fn run() {
             print_batch,
             configure_printer,
             device_settings,
+            validate_firmware,
+            flash_firmware,
             read_table,
             scan_printers,
             connect_printer,

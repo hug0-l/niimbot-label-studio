@@ -6,10 +6,10 @@
 
 use clap::Parser;
 use niimbot_cli::{
-    batch_to_target, connect_and_status, image_to_gray, image_to_rendered, load_template,
-    print_batch, print_gray_rendered, print_rendered, read_values, render_batch,
-    render_gray_template, render_gray_to_files, render_template, render_to_files, run, Cli,
-    JobOptions, TargetArgs,
+    batch_to_target, check_firmware_compat, connect_and_status, image_to_gray, image_to_rendered,
+    load_template, plan_firmware, print_batch, print_gray_rendered, print_rendered, read_values,
+    render_batch, render_gray_template, render_gray_to_files, render_template, render_to_files,
+    run, Cli, JobOptions, TargetArgs,
 };
 use niimbot_render::Document;
 use niimbot_transport::{MockTransport, PrinterSession};
@@ -263,6 +263,91 @@ async fn cli_dispatch_prints_against_the_mock() {
     run(cli).await.expect("run");
 }
 
+/// Build a valid plain `0x18` firmware image for tests.
+fn test_firmware(version: u16, model: u16, payload_len: usize) -> Vec<u8> {
+    use niimbot_protocol::crc32;
+    let payload: Vec<u8> = (0..payload_len).map(|i| (i * 17 + 11) as u8).collect();
+    let mut data = vec![0u8; 0x1C];
+    data[0] = 0x18;
+    data[1..4].copy_from_slice(&[0x12, 0x34, 0x56]);
+    data[4..8].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+    data[8..12].copy_from_slice(&crc32(&payload).to_le_bytes());
+    data[0x14..0x16].copy_from_slice(&version.to_le_bytes());
+    data[0x16..0x18].copy_from_slice(&model.to_le_bytes());
+    let mut header = data[..0x18].to_vec();
+    header[1..4].fill(0);
+    let header_crc = crc32(&header);
+    data[0x18..0x1C].copy_from_slice(&header_crc.to_le_bytes());
+    data.extend_from_slice(&payload);
+    data
+}
+
+#[test]
+fn firmware_plan_validates_header_and_chunking() {
+    let image = test_firmware(428, 528, 450);
+    let plan = plan_firmware(&image).expect("valid firmware");
+    assert_eq!(plan.version_raw, 428);
+    assert_eq!((plan.major, plan.minor), (4, 28));
+    assert_eq!(plan.model_id, 528);
+    assert_eq!(plan.payload_len, 450);
+    assert_eq!(plan.total_len, 450 + 0x1C);
+    assert_eq!(plan.chunks, 3);
+    assert_eq!(plan.whole_crc32, niimbot_protocol::crc32(&image));
+
+    // Flip a payload byte: payload CRC must fail.
+    let mut corrupt = image.clone();
+    corrupt[0x1C] ^= 0xFF;
+    assert!(plan_firmware(&corrupt).is_err());
+}
+
+#[test]
+fn firmware_guard_accepts_d11_family_and_blocks_unsafe_flashes() {
+    let plan = plan_firmware(&test_firmware(428, 528, 100)).expect("plan");
+
+    // D11 Pro reports 531; 4.28 image header uses shared family id 528.
+    assert!(check_firmware_compat(&plan, Some(531), Some((4, 27)), false).is_ok());
+    assert!(check_firmware_compat(&plan, Some(528), Some((4, 27)), false).is_ok());
+
+    // Wrong model, same/older version, major mismatch, unknown identity.
+    assert!(check_firmware_compat(&plan, Some(500), Some((4, 27)), false).is_err());
+    assert!(check_firmware_compat(&plan, Some(531), Some((4, 28)), false).is_err());
+    assert!(check_firmware_compat(&plan, Some(531), Some((5, 1)), false).is_err());
+    assert!(check_firmware_compat(&plan, None, None, false).is_err());
+
+    // --force downgrades those to warnings/fatal only at printer level.
+    assert!(check_firmware_compat(&plan, Some(531), Some((4, 28)), true).is_ok());
+    assert!(check_firmware_compat(&plan, None, None, true).is_ok());
+}
+
+#[tokio::test]
+async fn cli_firmware_dry_run_and_mock_flash() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("fw.bin");
+    std::fs::write(&file, test_firmware(428, 528, 450)).expect("write firmware");
+
+    // Dry run: no target needed and nothing is written.
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "firmware",
+        "--file",
+        file.to_str().expect("path"),
+    ])
+    .expect("parse dry-run");
+    run(cli).await.expect("dry run");
+
+    // Explicit --flash against the mock D11 Pro (model 531, fw 4.27 -> 4.28).
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "firmware",
+        "--file",
+        file.to_str().expect("path"),
+        "--flash",
+        "--mock",
+    ])
+    .expect("parse mock flash");
+    run(cli).await.expect("mock flash");
+}
+
 #[tokio::test]
 async fn batch_target_prints_through_the_cli_path() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -277,6 +362,7 @@ async fn batch_target_prints_through_the_cli_path() {
     let target = TargetArgs {
         mock: true,
         address: None,
+        port: None,
     };
     batch_to_target(&target, &items, &JobOptions::default())
         .await

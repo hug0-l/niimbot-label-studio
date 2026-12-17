@@ -38,7 +38,7 @@ pub mod serial;
 pub use mock::MockTransport;
 pub use session::{
     ConnectResult, PrintOptions, PrintStatus, PrinterSession, PrinterStatus, ProtocolVersion,
-    SessionConfig, SessionError, DEFAULT_PRINTHEAD_WIDTH,
+    SessionConfig, SessionError, DEFAULT_PRINTHEAD_WIDTH, FIRMWARE_CHUNK_SIZE, FIRMWARE_TIMEOUT,
 };
 pub use transport::{Transport, TransportError};
 

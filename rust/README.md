@@ -76,7 +76,12 @@ Variants:
   rejected immediately; use `parse_one` for a strict one-shot verdict.
 * `MockPrinter` answers Connect (`0xC1` -> `0xC2`), Status (`0xA5` -> `0xB5`),
   PrintStart, PageStart, SetPageSize, rows (`0x85`/`0x84`), PageEnd, PrintEnd,
-  PrintStatus, PrinterInfo and Heartbeat, as the Python mock does.
+  PrintStatus, PrinterInfo, Heartbeat and firmware upload frames, as the
+  Python mock does. The virtual printer can carry an identity
+  (`with_identity(model, major, minor)`) so the firmware guard can be tested.
+* `niimbot firmware --file <image.bin>` validates and prints a transfer plan
+  (dry-run); add `--flash --port COM11` (or `--address` / `--mock`) to write it.
+  `--force` bypasses the model/version guard.
 
 ## Test coverage
 

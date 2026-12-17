@@ -338,6 +338,49 @@ export async function deviceSettings(action: DeviceAction): Promise<DeviceResult
   return normalizeDeviceResult(raw);
 }
 
+/** Validated firmware image metadata from `validate_firmware` (Rust `FirmwareInfo`). */
+export interface FirmwareInfo {
+  path: string;
+  version: string;
+  version_raw: number;
+  major: number;
+  minor: number;
+  model_id: number;
+  payload_len: number;
+  total_len: number;
+  chunks: number;
+  whole_crc32: string;
+  d11_pro_family: boolean;
+}
+
+function normalizeFirmwareInfo(raw: unknown): FirmwareInfo {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    path: String(o.path ?? ''),
+    version: String(o.version ?? ''),
+    version_raw: Number(o.version_raw) || 0,
+    major: Number(o.major) || 0,
+    minor: Number(o.minor) || 0,
+    model_id: Number(o.model_id) || 0,
+    payload_len: Number(o.payload_len) || 0,
+    total_len: Number(o.total_len) || 0,
+    chunks: Number(o.chunks) || 0,
+    whole_crc32: String(o.whole_crc32 ?? ''),
+    d11_pro_family: o.d11_pro_family === true,
+  };
+}
+
+/** Validate a local `.bin` firmware image without contacting the printer. */
+export async function validateFirmware(path: string): Promise<FirmwareInfo> {
+  const raw = await invokeCommand<unknown>('validate_firmware', { path });
+  return normalizeFirmwareInfo(raw);
+}
+
+/** Flash a validated firmware image to the connected printer (dangerous). */
+export async function flashFirmware(path: string, force = false): Promise<string> {
+  return invokeCommand<string>('flash_firmware', { path, force });
+}
+
 /** A template file from `list_templates` (Rust `TemplateEntry`). */
 export interface TemplateEntry {
   name: string;

@@ -13,7 +13,8 @@
 //! held until enough bytes arrive (or forever, if they never do). Use
 //! [`crate::parse_one`] when a strict one-shot verdict is wanted.
 
-use crate::frame::{bcc, find_head, Frame, ParseError, TAIL};
+use crate::frame::{bcc, crc32, find_head, Frame, ParseError, TAIL};
+use crate::opcodes::is_crc32_command;
 
 /// How many bytes before a header are retained when waiting for more data.
 /// Covers the 1-byte Connect prefix (`0x03`) with margin, without letting
@@ -44,6 +45,38 @@ pub fn parse_step(buf: &[u8]) -> ParseStep {
         return ParseStep::NeedMore;
     }
     let cmd = rest[2];
+    if is_crc32_command(cmd) {
+        // Firmware frame: 55 55 cmd index:u16 len data crc32:u32 aa aa.
+        if rest.len() < 6 {
+            return ParseStep::NeedMore;
+        }
+        let index = u16::from_be_bytes([rest[3], rest[4]]);
+        let n = rest[5] as usize;
+        if rest.len() < n + 12 {
+            return ParseStep::NeedMore;
+        }
+        if rest[n + 10..n + 12] != TAIL
+            || crc32(&rest[2..6 + n])
+                != u32::from_be_bytes([rest[6 + n], rest[7 + n], rest[8 + n], rest[9 + n]])
+        {
+            return ParseStep::Error(ParseError::ChecksumMismatch);
+        }
+        let frame = Frame {
+            cmd,
+            data: rest[6..6 + n].to_vec(),
+            bcc: 0,
+            len16: false,
+            prefix: buf[..i].to_vec(),
+            index,
+            crc32: Some(u32::from_be_bytes([
+                rest[6 + n],
+                rest[7 + n],
+                rest[8 + n],
+                rest[9 + n],
+            ])),
+        };
+        return ParseStep::Frame(frame, i + n + 12);
+    }
     let n8 = rest[3] as usize;
     if rest.len() >= n8 + 7
         && rest[n8 + 5..n8 + 7] == TAIL
@@ -55,6 +88,8 @@ pub fn parse_step(buf: &[u8]) -> ParseStep {
             bcc: rest[n8 + 4],
             len16: false,
             prefix: buf[..i].to_vec(),
+            index: 0,
+            crc32: None,
         };
         return ParseStep::Frame(frame, i + n8 + 7);
     }
@@ -69,6 +104,8 @@ pub fn parse_step(buf: &[u8]) -> ParseStep {
             bcc: rest[n16 + 5],
             len16: true,
             prefix: buf[..i].to_vec(),
+            index: 0,
+            crc32: None,
         };
         return ParseStep::Frame(frame, i + n16 + 8);
     }

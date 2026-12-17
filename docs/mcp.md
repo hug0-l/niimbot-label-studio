@@ -34,6 +34,8 @@ Example client config:
 | `connect_serial` | Connect to a NIIMBOT printer on a COM/tty port |
 | `disconnect_printer` | Close the active connection |
 | `read_rfid` | Read the loaded paper/ribbon RFID tag |
+| `validate_firmware` | Validate a local `0x18` firmware `.bin` (header/payload CRC, version, model, chunks, whole-image CRC32) without contacting the printer |
+| `flash_firmware` | Write a validated firmware file to the connected printer (serial/BLE). Requires `confirm=true`; refuses model/version guard mismatches unless `force=true` (dangerous) |
 
 The server shares the app's `PrinterState` (same connection, print settings and
 lock as the UI). It binds only to `127.0.0.1` and has no authentication, so it

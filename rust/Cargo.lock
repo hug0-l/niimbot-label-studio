@@ -928,6 +928,7 @@ dependencies = [
  "clap",
  "csv",
  "image",
+ "niimbot-mock",
  "niimbot-protocol",
  "niimbot-render",
  "niimbot-transport",

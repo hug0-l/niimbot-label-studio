@@ -1,6 +1,6 @@
 # Roadmap / work queue
 
-Updated: 2026-12-15
+Updated: 2026-12-17
 
 ## Done
 
@@ -47,6 +47,16 @@ Updated: 2026-12-15
   (`render_label_preview`) and replaces disabled browser controls with one
   desktop card; gallery hides redundant category badges; higher-contrast hints,
   larger chips and softer active-toggle accent
+- Firmware mode: official firmware metadata pull (`analysis/lab/pull_firmware.py`,
+  D11 Pro 4.28 = `优化蓝牙连接`, header/payload CRC valid) and full printer-driven
+  flashing path (`0xF5` -> `0x90` -> `0x91` -> `0x9A`/`0x9B` -> `0x9C` -> `0x9D` -> `0x92` -> `0x9E`)
+  in protocol/session/mock with CRC32 frame reassembly; `niimbot firmware`
+  CLI (dry-run by default, `--flash`, `--port COM11`, `--mock`, `--force`),
+  desktop `validate_firmware`/`flash_firmware` commands + Device settings UI
+  section + MCP tools (`flash_firmware` requires `confirm=true`); real-device
+  flash not yet attempted
+- CLI `--port COM11` serial target for print/batch/image/status as well as
+  firmware (`serial` is now a default CLI feature)
 
 ## Queued
 
@@ -78,8 +88,6 @@ Updated: 2026-12-15
 ### 3. Minor polish
 - Template card thumbnails for very wide (40 × 12) labels could use a larger
   preview area in the gallery.
-- Add a `--port COM11` serial option to the `niimbot` CLI (currently mock or
-  BLE only) so scripts and future MCP tools can print over classic SPP.
 
 ## Cloud policy
 

@@ -11,15 +11,26 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
+use niimbot_mock::MockPrinter;
 use niimbot_protocol::opcodes;
+pub use niimbot_protocol::firmware::{
+    check_compatibility as check_firmware_compat, model_compatible as firmware_model_compatible,
+    plan_image as plan_firmware, FirmwarePlan,
+};
 use niimbot_render::{
     quantize_luminance, render, render_gray, render_gray_with_dpi, render_with_dpi, row_stride,
     Document, GrayRendered, Rendered,
 };
-use niimbot_transport::{MockTransport, PrintOptions, PrinterSession, PrinterStatus, Transport};
+use niimbot_transport::{
+    MockTransport, PrintOptions, PrinterSession, PrinterStatus, Transport,
+    FIRMWARE_CHUNK_SIZE,
+};
 
 #[cfg(feature = "ble")]
 use std::time::Duration;
+
+#[cfg(feature = "serial")]
+use niimbot_transport::serial::{SerialError, SerialTransport};
 
 // ---------------------------------------------------------------------------
 // Command line definition
@@ -52,17 +63,22 @@ pub enum Command {
     Status(StatusArgs),
     /// Print a PNG image as a 1-bit label (1 pixel = 1 dot).
     Image(ImageArgs),
+    /// Validate (default) or flash a 0x18 firmware image over --port/--address/--mock.
+    Firmware(FirmwareArgs),
 }
 
 /// Where a command sends its data.
 #[derive(Debug, Clone, Args)]
 pub struct TargetArgs {
-    /// Use the virtual printer (the default when --address is absent).
-    #[arg(long, conflicts_with = "address")]
+    /// Use the virtual printer (the default when --address/--port are absent).
+    #[arg(long, conflicts_with_all = ["address", "port"])]
     pub mock: bool,
     /// BLE address, peripheral id or printer name (requires the `ble` feature).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "port")]
     pub address: Option<String>,
+    /// Serial port for classic SPP / USB CDC (e.g. COM11, /dev/ttyACM0).
+    #[arg(long)]
+    pub port: Option<String>,
 }
 
 /// `niimbot render` arguments.
@@ -152,6 +168,23 @@ pub struct StatusArgs {
     /// Print the status as JSON.
     #[arg(long)]
     pub json: bool,
+}
+
+/// `niimbot firmware` arguments.
+#[derive(Debug, Args)]
+pub struct FirmwareArgs {
+    /// Firmware image (`0x18` signature, plain little-endian header).
+    #[arg(short, long)]
+    pub file: PathBuf,
+    #[command(flatten)]
+    pub target: TargetArgs,
+    /// Actually write the image to the printer. Without this flag the command
+    /// validates the image and prints the transfer plan only.
+    #[arg(long)]
+    pub flash: bool,
+    /// Bypass the model/version guard (dangerous: a wrong image bricks the printer).
+    #[arg(long)]
+    pub force: bool,
 }
 
 /// `niimbot image` arguments.
@@ -389,18 +422,38 @@ pub async fn mock_session() -> Result<(PrinterSession<MockTransport>, PrinterSta
     Ok((session, status))
 }
 
+/// Open a serial port and run the NIIMBOT handshake + status query.
+#[cfg(feature = "serial")]
+fn serial_error(err: SerialError) -> anyhow::Error {
+    anyhow::anyhow!("{err}")
+}
+
+#[cfg(feature = "serial")]
+pub async fn serial_session(
+    port: &str,
+) -> Result<(PrinterSession<SerialTransport>, PrinterStatus)> {
+    let transport = SerialTransport::open(port).map_err(serial_error)?;
+    let mut session = PrinterSession::new(transport);
+    let status = connect_and_status(&mut session)
+        .await
+        .with_context(|| format!("connecting to serial port {port}"))?;
+    Ok((session, status))
+}
+
 /// Print one label to the selected target.
 pub async fn print_to_target(
     target: &TargetArgs,
     rendered: &Rendered,
     options: &JobOptions,
 ) -> Result<()> {
-    match target.address.as_deref() {
-        Some(address) => print_on_ble(address, rendered, options).await,
-        None => {
+    match (target.address.as_deref(), target.port.as_deref()) {
+        (Some(address), None) => print_on_ble(address, rendered, options).await,
+        (None, Some(port)) => print_on_serial(port, rendered, options).await,
+        (None, None) => {
             let (mut session, _status) = mock_session().await?;
             print_rendered(&mut session, rendered, options).await
         }
+        (Some(_), Some(_)) => bail!("choose either --address or --port, not both"),
     }
 }
 
@@ -415,18 +468,31 @@ async fn print_on_ble(_address: &str, _rendered: &Rendered, _options: &JobOption
     bail!("this build has no BLE support; rebuild with --features ble or pass --mock")
 }
 
+#[cfg(feature = "serial")]
+async fn print_on_serial(port: &str, rendered: &Rendered, options: &JobOptions) -> Result<()> {
+    let (mut session, _status) = serial_session(port).await?;
+    print_rendered(&mut session, rendered, options).await
+}
+
+#[cfg(not(feature = "serial"))]
+async fn print_on_serial(_port: &str, _rendered: &Rendered, _options: &JobOptions) -> Result<()> {
+    bail!("this build has no serial support; rebuild with --features serial or pass --mock")
+}
+
 /// Print one grayscale label to the selected target.
 pub async fn print_gray_to_target(
     target: &TargetArgs,
     gray: &GrayRendered,
     options: &JobOptions,
 ) -> Result<()> {
-    match target.address.as_deref() {
-        Some(address) => print_gray_on_ble(address, gray, options).await,
-        None => {
+    match (target.address.as_deref(), target.port.as_deref()) {
+        (Some(address), None) => print_gray_on_ble(address, gray, options).await,
+        (None, Some(port)) => print_gray_on_serial(port, gray, options).await,
+        (None, None) => {
             let (mut session, _status) = mock_session().await?;
             print_gray_rendered(&mut session, gray, options).await
         }
+        (Some(_), Some(_)) => bail!("choose either --address or --port, not both"),
     }
 }
 
@@ -443,6 +509,25 @@ async fn print_gray_on_ble(
     _options: &JobOptions,
 ) -> Result<()> {
     bail!("this build has no BLE support; rebuild with --features ble or pass --mock")
+}
+
+#[cfg(feature = "serial")]
+async fn print_gray_on_serial(
+    port: &str,
+    gray: &GrayRendered,
+    options: &JobOptions,
+) -> Result<()> {
+    let (mut session, _status) = serial_session(port).await?;
+    print_gray_rendered(&mut session, gray, options).await
+}
+
+#[cfg(not(feature = "serial"))]
+async fn print_gray_on_serial(
+    _port: &str,
+    _gray: &GrayRendered,
+    _options: &JobOptions,
+) -> Result<()> {
+    bail!("this build has no serial support; rebuild with --features serial or pass --mock")
 }
 
 // ---------------------------------------------------------------------------
@@ -703,12 +788,14 @@ pub async fn batch_to_target(
     items: &[BatchItem],
     options: &JobOptions,
 ) -> Result<()> {
-    match target.address.as_deref() {
-        Some(address) => batch_on_ble(address, items, options).await,
-        None => {
+    match (target.address.as_deref(), target.port.as_deref()) {
+        (Some(address), None) => batch_on_ble(address, items, options).await,
+        (None, Some(port)) => batch_on_serial(port, items, options).await,
+        (None, None) => {
             let (mut session, _status) = mock_session().await?;
             print_batch(&mut session, items, options).await
         }
+        (Some(_), Some(_)) => bail!("choose either --address or --port, not both"),
     }
 }
 
@@ -721,6 +808,17 @@ async fn batch_on_ble(address: &str, items: &[BatchItem], options: &JobOptions) 
 #[cfg(not(feature = "ble"))]
 async fn batch_on_ble(_address: &str, _items: &[BatchItem], _options: &JobOptions) -> Result<()> {
     bail!("this build has no BLE support; rebuild with --features ble or pass --mock")
+}
+
+#[cfg(feature = "serial")]
+async fn batch_on_serial(port: &str, items: &[BatchItem], options: &JobOptions) -> Result<()> {
+    let (mut session, _status) = serial_session(port).await?;
+    print_batch(&mut session, items, options).await
+}
+
+#[cfg(not(feature = "serial"))]
+async fn batch_on_serial(_port: &str, _items: &[BatchItem], _options: &JobOptions) -> Result<()> {
+    bail!("this build has no serial support; rebuild with --features serial or pass --mock")
 }
 
 // ---------------------------------------------------------------------------
@@ -764,6 +862,151 @@ pub fn image_to_gray(path: &Path) -> Result<GrayRendered> {
         bail!("{} is empty", path.display());
     }
     quantize_luminance(width, height, image.as_raw()).context("quantizing image")
+}
+
+// ---------------------------------------------------------------------------
+// Firmware validation / flashing
+// ---------------------------------------------------------------------------
+
+/// Parse a `PrinterInfo 0x08` model-id response (`[VV, 00]` or `[VV, WW]`).
+pub fn parse_printer_model_id(data: &[u8]) -> Option<u16> {
+    niimbot_protocol::firmware::parse_model_id_response(data)
+}
+
+/// Parse a `PrinterInfo 0x09` software-version response on the D11 Pro
+/// (`[major, minor]`, e.g. `[4, 27]` -> 4.27).
+pub fn parse_printer_software_version(data: &[u8]) -> Option<(u8, u8)> {
+    niimbot_protocol::firmware::parse_software_version_response(data)
+}
+
+async fn run_firmware_connected<T: Transport>(
+    session: &mut PrinterSession<T>,
+    status: &PrinterStatus,
+    plan: &FirmwarePlan,
+    data: &[u8],
+    force: bool,
+) -> Result<()> {
+    println!(
+        "connection: protocol {} raw {}, max write {} bytes",
+        status.protocol_version, status.protocol_version.raw(), status.max_send_size
+    );
+    let model = session
+        .printer_info(0x08)
+        .await
+        .ok()
+        .and_then(|frame| parse_printer_model_id(&frame.data));
+    let version = session
+        .printer_info(0x09)
+        .await
+        .ok()
+        .and_then(|frame| parse_printer_software_version(&frame.data));
+    println!(
+        "printer: model {}, firmware {}",
+        model.map_or_else(|| "unknown".to_string(), |m| m.to_string()),
+        version.map_or_else(
+            || "unknown".to_string(),
+            |(major, minor)| format!("{major}.{minor:02}")
+        )
+    );
+
+    for warning in
+        check_firmware_compat(plan, model, version, force).map_err(anyhow::Error::msg)?
+    {
+        println!("WARNING: {warning}");
+    }
+    println!(
+        "flashing {} bytes ({} chunks, whole-image CRC32 {:08X}) as version {}.{:02} ...",
+        data.len(),
+        plan.chunks,
+        plan.whole_crc32,
+        plan.major,
+        plan.minor
+    );
+    session
+        .firmware_upgrade(data, plan.major, plan.minor)
+        .await
+        .context("firmware upgrade")?;
+    println!("firmware commit accepted (FirmwareResult 0x9e = 1).");
+    println!("The printer may restart or power off; power-cycle it, then verify the version.");
+    Ok(())
+}
+
+async fn firmware_command(args: FirmwareArgs) -> Result<()> {
+    let data = std::fs::read(&args.file)
+        .with_context(|| format!("reading firmware image {}", args.file.display()))?;
+    let plan = plan_firmware(&data)?;
+    println!("firmware: {}", args.file.display());
+    println!(
+        "header: signature 0x18, version {}.{:02} (raw {} / 0x{:04x}), model {} (0x{:04x})",
+        plan.major,
+        plan.minor,
+        plan.version_raw,
+        plan.version_raw,
+        plan.model_id,
+        plan.model_id
+    );
+    println!(
+        "validated: {} bytes total, {} payload bytes, payload CRC32 ok, header CRC32 ok",
+        plan.total_len, plan.payload_len
+    );
+    println!(
+        "transfer plan: whole-image CRC32 {:08X}, {} chunk(s) x <= {} bytes",
+        plan.whole_crc32, plan.chunks, FIRMWARE_CHUNK_SIZE
+    );
+    if !args.flash {
+        println!("dry run: nothing sent. Re-run with --flash --port COM11 (or --mock) to write it.");
+        return Ok(());
+    }
+
+    if args.target.mock {
+        let printer = MockPrinter::new().with_identity(531, 4, 27);
+        let transport = MockTransport::new(printer);
+        let mut session = PrinterSession::new(transport);
+        let status = connect_and_status(&mut session).await?;
+        run_firmware_connected(&mut session, &status, &plan, &data, args.force).await
+    } else if let Some(address) = args.target.address.as_deref() {
+        let (mut session, status) = ble_session_for_firmware(address).await?;
+        run_firmware_connected(&mut session, &status, &plan, &data, args.force).await
+    } else if let Some(port) = args.target.port.as_deref() {
+        let (mut session, status) = serial_session_for_firmware(port).await?;
+        run_firmware_connected(&mut session, &status, &plan, &data, args.force).await
+    } else {
+        bail!("--flash needs a target: --port COM11, --address <BLE address>, or --mock")
+    }
+}
+
+#[cfg(feature = "ble")]
+async fn ble_session_for_firmware(
+    address: &str,
+) -> Result<(
+    PrinterSession<niimbot_transport::BtleTransport>,
+    PrinterStatus,
+)> {
+    ble_session(address).await
+}
+
+#[cfg(not(feature = "ble"))]
+async fn ble_session_for_firmware(
+    _address: &str,
+) -> Result<(
+    PrinterSession<niimbot_transport::MockTransport>,
+    PrinterStatus,
+)> {
+    bail!("this build has no BLE support; rebuild with --features ble")
+}
+
+#[cfg(feature = "serial")]
+async fn serial_session_for_firmware(
+    port: &str,
+) -> Result<(PrinterSession<SerialTransport>, PrinterStatus)> {
+    serial_session(port).await
+}
+
+#[cfg(not(feature = "serial"))]
+async fn serial_session_for_firmware(
+    _port: &str,
+) -> Result<(PrinterSession<MockTransport>, PrinterStatus)> {
+    bail!("this build has no serial support; rebuild with --features serial")
 }
 
 // ---------------------------------------------------------------------------
@@ -871,16 +1114,19 @@ pub async fn run(cli: Cli) -> Result<()> {
                 print_to_target(&args.target, &rendered, &options).await
             }
         }
+        Command::Firmware(args) => firmware_command(args).await,
     }
 }
 
 async fn status_command(args: StatusArgs) -> Result<()> {
-    let status = match args.target.address.as_deref() {
-        Some(address) => status_on_ble(address).await?,
-        None => {
+    let status = match (args.target.address.as_deref(), args.target.port.as_deref()) {
+        (Some(address), None) => status_on_ble(address).await?,
+        (None, Some(port)) => status_on_serial(port).await?,
+        (None, None) => {
             let (_session, status) = mock_session().await?;
             status
         }
+        (Some(_), Some(_)) => bail!("choose either --address or --port, not both"),
     };
     if args.json {
         println!("{}", serde_json::to_string_pretty(&status_json(&status))?);
@@ -899,6 +1145,17 @@ async fn status_on_ble(address: &str) -> Result<PrinterStatus> {
 #[cfg(not(feature = "ble"))]
 async fn status_on_ble(_address: &str) -> Result<PrinterStatus> {
     bail!("this build has no BLE support; rebuild with --features ble or pass --mock")
+}
+
+#[cfg(feature = "serial")]
+async fn status_on_serial(port: &str) -> Result<PrinterStatus> {
+    let (_session, status) = serial_session(port).await?;
+    Ok(status)
+}
+
+#[cfg(not(feature = "serial"))]
+async fn status_on_serial(_port: &str) -> Result<PrinterStatus> {
+    bail!("this build has no serial support; rebuild with --features serial or pass --mock")
 }
 
 #[cfg(feature = "ble")]

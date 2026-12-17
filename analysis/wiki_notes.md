@@ -20,7 +20,7 @@ Source: https://printers.niim.blue (repo https://github.com/MultiMote/niimbot-wi
 
 | Wiki page | Content | Caveat |
 |---|---|---|
-| [Firmware file](https://printers.niim.blue/firmware/) and [Flashing firmware](https://printers.niim.blue/firmware/flashing-firmware/) | Firmware format, local flashing, CRC32; jcPrinterSdk websocket on `ws://localhost:37989`; downgrade protection | **Can brick the printer.** Only same-major firmware, verify CRC and version. We only have the CRC32 frame codec; no flashing client yet. |
+| [Firmware file](https://printers.niim.blue/firmware/) and [Flashing firmware](https://printers.niim.blue/firmware/flashing-firmware/) | Firmware format, local flashing, CRC32; jcPrinterSdk websocket on `ws://localhost:37989`; downgrade protection | **Can brick the printer.** Only same-major firmware, verify CRC and version. Flash sequence now implemented in protocol/session/mock + CLI/desktop/MCP (`analysis/firmware_d11pro.md`); real flash not yet attempted. |
 | [Label RFID tags](https://printers.niim.blue/other/rfig-tags/) | NTAG213, TEA-ECB encrypted region, schema with width/height at `0x5A/0x5B`, paper name, gap, print limit | The encrypted block needs the 4-byte key and a direct NFC reader; the printer does not expose it over `0x1a`. This is why our label-size catalog stays local. The wiki also documents bypassing the print counter; we do **not** implement that (consumable lock circumvention). |
 
 ## Not usable / out of scope

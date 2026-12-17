@@ -3,8 +3,8 @@ import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
 import type { Translate } from '../i18n';
 import { usePresence } from '../hooks/usePresence';
-import { deviceSettings } from '../lib/tauri';
-import type { DeviceAction, DeviceResult } from '../lib/tauri';
+import { deviceSettings, flashFirmware, validateFirmware } from '../lib/tauri';
+import type { DeviceAction, DeviceResult, FirmwareInfo } from '../lib/tauri';
 import { NumberInput } from './NumberInput';
 
 interface Props {
@@ -62,6 +62,10 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [shutdown, setShutdown] = useState(1);
   const [volume, setVolume] = useState(1);
+  const [fwInfo, setFwInfo] = useState<FirmwareInfo | null>(null);
+  const [fwConfirm, setFwConfirm] = useState(false);
+  const [fwMessage, setFwMessage] = useState<string | null>(null);
+  const [fwError, setFwError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -80,6 +84,10 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
   useEffect(() => {
     setFirmware(null);
     setSerial(null);
+    setFwInfo(null);
+    setFwConfirm(false);
+    setFwMessage(null);
+    setFwError(null);
     if (!open || !desktop || !address) return;
     let cancelled = false;
     (async () => {
@@ -133,6 +141,43 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
       setSerial(sn.responded ? (sn.values.serial ?? null) : null);
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const pickFirmware = async () => {
+    setFwError(null);
+    setFwMessage(null);
+    setFwConfirm(false);
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const picked = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: 'Firmware', extensions: ['bin'] }],
+      });
+      if (typeof picked !== 'string') return;
+      const info = await validateFirmware(picked);
+      setFwInfo(info);
+    } catch (err) {
+      setFwInfo(null);
+      setFwError(t('device.firmwareInvalid', { error: errorText(err) }));
+    }
+  };
+
+  const doFlash = async () => {
+    if (!fwInfo) return;
+    setBusy('flash');
+    setFwError(null);
+    setFwMessage(null);
+    try {
+      const message = await flashFirmware(fwInfo.path);
+      setFwMessage(t('device.flashDone', { message }));
+      setFwConfirm(false);
+    } catch (err) {
+      setFwError(t('device.flashFailed', { error: errorText(err) }));
+      setFwConfirm(false);
     } finally {
       setBusy(null);
     }
@@ -255,6 +300,80 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
                 </button>
               </div>
               <p className="hint">{t('device.volumeHint')}</p>
+
+              <div className="firmware-section">
+                <div className="label">{t('device.firmwareUpdate')}</div>
+                <p className="hint">{t('device.firmwareHint')}</p>
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="small-btn"
+                    disabled={!desktop || address === null || busy !== null}
+                    onClick={() => void pickFirmware()}
+                  >
+                    {fwInfo ? t('device.chooseAnother') : t('device.chooseFirmware')}
+                  </button>
+                </div>
+                {fwInfo && (
+                  <div className="firmware-summary">
+                    <div className="firmware-path">{fwInfo.path}</div>
+                    <div>
+                      {t('device.firmwareSummary', {
+                        version: fwInfo.version,
+                        model: fwInfo.model_id,
+                        size: fwInfo.total_len,
+                        chunks: fwInfo.chunks,
+                        crc: fwInfo.whole_crc32,
+                      })}
+                    </div>
+                  </div>
+                )}
+                {fwInfo && !fwConfirm && (
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn danger"
+                      disabled={!ready}
+                      onClick={() => setFwConfirm(true)}
+                    >
+                      {busy === 'flash' ? t('device.flashing') : t('device.flashFirmware')}
+                    </button>
+                  </div>
+                )}
+                {fwConfirm && fwInfo && (
+                  <div className="model-warning firmware-confirm">
+                    <p>
+                      {t('device.flashConfirm', {
+                        version: fwInfo.version,
+                        model: fwInfo.model_id,
+                        crc: fwInfo.whole_crc32,
+                        printer: connectedName ?? 'printer',
+                      })}
+                    </p>
+                    <div className="btn-row">
+                      <button
+                        type="button"
+                        className="btn danger"
+                        disabled={busy !== null}
+                        onClick={() => void doFlash()}
+                      >
+                        {busy === 'flash' ? t('device.flashing') : t('device.flashConfirmBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="small-btn"
+                        disabled={busy !== null}
+                        onClick={() => setFwConfirm(false)}
+                      >
+                        {t('device.cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {busy === 'flash' && <p className="hint">{t('device.flashingHint')}</p>}
+                {fwMessage && <div className="model-warning info device-result">{fwMessage}</div>}
+                {fwError && <p className="error-text">{fwError}</p>}
+              </div>
 
               {result && (
                 <div className="model-warning info device-result">

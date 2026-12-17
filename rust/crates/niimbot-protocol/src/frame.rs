@@ -6,6 +6,8 @@
 
 use std::fmt;
 
+use crate::opcodes::is_crc32_command;
+
 /// Frame header.
 pub const HEAD: [u8; 2] = [0x55, 0x55];
 /// Frame tail.
@@ -19,12 +21,19 @@ pub struct Frame {
     /// Payload bytes.
     pub data: Vec<u8>,
     /// XOR checksum carried by the frame (informational for built frames).
+    /// For CRC32 firmware frames this is 0 and [`Frame::crc32`] is set.
     pub bcc: u8,
     /// Whether the payload length was encoded as a 16-bit big-endian field.
     pub len16: bool,
     /// Bytes that preceded the `55 55` header in the source buffer, e.g. the
     /// `03` marker of a Connect request.
     pub prefix: Vec<u8>,
+    /// Firmware chunk / index (`u16` big-endian after the command) for CRC32
+    /// firmware frames; 0 for ordinary frames.
+    pub index: u16,
+    /// `Some(crc)` marks a CRC32 firmware frame (`55 55 cmd index:u16 len data
+    /// crc32:u32 aa aa`). Ordinary frames store `None`.
+    pub crc32: Option<u32>,
 }
 
 impl Frame {
@@ -36,7 +45,35 @@ impl Frame {
             bcc: 0,
             len16: false,
             prefix: Vec::new(),
+            index: 0,
+            crc32: None,
         }
+    }
+
+    /// Build a CRC32 firmware frame with an explicit chunk index.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the payload is longer than 255 bytes. Firmware chunks are
+    /// 200 bytes, so this is a programmer error.
+    pub fn firmware(cmd: u8, index: u16, data: impl Into<Vec<u8>>) -> Self {
+        assert!(is_crc32_command(cmd), "0x{cmd:02x} is not a firmware frame");
+        let data = data.into();
+        let crc = firmware_crc(cmd, index, &data);
+        Self {
+            cmd,
+            data,
+            bcc: 0,
+            len16: false,
+            prefix: Vec::new(),
+            index,
+            crc32: Some(crc),
+        }
+    }
+
+    /// Whether this is a CRC32 firmware frame.
+    pub fn is_firmware(&self) -> bool {
+        self.crc32.is_some()
     }
 
     /// Select the 16-bit length encoding.
@@ -58,6 +95,13 @@ impl Frame {
     /// Panics if the payload does not fit the selected length encoding
     /// (255 bytes for the 8-bit form, 65535 for the 16-bit form).
     pub fn to_bytes(&self) -> Vec<u8> {
+        if self.crc32.is_some() {
+            assert!(
+                self.prefix.is_empty(),
+                "CRC32 firmware frames have no prefix"
+            );
+            return build_firmware(self.cmd, self.index, &self.data);
+        }
         let mut body = Vec::with_capacity(self.data.len() + 3);
         body.push(self.cmd);
         if self.len16 {
@@ -133,6 +177,9 @@ pub fn parse_one(buf: &[u8]) -> Result<(Frame, &[u8]), ParseError> {
         return Err(ParseError::ShortFrame);
     }
     let cmd = buf[2];
+    if is_crc32_command(cmd) {
+        return parse_firmware_into_frame(buf, prefix);
+    }
     let n8 = buf[3] as usize;
     if buf.len() >= n8 + 7
         && buf[n8 + 5..n8 + 7] == TAIL
@@ -144,6 +191,8 @@ pub fn parse_one(buf: &[u8]) -> Result<(Frame, &[u8]), ParseError> {
             bcc: buf[n8 + 4],
             len16: false,
             prefix: prefix.to_vec(),
+            index: 0,
+            crc32: None,
         };
         return Ok((frame, &buf[n8 + 7..]));
     }
@@ -158,10 +207,61 @@ pub fn parse_one(buf: &[u8]) -> Result<(Frame, &[u8]), ParseError> {
             bcc: buf[n16 + 5],
             len16: true,
             prefix: prefix.to_vec(),
+            index: 0,
+            crc32: None,
         };
         return Ok((frame, &buf[n16 + 8..]));
     }
     Err(ParseError::ChecksumMismatch)
+}
+
+/// Encode the CRC32 of a firmware frame body (cmd, index, len, data).
+fn firmware_crc(cmd: u8, index: u16, data: &[u8]) -> u32 {
+    let mut body = Vec::with_capacity(data.len() + 4);
+    body.push(cmd);
+    body.extend_from_slice(&index.to_be_bytes());
+    body.push(data.len() as u8);
+    body.extend_from_slice(data);
+    crc32(&body)
+}
+
+/// Parse a CRC32 frame starting at `buf[0] == 0x55 0x55`.
+fn parse_firmware_into_frame<'a>(
+    buf: &'a [u8],
+    prefix: &[u8],
+) -> Result<(Frame, &'a [u8]), ParseError> {
+    if buf.len() < 6 {
+        return Err(ParseError::ShortFrame);
+    }
+    let cmd = buf[2];
+    let index = u16::from_be_bytes([buf[3], buf[4]]);
+    let n = buf[5] as usize;
+    if buf.len() < n + 12 {
+        return Err(ParseError::ShortFrame);
+    }
+    let data = &buf[6..6 + n];
+    let stored = u32::from_be_bytes([
+        buf[6 + n],
+        buf[7 + n],
+        buf[8 + n],
+        buf[9 + n],
+    ]);
+    if buf[10 + n..12 + n] != TAIL {
+        return Err(ParseError::ChecksumMismatch);
+    }
+    if firmware_crc(cmd, index, data) != stored {
+        return Err(ParseError::ChecksumMismatch);
+    }
+    let frame = Frame {
+        cmd,
+        data: data.to_vec(),
+        bcc: 0,
+        len16: false,
+        prefix: prefix.to_vec(),
+        index,
+        crc32: Some(stored),
+    };
+    Ok((frame, &buf[n + 12..]))
 }
 
 /// CRC-32 (IEEE 802.3, reflected, polynomial `0xEDB88320`).

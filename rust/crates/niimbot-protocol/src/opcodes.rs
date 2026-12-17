@@ -128,14 +128,38 @@ pub const PRINTER_FREE_RESP: u8 = 0xC4;
 pub const FIRMWARE_START: u8 = 0xF5;
 /// Firmware start response.
 pub const FIRMWARE_START_RESP: u8 = 0xF6;
-/// Firmware CRC query.
+/// Printer asks for the whole-image CRC32 (CRC32 frame).
+pub const FIRMWARE_CRC_REQUEST: u8 = 0x90;
+/// Firmware CRC reply (CRC32 frame).
 pub const FIRMWARE_CRC: u8 = 0x91;
-/// Firmware commit.
+/// Firmware commit (CRC32 frame).
 pub const FIRMWARE_COMMIT: u8 = 0x92;
-/// Firmware data chunk (CRC32 frame).
+/// Printer asks for a firmware chunk (CRC32 frame, index = chunk number).
+pub const FIRMWARE_CHUNK_REQUEST: u8 = 0x9A;
+/// Firmware data chunk (CRC32 frame, index = chunk number).
 pub const FIRMWARE_CHUNK: u8 = 0x9B;
-/// Firmware end.
+/// Firmware end / no more chunks (CRC32 frame, payload `[1]`).
 pub const FIRMWARE_END: u8 = 0x9C;
+/// CRC verification result (CRC32 frame, payload `[1]` = ok).
+pub const FIRMWARE_CHECK_RESULT: u8 = 0x9D;
+/// Final flashing result (CRC32 frame, payload `[1]` = ok).
+pub const FIRMWARE_RESULT: u8 = 0x9E;
+
+/// Whether a command uses the CRC32 firmware frame layout
+/// (`55 55 cmd index:u16 len data crc32:u32 aa aa`).
+pub fn is_crc32_command(cmd: u8) -> bool {
+    matches!(
+        cmd,
+        FIRMWARE_CRC_REQUEST
+            | FIRMWARE_CRC
+            | FIRMWARE_COMMIT
+            | FIRMWARE_CHUNK_REQUEST
+            | FIRMWARE_CHUNK
+            | FIRMWARE_END
+            | FIRMWARE_CHECK_RESULT
+            | FIRMWARE_RESULT
+    )
+}
 
 /// Response opcode for unambiguous request/response pairs.
 ///
@@ -160,6 +184,7 @@ pub fn response_for(cmd: u8) -> Option<u8> {
         GET_PRINTER_CAPABILITIES => Some(PRINTER_CAPABILITIES_RESP),
         PRINTER_FREE => Some(PRINTER_FREE_RESP),
         PRINT_CANCEL => Some(PRINT_CANCEL_RESP),
+        FIRMWARE_START => Some(FIRMWARE_START_RESP),
         _ => None,
     }
 }
