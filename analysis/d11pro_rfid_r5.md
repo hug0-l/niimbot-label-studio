@@ -361,20 +361,50 @@ The counter exists in two places:
 4. On the next tag read the printer creates a fresh history record and the
    limit check (`used <= limit`) passes.
 
-### Option B — firmware patch (keep counting, never lock)
+### Option B — firmware patches (ignore the counter / stop writing it to the tag)
 
-Patch the "over limit" branch in `0x1027518`: at `0x1027558` the code sets
-bit 19 (`WriteRfidFail`) when `used > limit`. Replace the first halfword at
-`0x01027558` (`ldr r0, =0x207EC`, 2 bytes) with `b 0x102756E` (`09 E0`) so the
-whole bit-19/log block is skipped (`0x102756E` is the `pop {r4,r5,r6,pc}`).
-The tag keeps counting, but the printer never sets bit 19 for `used > limit`.
-Flash via the existing `0xF5`/`0x90..0x9E` path (`niimbot firmware --flash
+Write-back trigger chain: the row pipeline (`0x1022DC2`) calls `0x1024BDC`,
+which increments the pending counter `[0x2079E+4]` and sets `[0x2079E]` bit6
+(verify only); page/job end (`0x1022F9A` / `0x1022FF0`) calls `0x1024EE0`,
+which sets `[0x2079E]` bit1; the main-loop state machine `0x1024DCC` then
+runs `0x1024EF4` ×3: verify (`0x1024C3C`) → `0x101F158` → history sync
+`0x102758C` → accounting `0x1027518` (`used += pending`, `used > limit` →
+bit 19) → CRC32 → TEA-encrypt → write blocks 5–6 (`0x1015F46`) → readback
+`0x1015DF8` + `memcmp`.
+
+**B1 — ignore the limit (never lock):** at `0x01027558` the code sets bit 19
+(`WriteRfidFail`) when `used > limit`. Replace the first halfword (`ldr r0,
+=0x207EC`, bytes `09 48`, file offset `0x17574`) with `b 0x102756E`
+(`09 E0`); `0x102756E` is `pop {r4,r5,r6,pc}`, so the whole bit-19/log block
+is skipped. The counter still rises but the printer never blocks on it.
+
+**B2 — don't write the count to the tag:** at `0x01024F76` (`add r5, sp, #4`,
+bytes `01 AD`, file offset `0x14F92`) replace with `b 0x1024FAC` (`19 E0`);
+`0x1024FAC` is `mov r0, r4` with `r4 = 0` → returns 0 immediately, skipping
+TEA re-encrypt + `0x1015F46` writes of blocks 5–6 + readback. The tag's
+`used` is never updated. Note: accounting (`0x1027518`) and the per-UUID
+history record (`0x102758C`) still run before this point, so the printer's
+own record keeps counting and would still hit the limit check unless B1 is
+also applied.
+
+B1 + B2 = the printer neither writes the count to the tag nor ever blocks on
+it. Flash via the existing `0xF5`/`0x90..0x9E` path (`niimbot firmware --flash
 --port COM4 --force`, same tooling that flashed 4.27 → 4.28). Requires owner
 go-ahead; verify with a label.
 
+**No-flash equivalent of B2 (wiki trick):** let the printer read the tag at
+cover-close (session start, `0x1024B9C` → bit4 → `0x1024EF4`), then remove
+the tag before printing. At page end `0x1024EF4` fails at the first select
+(`0x1015D18`) → no accounting, no write-back → the tag's `used` stays. Keep
+the tag away until power-off / cover-open (the pending count lives in RAM and
+would be written on the next successful `0x1024EF4`). Works while the tag's
+`used <= limit` (now 58 / 186); avoid `0x1A` RfidInfo polls while the tag is
+away (bit4→bit0 `0x1024C28` + `0x101F1D8` can set bit 19 on a failed verify).
+
 ### Not a reset
 
-The wiki trick (place the tag near the antenna, close the lid, remove the tag)
-only stops the write-back from incrementing the counter; a tag already over
-its limit is still rejected at read time (`used > limit` → bit 19), and the
-history record keeps the old max.
+Neither B2 nor the wiki trick resets an existing count: the tag keeps its
+current `used` (and an already over-limit tag is still rejected at read time,
+`used > limit` → bit 19); the history record keeps the old max. They only
+stop the count from growing (B1 additionally stops the printer from ever
+blocking on it).
