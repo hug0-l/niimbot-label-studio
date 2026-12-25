@@ -631,5 +631,7 @@ the unpacker.
 * Per-model differences for D11 (203 dpi) and other families.
 * Gray `0x8D` printing, calibration `0x8E` and `PrintQuantity 0x15` have not
   been exercised on hardware (with a label for 0x8D/0x15; 0x8E feeds paper).
+  The desktop app + CLI gray path now exist (`print_label(..., gray)` →
+  `print_gray_job`, page color 3) but the actual gray printout is unvalidated.
 * What `0x50`, `0x80`, `0x8B`, `0xA4`, `0x60`, `0x81`, `0x8C`, `0xB4` mean
   semantically (handlers located, live replies captured, field names unknown).

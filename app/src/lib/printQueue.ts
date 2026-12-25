@@ -18,6 +18,8 @@ export interface PrintJob {
   error: string | null;
   /** True when the app closed while the job was printing (never auto-retried). */
   interrupted: boolean;
+  /** Use the printer's 16-level grayscale path (0x8d rows) for this job. */
+  gray: boolean;
 }
 
 export const PRINT_QUEUE_STORAGE_KEY = 'niimbot.printQueue';
@@ -38,6 +40,8 @@ export interface NewJobInput {
   title: string;
   labels: string[];
   copies?: number;
+  /** Print through the 16-level grayscale path (label jobs only). */
+  gray?: boolean;
 }
 
 export function createPrintJob(
@@ -56,6 +60,7 @@ export function createPrintJob(
     createdAt: now,
     error: null,
     interrupted: false,
+    gray: input.kind === 'label' && input.gray === true,
   };
 }
 
@@ -85,6 +90,7 @@ function parseJob(raw: unknown): PrintJob | null {
     createdAt: Number.isFinite(createdAt) ? createdAt : 0,
     error: typeof o.error === 'string' ? o.error : null,
     interrupted: o.interrupted === true,
+    gray: o.gray === true,
   };
 }
 

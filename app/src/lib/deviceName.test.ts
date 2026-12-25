@@ -40,6 +40,7 @@ function info(overrides: Partial<PrinterInfo> = {}): PrinterInfo {
     link: 'serial',
     model: null,
     serial_number: null,
+    gray_supported: null,
     ...overrides,
   };
 }

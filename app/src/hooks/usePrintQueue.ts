@@ -22,7 +22,7 @@ export interface PrintQueueController {
   pending: number;
   /** True while the backend is printing a job. */
   busy: boolean;
-  enqueueLabel: (json: string, title: string) => string;
+  enqueueLabel: (json: string, title: string, gray?: boolean) => string;
   enqueueBatch: (labels: string[], copies: number, title: string) => string;
   retry: (id: string) => void;
   cancel: (id: string) => void;
@@ -93,7 +93,7 @@ export function usePrintQueue(
         if (job.kind === 'batch') {
           await printBatch(job.labels, job.copies);
         } else {
-          for (const label of job.labels) await printLabel(label);
+          for (const label of job.labels) await printLabel(label, job.gray);
         }
         patch({ status: 'done', labels: [], error: null });
         notifyRef.current(tRef.current('queue.done', { title: job.title }), 'success');
@@ -120,7 +120,8 @@ export function usePrintQueue(
   }, []);
 
   const enqueueLabel = useCallback(
-    (json: string, title: string) => enqueue({ kind: 'label', title, labels: [json] }),
+    (json: string, title: string, gray = false) =>
+      enqueue({ kind: 'label', title, labels: [json], gray }),
     [enqueue],
   );
 

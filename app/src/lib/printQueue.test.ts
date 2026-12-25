@@ -29,8 +29,17 @@ describe('print queue', () => {
       createdAt: 1000,
       error: null,
       interrupted: false,
+      gray: false,
     });
     expect(createPrintJob({ kind: 'label', title: 'One', labels: ['x'] }).copies).toBe(1);
+    expect(createPrintJob({ kind: 'label', title: 'One', labels: ['x'], gray: true }).gray).toBe(
+      true,
+    );
+    // Batch jobs always use the 1-bit path.
+    expect(createPrintJob({ kind: 'batch', title: 'B', labels: ['x'], gray: true }).gray).toBe(
+      false,
+    );
+    expect(parsePrintQueue(JSON.stringify([{ id: 'g', kind: 'label', title: 'G', labels: ['x'], gray: true }]))[0].gray).toBe(true);
   });
 
   it('round-trips queued jobs and strips done payloads', () => {

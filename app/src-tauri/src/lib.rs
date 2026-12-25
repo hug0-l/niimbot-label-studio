@@ -21,7 +21,7 @@ use niimbot_protocol::firmware::{
     FirmwarePlan,
 };
 use niimbot_protocol::Frame;
-use niimbot_render::{render, Document, Rendered};
+use niimbot_render::{render, render_gray, Document, GrayRendered, Rendered};
 use niimbot_transport::ble::{scan, BleError, BtleConfig, BtleTransport};
 use niimbot_transport::serial::{
     list_serial_port_details as available_serial_port_details,
@@ -71,6 +71,9 @@ pub struct PrinterStatus {
     pub model: Option<u16>,
     /// Serial number from PrinterInfo `0x0b`, when the printer reports it.
     pub serial_number: Option<String>,
+    /// Whether the printer advertises 16-level grayscale printing (`0xAF`
+    /// capability field `0x20`), once the capabilities were queried.
+    pub gray_supported: Option<bool>,
 }
 
 /// One serial port with its OS description and NIIMBOT handshake result.
@@ -234,6 +237,14 @@ impl<B: Transport, S: Transport> Link<B, S> {
         }
     }
 
+    /// Whether the printer advertises 16-level grayscale, once capabilities answered.
+    fn gray_supported(&self) -> Option<bool> {
+        match self {
+            Link::Ble(connected) => connected.session.gray_supported(),
+            Link::Serial(connected) => connected.session.gray_supported(),
+        }
+    }
+
     /// Mutable cached status snapshot.
     fn status_mut(&mut self) -> &mut PrinterStatus {
         match self {
@@ -317,6 +328,23 @@ impl<B: Transport, S: Transport> Link<B, S> {
         match self {
             Link::Ble(connected) => connected.session.print_job(rows, width, options).await,
             Link::Serial(connected) => connected.session.print_job(rows, width, options).await,
+        }
+    }
+
+    /// Print one 16-level grayscale page over whichever link is active.
+    async fn print_gray_job(
+        &mut self,
+        levels: &[u8],
+        width: u16,
+        options: &PrintOptions,
+    ) -> Result<(), SessionError> {
+        match self {
+            Link::Ble(connected) => {
+                connected.session.print_gray_job(levels, width, options).await
+            }
+            Link::Serial(connected) => {
+                connected.session.print_gray_job(levels, width, options).await
+            }
         }
     }
 
@@ -415,6 +443,10 @@ async fn connect_printer(
         .transport_mut()
         .set_packet_interval(Duration::from_millis(status.packet_interval as u64));
 
+    // Best effort: capabilities give the printhead width and whether the
+    // printer advertises the 16-level grayscale path (`0x20`).
+    let _ = session.query_printhead_width().await;
+    let gray_supported = session.gray_supported();
     let (model, serial_number) = query_model_and_serial(&mut session).await;
 
     let snapshot = PrinterStatus {
@@ -426,6 +458,7 @@ async fn connect_printer(
         link: "ble".to_string(),
         model,
         serial_number,
+        gray_supported,
     };
 
     store_link(
@@ -577,6 +610,8 @@ async fn connect_serial_in(state: &PrinterState, port: &str) -> Result<PrinterSt
         }
     };
 
+    let _ = session.query_printhead_width().await;
+    let gray_supported = session.gray_supported();
     let (model, serial_number) = query_model_and_serial(&mut session).await;
 
     let snapshot = PrinterStatus {
@@ -588,6 +623,7 @@ async fn connect_serial_in(state: &PrinterState, port: &str) -> Result<PrinterSt
         link: "serial".to_string(),
         model,
         serial_number,
+        gray_supported,
     };
 
     store_link(
@@ -886,6 +922,25 @@ async fn print_job_with_timeout(
     }
 }
 
+/// Run one 16-level grayscale job with the same upper time limit.
+async fn print_gray_job_with_timeout(
+    link: &mut Link,
+    levels: &[u8],
+    width: u16,
+    options: &PrintOptions,
+) -> Result<(), String> {
+    let outcome =
+        tokio::time::timeout(PRINT_JOB_TIMEOUT, link.print_gray_job(levels, width, options)).await;
+    match outcome {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(err)) => Err(format!("grayscale print failed: {err}")),
+        Err(_) => Err(format!(
+            "grayscale print timed out after {} s; check the printer, then disconnect and reconnect",
+            PRINT_JOB_TIMEOUT.as_secs()
+        )),
+    }
+}
+
 /// Largest preview PNG returned to the frontend; labels above this are still
 /// printable but keep the schematic preview instead of moving huge payloads.
 const MAX_PREVIEW_BYTES: u32 = 4_000_000;
@@ -1046,24 +1101,88 @@ fn partial_results(messages: &[String]) -> String {
 /// then sent over the connected printer session. Errors with `not connected`
 /// when no printer is connected.
 #[tauri::command]
-async fn print_label(json: String, state: State<'_, PrinterState>) -> Result<String, String> {
-    print_label_in(&state, json).await
+async fn print_label(
+    json: String,
+    gray: Option<bool>,
+    state: State<'_, PrinterState>,
+) -> Result<String, String> {
+    print_label_mode(&state, json, gray.unwrap_or(false)).await
 }
 
-/// Core single-label print shared by the Tauri command and the MCP server.
+/// Core single-label 1-bit print shared by the Tauri command default and the MCP server.
 pub(crate) async fn print_label_in(
     state: &PrinterState,
     json: String,
 ) -> Result<String, String> {
+    print_label_mode(state, json, false).await
+}
+
+/// Print one label, optionally through the 16-level grayscale path.
+///
+/// The grayscale path is only used when the printer advertised it in its
+/// capabilities (`0xAF` field `0x20`, cached as `gray_supported`); the PrintStart
+/// page color is set to `3` (grayscale) and the raster is rotated by the
+/// document's `print_rotation` and padded to the printhead width like the
+/// 1-bit path.
+async fn print_label_mode(
+    state: &PrinterState,
+    json: String,
+    gray: bool,
+) -> Result<String, String> {
     let options = saved_print_options(state).await;
     // Read the head width first so rendering stays off the printer lock.
-    let head_width = {
+    let (head_width, gray_supported) = {
         let guard = state.printer.lock().await;
         let Some(link) = guard.as_ref() else {
             return Err("not connected".to_string());
         };
-        link.printhead_width()
+        (link.printhead_width(), link.gray_supported())
     };
+
+    if gray {
+        if gray_supported != Some(true) {
+            return Err(
+                "the connected printer does not advertise 16-level grayscale support".to_string(),
+            );
+        }
+        let document = Document::from_json_str(&json).map_err(|err| err.to_string())?;
+        let rendered = render_gray(&document).map_err(|err| err.to_string())?;
+        let rotated = rendered
+            .rotate(document.print_rotation)
+            .map_err(|err| format!("print rotation: {err}"))?;
+        let width = u16::try_from(rotated.width_px).map_err(|_| {
+            format!(
+                "label is {} px wide, more than the printer protocol supports",
+                rotated.width_px
+            )
+        })?;
+        if width > head_width {
+            return Err(format!(
+                "the label is {width} dots wide after rotation, but the printhead is only {head_width} dots wide. \
+                 Rotate the design (the short side must run across the printhead) or lower the print resolution."
+            ));
+        }
+        let padded: GrayRendered = rotated
+            .padded_to_width(u32::from(head_width))
+            .map_err(|err| err.to_string())?;
+        let mut gray_options = options;
+        // PrintStart page color 3 selects the 16-level grayscale path.
+        gray_options.page_color = 3;
+        if !matches!(gray_options.print_start_variant, 7 | 9) {
+            gray_options.print_start_variant = 9;
+        }
+
+        let mut guard = state.printer.lock().await;
+        let Some(connected) = guard.as_mut() else {
+            return Err("not connected".to_string());
+        };
+        print_gray_job_with_timeout(connected, &padded.levels, head_width, &gray_options).await?;
+        return Ok(format!(
+            "printed {} rows at {} px (16-level gray)",
+            padded.height_px, padded.width_px
+        ));
+    }
+
     let (rendered, width) = prepare_label(&json, head_width)?;
 
     let mut guard = state.printer.lock().await;
@@ -3132,6 +3251,7 @@ mod tests {
                 link: "ble".to_string(),
                 model: None,
                 serial_number: None,
+                gray_supported: None,
             },
         };
         let result = run_device_command(&mut connected, &DeviceAction::Firmware)
@@ -3161,6 +3281,7 @@ mod tests {
                 link: tag.to_string(),
                 model: None,
                 serial_number: None,
+                gray_supported: None,
             },
         }
     }

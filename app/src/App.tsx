@@ -279,6 +279,24 @@ export default function App() {
   const { t } = useI18n();
   const printer = usePrinter();
   const [doc, setDoc] = useState<LabelDocument>(() => createStarterDocument());
+  // 16-level grayscale print preference (only offered when the printer
+  // advertises gray support in its capabilities).
+  const [grayPrint, setGrayPrint] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('niimbot.grayPrint') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const changeGrayPrint = useCallback((value: boolean) => {
+    setGrayPrint(value);
+    try {
+      window.localStorage.setItem('niimbot.grayPrint', value ? '1' : '0');
+    } catch {
+      // Preference persistence is best effort.
+    }
+  }, []);
+  const grayAvailable = printer.connected?.gray_supported === true;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Additional selection for multi-select actions (context menu, Ctrl+click).
   const [extraSelected, setExtraSelected] = useState<string[]>([]);
@@ -381,9 +399,9 @@ export default function App() {
       serializeDocument({ ...printable, values: resolveValues(doc.values).resolved }),
     );
     const title = t('queue.currentLabel', { width: doc.width_mm, height: doc.height_mm });
-    printQueue.enqueueLabel(json, title);
+    printQueue.enqueueLabel(json, title, grayPrint && grayAvailable);
     notify(t('queue.queuedToast', { title }), 'info');
-  }, [doc, printableDoc, t, printQueue, notify]);
+  }, [doc, printableDoc, t, printQueue, notify, grayPrint, grayAvailable]);
 
   /** Apply an edit and mark the document as unsaved. */
   const editDoc = useCallback((updater: (d: LabelDocument) => LabelDocument) => {
@@ -1396,6 +1414,9 @@ export default function App() {
                 backendBusy={backendBusy}
                 onOpenBatch={() => setTab('data')}
                 roll={roll}
+                grayPrint={grayPrint && grayAvailable}
+                grayAvailable={grayAvailable}
+                onGrayPrintChange={changeGrayPrint}
               />
             </div>
             <div

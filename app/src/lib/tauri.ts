@@ -1,6 +1,6 @@
 export interface BackendStatus {
   inTauri: boolean;
-  printLabel: (json: string) => Promise<string>;
+  printLabel: (json: string, gray?: boolean) => Promise<string>;
 }
 
 export function isTauri(): boolean {
@@ -26,10 +26,10 @@ async function invokeCommand<T>(command: string, args?: Record<string, unknown>)
  * Rendering to the printer is not wired yet, so the Rust side reports the
  * connection state instead of printing. In a plain browser there is no shell.
  */
-export async function printLabel(json: string): Promise<string> {
+export async function printLabel(json: string, gray = false): Promise<string> {
   if (!isTauri()) return 'not connected (browser preview)';
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<string>('print_label', { json });
+  return invoke<string>('print_label', { json, gray });
 }
 
 /** Print several label documents, optionally `copies` times each. */
@@ -88,6 +88,8 @@ export interface PrinterInfo {
   model: number | null;
   /** Serial number from PrinterInfo 0x0b, when reported. */
   serial_number: string | null;
+  /** Whether the printer advertises 16-level grayscale (0xAF field 0x20). */
+  gray_supported: boolean | null;
 }
 
 /** One serial port with its OS description and NIIMBOT handshake result
@@ -138,6 +140,7 @@ function normalizePrinter(raw: unknown): PrinterInfo | null {
     model: Number.isFinite(model) && model > 0 ? model : null,
     serial_number:
       typeof o.serial_number === 'string' && o.serial_number ? o.serial_number : null,
+    gray_supported: typeof o.gray_supported === 'boolean' ? o.gray_supported : null,
   };
 }
 

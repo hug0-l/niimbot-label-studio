@@ -35,6 +35,11 @@ interface Props {
   onOpenBatch: () => void;
   /** Last RFID roll read, for the batch entry point. */
   roll: RollSnapshot | null;
+  /** True when 16-level grayscale print is selected for label jobs. */
+  grayPrint: boolean;
+  /** True when the connected printer advertised 16-level grayscale support. */
+  grayAvailable: boolean;
+  onGrayPrintChange: (value: boolean) => void;
 }
 
 /**
@@ -56,6 +61,9 @@ export function PrintPanel({
   backendBusy,
   onOpenBatch,
   roll,
+  grayPrint,
+  grayAvailable,
+  onGrayPrintChange,
 }: Props) {
   const t = useT();
   const profile = profileForModel(modelId);
@@ -95,6 +103,19 @@ export function PrintPanel({
           <>
             <PrinterPanel printer={printer} />
             {!printer.connected && <p className="hint">{t('printer.disabledHint')}</p>}
+            {printer.connected && grayAvailable && (
+              <label className="check-row print-gray-toggle">
+                <input
+                  type="checkbox"
+                  checked={grayPrint}
+                  onChange={(event) => onGrayPrintChange(event.target.checked)}
+                />
+                {t('print.grayToggle')}
+              </label>
+            )}
+            {printer.connected && grayAvailable && (
+              <p className="hint print-gray-hint">{t('print.grayHint')}</p>
+            )}
             <div className="btn-row">
               <button type="button" className="btn primary" disabled={!canPrint} onClick={onPrint}>
                 {t('print.printLabel')}

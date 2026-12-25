@@ -171,6 +171,68 @@ impl GrayRendered {
             .map(|row| row.frame())
             .collect())
     }
+
+    /// Rotate the raster clockwise by a quarter-turn multiple (0/90/180/270).
+    ///
+    /// 90 and 270 swap the width and height, mirroring `Rendered::rotate`.
+    pub fn rotate(&self, degrees: u16) -> Result<GrayRendered, RenderError> {
+        let degrees = degrees % 360;
+        if !matches!(degrees, 0 | 90 | 180 | 270) {
+            return Err(RenderError::InvalidDocument(format!(
+                "print rotation must be 0, 90, 180 or 270 degrees, got {degrees}"
+            )));
+        }
+        if degrees == 0 {
+            return Ok(self.clone());
+        }
+        let swap = degrees != 180;
+        let width_px = if swap { self.height_px } else { self.width_px };
+        let height_px = if swap { self.width_px } else { self.height_px };
+        let mut levels = vec![0u8; width_px as usize * height_px as usize];
+        for y in 0..height_px {
+            for x in 0..width_px {
+                // Inverse of the clockwise mapping: destination (x, y) <- source.
+                let (sx, sy) = match degrees {
+                    90 => (y, self.height_px - 1 - x),
+                    180 => (self.width_px - 1 - x, self.height_px - 1 - y),
+                    _ => (self.width_px - 1 - y, x),
+                };
+                levels[y as usize * width_px as usize + x as usize] = self.level(sx, sy);
+            }
+        }
+        Ok(GrayRendered {
+            width_px,
+            height_px,
+            levels,
+        })
+    }
+
+    /// Pad the raster on the right with white (level 0) dots up to `width_px`.
+    ///
+    /// Mirror of `Rendered::padded_to_width`: narrower rasters are extended
+    /// to the printhead width, wider ones are an error.
+    pub fn padded_to_width(&self, width_px: u32) -> Result<GrayRendered, RenderError> {
+        if width_px < self.width_px {
+            return Err(RenderError::InvalidDocument(format!(
+                "cannot pad a {} dot grayscale raster down to {width_px} dots",
+                self.width_px
+            )));
+        }
+        if width_px == self.width_px {
+            return Ok(self.clone());
+        }
+        let mut levels = vec![0u8; width_px as usize * self.height_px as usize];
+        for y in 0..self.height_px {
+            let src = self.row(y);
+            let start = y as usize * width_px as usize;
+            levels[start..start + src.len()].copy_from_slice(src);
+        }
+        Ok(GrayRendered {
+            width_px,
+            height_px: self.height_px,
+            levels,
+        })
+    }
 }
 
 /// One `0x8d` row payload (a data row or a run of blank rows).
@@ -291,5 +353,32 @@ mod tests {
         assert_eq!(pack_levels(&[1, 2, 3, 4]), vec![0x12, 0x34]);
         assert_eq!(pack_levels(&[5, 6, 7]), vec![0x56, 0x70]);
         assert_eq!(pack_levels(&[]), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn rotates_and_pads_gray_levels() {
+        // 2x1 raster: levels [1, 2].
+        let raster = GrayRendered {
+            width_px: 2,
+            height_px: 1,
+            levels: vec![1, 2],
+        };
+        let r90 = raster.rotate(90).unwrap();
+        assert_eq!((r90.width_px, r90.height_px), (1, 2));
+        // Clockwise 90: source (sx, sy) -> dst (x, y) with sx = y, sy = h-1-x.
+        // dest (0,0) <- src (0,0) = 1; dest (0,1) <- src (1, 0) = 2.
+        assert_eq!(r90.levels, vec![1, 2]);
+        assert_eq!(raster.rotate(180).unwrap().levels, vec![2, 1]);
+        assert_eq!(raster.rotate(270).unwrap().levels, vec![2, 1]);
+        assert!(matches!(
+            raster.rotate(45),
+            Err(RenderError::InvalidDocument(_))
+        ));
+
+        let padded = raster.padded_to_width(4).unwrap();
+        assert_eq!((padded.width_px, padded.height_px), (4, 1));
+        assert_eq!(padded.levels, vec![1, 2, 0, 0]);
+        assert!(raster.padded_to_width(1).is_err());
+        assert_eq!(raster.padded_to_width(2).unwrap(), raster);
     }
 }

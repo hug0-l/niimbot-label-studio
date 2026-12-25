@@ -67,6 +67,12 @@ Updated: 2026-12-17
   `NIIMBOT 12 x 40 mm` paper and prints through the paired Bluetooth SPP
   COM port inside the spooler. GDI -> Unidrv -> 472 x 18 raster rows verified with DryRun and real hardware (single-page and two-page jobs, 3 labels); install/uninstall scripts in `windows-driver/`; see
   `docs/native-printing.md`. Native queue hardware validation complete.
+- Desktop 16-level grayscale print path: connect caches the printer
+  capabilities (`0xAF` field `0x20` → `gray_supported`), the Print tab offers
+  a "16-level grayscale" toggle only when advertised, queue label jobs carry a
+  `gray` flag, and `print_label(..., gray)` renders via `render_gray`, applies
+  `print_rotation` + head-width padding, sets PrintStart page color 3 and
+  sends `0x8d` rows. Hardware gray printout still to be validated.
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -93,11 +99,10 @@ Updated: 2026-12-17
 - PDF import in the editor (rasterize pages/labels to images), more barcode
   symbologies (GS1-128, ITF, ...), printer key-function settings and printing
   history.
-- Expose the 16-level grayscale print path in the desktop app UI when the
-  printer capabilities advertise gray support (Rust renderer + CLI `--gray`
-  already exist; app still always uses the 1-bit path).
 - Optional horizontal head-offset calibration for the D11 Pro (the 0.9 mm
   margin is currently symmetric).
+- Hardware-validate the 16-level gray printout on the D11 Pro (the desktop
+  path and CLI `--gray` exist; the `0x8d` job has not been run on hardware).
 
 ### 3. Minor polish
 - Template card thumbnails for very wide (40 × 12) labels could use a larger

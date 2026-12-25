@@ -184,6 +184,9 @@ pub fn tlv_field(data: &[u8], tag: u8) -> Option<&[u8]> {
 /// Capability field ID of the printhead width (u16, dots).
 pub const CAPABILITY_PRINTHEAD_WIDTH: u8 = 0x0A;
 
+/// Capability field ID of the 16-level grayscale buffer (u16, max lines).
+pub const CAPABILITY_SIXTEEN_GRAY_MAX_BUFFER: u8 = 0x20;
+
 /// Printhead width from a GetPrinterCapabilities TLV payload.
 ///
 /// Reads field `0x0a` as a big-endian u16; a one-byte value is accepted too.
@@ -192,6 +195,18 @@ pub fn printhead_width_from_capabilities(data: &[u8]) -> Option<u16> {
         [hi, lo, ..] => Some(u16::from_be_bytes([*hi, *lo])),
         [only] => Some(u16::from(*only)),
         _ => None,
+    }
+}
+
+/// Whether a GetPrinterCapabilities TLV payload advertises 16-level grayscale
+/// printing: field `0x20` (SixteenGrayMaxBuffer) present and non-zero.
+///
+/// The D11 Pro reports `05 b3` (1459) here and PrintColor `0x0f`.
+pub fn gray_supported_from_capabilities(data: &[u8]) -> bool {
+    match tlv_field(data, CAPABILITY_SIXTEEN_GRAY_MAX_BUFFER) {
+        Some([hi, lo, ..]) => u16::from_be_bytes([*hi, *lo]) > 0,
+        Some([only]) => *only > 0,
+        _ => false,
     }
 }
 
@@ -356,6 +371,19 @@ pub fn page_size_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gray_support_comes_from_the_sixteen_gray_buffer_field() {
+        let caps = [
+            0x0a, 0x02, 0x00, 0x90, // printhead width 144
+            0x20, 0x02, 0x05, 0xb3, // SixteenGrayMaxBuffer 1459
+        ];
+        assert!(gray_supported_from_capabilities(&caps));
+        assert!(!gray_supported_from_capabilities(&[0x0a, 0x02, 0x00, 0x90]));
+        assert!(!gray_supported_from_capabilities(&[0x20, 0x02, 0x00, 0x00]));
+        assert!(gray_supported_from_capabilities(&[0x20, 0x01, 0x01]));
+        assert!(!gray_supported_from_capabilities(&[]));
+    }
 
     #[test]
     fn print_start_variants_have_expected_lengths_and_bytes() {

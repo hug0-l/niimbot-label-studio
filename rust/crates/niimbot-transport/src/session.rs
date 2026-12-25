@@ -380,6 +380,8 @@ pub struct PrinterSession<T: Transport> {
     max_send_size: u16,
     /// Printhead width from GetPrinterCapabilities, once queried.
     printhead_width: Option<u16>,
+    /// 16-level grayscale support from GetPrinterCapabilities `0x20`, once queried.
+    gray_supported: Option<bool>,
 }
 
 impl<T: Transport> PrinterSession<T> {
@@ -402,6 +404,7 @@ impl<T: Transport> PrinterSession<T> {
             protocol_version: None,
             max_send_size: 0,
             printhead_width: None,
+            gray_supported: None,
         }
     }
 
@@ -526,7 +529,8 @@ impl<T: Transport> PrinterSession<T> {
         Ok(response.data)
     }
 
-    /// Query the capabilities and cache the printhead width (TLV field `0x0a`).
+    /// Query the capabilities and cache the printhead width (TLV field `0x0a`)
+    /// and the 16-level grayscale support (TLV field `0x20`).
     ///
     /// Falls back to [`DEFAULT_PRINTHEAD_WIDTH`] when the printer does not
     /// report the field (or the payload is truncated).
@@ -535,12 +539,19 @@ impl<T: Transport> PrinterSession<T> {
         let width =
             payload::printhead_width_from_capabilities(&data).unwrap_or(DEFAULT_PRINTHEAD_WIDTH);
         self.printhead_width = Some(width);
+        self.gray_supported = Some(payload::gray_supported_from_capabilities(&data));
         Ok(width)
     }
 
     /// Last known printhead width in dots (144 until the capabilities answer).
     pub fn printhead_width(&self) -> u16 {
         self.printhead_width.unwrap_or(DEFAULT_PRINTHEAD_WIDTH)
+    }
+
+    /// Whether the printer advertises 16-level grayscale printing, once the
+    /// capabilities have been queried (`None` = not queried yet).
+    pub fn gray_supported(&self) -> Option<bool> {
+        self.gray_supported
     }
 
     /// Send a heartbeat (`0xDC [01]`) and return the response frame.
