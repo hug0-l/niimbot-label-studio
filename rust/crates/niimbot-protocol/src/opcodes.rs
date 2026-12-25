@@ -12,6 +12,12 @@
 pub const PRINT_START: u8 = 0x01;
 /// PrintStart response.
 pub const PRINT_START_RESP: u8 = 0x02;
+/// Clear the page buffer (request).
+pub const PRINT_CLEAR: u8 = 0x20;
+/// PrintClear response.
+pub const PRINT_CLEAR_RESP: u8 = 0x30;
+/// Unsolicited page-index notification (printer -> client, payload = u16 pages).
+pub const PAGE_INDEX: u8 = 0xE0;
 /// Start a page (request).
 pub const PAGE_START: u8 = 0x03;
 /// PageStart response.
@@ -181,6 +187,7 @@ pub fn response_for(cmd: u8) -> Option<u8> {
     match cmd {
         PRINT_START => Some(PRINT_START_RESP),
         PAGE_START => Some(PAGE_START_RESP),
+        PRINT_CLEAR => Some(PRINT_CLEAR_RESP),
         SET_PAGE_SIZE => Some(SET_PAGE_SIZE_RESP),
         PRINT_QUANTITY => Some(PRINT_QUANTITY_RESP),
         RFID_INFO => Some(RFID_INFO_RESP),

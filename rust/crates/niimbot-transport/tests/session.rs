@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use niimbot_mock::MockPrinter;
-use niimbot_protocol::{opcodes, Frame};
+use niimbot_protocol::{opcodes, print_task, Frame};
 use niimbot_transport::{
     ConnectResult, MockTransport, PrintOptions, PrinterSession, SessionConfig, SessionError,
     Transport, TransportError,
@@ -419,4 +419,187 @@ async fn session_works_with_a_boxed_transport() {
     let mut session = PrinterSession::with_config(boxed, fast_config());
     session.connect().await.unwrap();
     assert!(session.is_connected());
+}
+
+/// Command log after connect, with one 4-row x 64-dot bitmap printed through
+/// `profile`.
+async fn print_with_profile(profile: &print_task::PrintTaskProfile) -> Vec<String> {
+    let mut printer = MockPrinter::with_config(WIDTH, 500, 244);
+    printer.page_index_notifications = profile.id == "D11_V1";
+    printer.page_end_busy_responses = u8::from(profile.id == "B21_L2B");
+    printer.print_end_busy_responses = u8::from(profile.id == "B21_V1");
+    let transport = MockTransport::new(printer);
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    session.connect().await.unwrap();
+    session.transport_mut().printer_mut().log.clear();
+
+    let rows: Vec<Vec<u8>> = (0..4)
+        .map(|y| {
+            (0..stride(WIDTH))
+                .map(|x| ((x * 31 + y * 17) & 0xFF) as u8)
+                .collect()
+        })
+        .collect();
+    let options = PrintOptions::for_profile(profile);
+    session
+        .print_job_with_profile(&rows, WIDTH, &options, profile)
+        .await
+        .unwrap();
+    let printer = session.transport().printer();
+    assert_eq!(printer.page_rows, 4);
+    assert_eq!(printer.page_cols, WIDTH);
+    assert_eq!(printer.rows.len(), 4);
+    printer.log.clone()
+}
+
+#[tokio::test]
+async fn d11_v1_profile_uses_clear_page_start_quantity_and_page_index_event() {
+    let log = print_with_profile(&print_task::D11_V1).await;
+    let expected: Vec<String> = [
+        "cmd=0x21 len=1", // SetDensity
+        "cmd=0x23 len=1", // SetLabelType
+        "cmd=0x01 len=1", // PrintStart 1 byte
+        "cmd=0x20 len=1", // PrintClear
+        "cmd=0x03 len=1", // PageStart
+        "cmd=0x13 len=2", // SetPageSize 2 bytes
+        "cmd=0x15 len=2", // PrintQuantity
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .chain((0..4).map(|_| format!("cmd=0x85 len={}", 6 + stride(WIDTH))))
+    .chain(["cmd=0xe3 len=1", "cmd=0xf3 len=1"].map(str::to_string))
+    .collect();
+    assert_eq!(log, expected);
+}
+
+#[tokio::test]
+async fn d110_profile_uses_clear_page_start_quantity_and_status_poll() {
+    let log = print_with_profile(&print_task::D110).await;
+    let expected: Vec<String> = [
+        "cmd=0x21 len=1",
+        "cmd=0x23 len=1",
+        "cmd=0x01 len=1",
+        "cmd=0x20 len=1",
+        "cmd=0x03 len=1",
+        "cmd=0x13 len=4",
+        "cmd=0x15 len=2",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .chain((0..4).map(|_| format!("cmd=0x85 len={}", 6 + stride(WIDTH))))
+    .chain(
+        [
+            "cmd=0xe3 len=1",
+            "cmd=0xa3 len=1",
+            "cmd=0xa3 len=1",
+            "cmd=0xf3 len=1",
+        ]
+        .map(str::to_string),
+    )
+    .collect();
+    assert_eq!(log, expected);
+}
+
+#[tokio::test]
+async fn b21_v1_profile_polls_print_end_until_finished() {
+    let log = print_with_profile(&print_task::B21_V1).await;
+    let expected: Vec<String> = [
+        "cmd=0x21 len=1",
+        "cmd=0x23 len=1",
+        "cmd=0x01 len=1",
+        "cmd=0x03 len=1",
+        "cmd=0x13 len=4",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .chain((0..4).map(|_| format!("cmd=0x85 len={}", 6 + stride(WIDTH))))
+    .chain(
+        [
+            "cmd=0xe3 len=1",
+            // First PrintEnd answers 0x00 (still printing), the second 0x01.
+            "cmd=0xf3 len=1",
+            "cmd=0xf3 len=1",
+        ]
+        .map(str::to_string),
+    )
+    .collect();
+    assert_eq!(log, expected);
+}
+
+#[tokio::test]
+async fn b21_l2b_profile_polls_page_end_response_until_finished() {
+    let log = print_with_profile(&print_task::B21_L2B).await;
+    let expected: Vec<String> = [
+        "cmd=0x21 len=1",
+        "cmd=0x23 len=1",
+        "cmd=0x01 len=1",
+        "cmd=0x03 len=1",
+        "cmd=0x13 len=4",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .chain((0..4).map(|_| format!("cmd=0x85 len={}", 6 + stride(WIDTH))))
+    .chain(
+        [
+            // First PageEnd answers 0x00 (still printing), the second 0x01.
+            "cmd=0xe3 len=1",
+            "cmd=0xe3 len=1",
+            "cmd=0xf3 len=1",
+        ]
+        .map(str::to_string),
+    )
+    .collect();
+    assert_eq!(log, expected);
+}
+
+#[tokio::test]
+async fn h1s_profile_uses_two_byte_start_and_nine_byte_page_size() {
+    let log = print_with_profile(&print_task::H1S).await;
+    let expected: Vec<String> = [
+        "cmd=0x21 len=1",
+        "cmd=0x23 len=1",
+        "cmd=0x01 len=2",
+        "cmd=0x03 len=1",
+        "cmd=0x13 len=9",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .chain((0..4).map(|_| format!("cmd=0x85 len={}", 6 + stride(WIDTH))))
+    .chain(
+        [
+            "cmd=0xe3 len=1",
+            "cmd=0xa3 len=1",
+            "cmd=0xa3 len=1",
+            "cmd=0xf3 len=1",
+        ]
+        .map(str::to_string),
+    )
+    .collect();
+    assert_eq!(log, expected);
+}
+
+#[tokio::test]
+async fn b1_profile_uses_seven_byte_start_and_six_byte_page_size() {
+    let log = print_with_profile(&print_task::B1).await;
+    let expected: Vec<String> = [
+        "cmd=0x21 len=1",
+        "cmd=0x23 len=1",
+        "cmd=0x01 len=7",
+        "cmd=0x03 len=1",
+        "cmd=0x13 len=6",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .chain((0..4).map(|_| format!("cmd=0x85 len={}", 6 + stride(WIDTH))))
+    .chain(
+        [
+            "cmd=0xe3 len=1",
+            "cmd=0xa3 len=1",
+            "cmd=0xa3 len=1",
+            "cmd=0xf3 len=1",
+        ]
+        .map(str::to_string),
+    )
+    .collect();
+    assert_eq!(log, expected);
 }

@@ -120,6 +120,7 @@ pub fn page_size_payload_13(rows: u16, cols: u16, copies: u16, extras: PageSizeE
 /// | 2 | 2 | `rows:u16` |
 /// | 4 | 4 | `rows:u16 cols:u16` |
 /// | 6 | 6 | `rows:u16 cols:u16 copies:u16` |
+/// | 9 | 9 | `rows:u16 cols:u16 copies:u16 0000 00` (H1S task; last 3 bytes zero) |
 /// | 13 | 13 | `rows:u16 cols:u16 copies:u16 cut_height:u16 cut_type:u8 00 send_all:u8 part_height:u16` |
 ///
 /// Variant 13 uses zero for the cutter/send-all fields; call
@@ -141,6 +142,14 @@ pub fn page_size_payload(
             let mut v = rows.to_be_bytes().to_vec();
             v.extend_from_slice(&cols.to_be_bytes());
             v.extend_from_slice(&copies.to_be_bytes());
+            v
+        }
+        9 => {
+            // H1S task: rows, cols, copies, then 2 unknown size bytes + 1 zero.
+            let mut v = rows.to_be_bytes().to_vec();
+            v.extend_from_slice(&cols.to_be_bytes());
+            v.extend_from_slice(&copies.to_be_bytes());
+            v.extend_from_slice(&[0x00, 0x00, 0x00]);
             v
         }
         13 => page_size_payload_13(rows, cols, copies, PageSizeExtras::default()),
@@ -465,13 +474,17 @@ mod tests {
             page_size_payload(6, 16, 64, 2).unwrap(),
             vec![0x00, 0x10, 0x00, 0x40, 0x00, 0x02]
         );
-        for v in [2u8, 4, 6, 13] {
+        for v in [2u8, 4, 6, 9, 13] {
             let len = page_size_payload(v, 1, 1, 1).unwrap().len();
             assert_eq!(len, v as usize, "variant {v} payload length");
         }
         assert_eq!(
-            page_size_payload(9, 1, 1, 1),
-            Err(PayloadError::UnsupportedPageSizeVariant(9))
+            page_size_payload(9, 16, 64, 2).unwrap(),
+            vec![0x00, 0x10, 0x00, 0x40, 0x00, 0x02, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(
+            page_size_payload(7, 1, 1, 1),
+            Err(PayloadError::UnsupportedPageSizeVariant(7))
         );
     }
 

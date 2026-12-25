@@ -27,6 +27,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   D110M_V4; selection by hardware code or model name; `PrintOptions::for_profile`.
   Only D110M_V4 (D11 Pro) is hardware-verified; per-profile print flow wiring
   and hardware tests for the other families remain queued.
+- Per-profile print flow: `PrinterSession::print_job_with_profile` /
+  `print_gray_job_with_profile` execute each profile's sequence (SetLabelType /
+  SetDensity order, PrintClear `0x20`, PageStart `0x03`, one-way PrintStatus,
+  PrintQuantity `0x15`, 9-byte SetPageSize, completion via PrintStatus /
+  `In_PrinterPageIndex 0xE0` / PageEnd response / PrintEnd poll, heartbeat
+  tail); the mock printer gained PrintClear, PrintQuantity, busy PageEnd /
+  PrintEnd responses and page-index notifications; session tests cover all
+  seven profiles.
 - Printing history UI: the Print tab reads the printer's `0x52` history on
   demand (`0x62` 12-byte records: RFID UUID + capacity/used; `0x63` end).
 - PDF import: an image element can be filled from a PDF page via

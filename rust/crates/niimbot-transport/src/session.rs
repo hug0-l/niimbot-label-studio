@@ -13,7 +13,7 @@ use std::time::Duration;
 use niimbot_protocol::{
     opcodes,
     payload::{self, CountMode, PageSizeExtras},
-    print_task::PrintTaskProfile,
+    print_task::{self, PrintTaskProfile, ProgressMode},
     Frame, ParseError, PayloadError, Reassembler,
 };
 use tokio::sync::mpsc;
@@ -911,22 +911,48 @@ impl<T: Transport> PrinterSession<T> {
     // Print job
     // -----------------------------------------------------------------
 
-    /// Print a 1-bit bitmap with the sequence verified on the D11 Pro.
+    /// Print a 1-bit bitmap with the sequence verified on the D11 Pro
+    /// (the D110M_V4 print task).
     ///
     /// `rows` are packed bytes (MSB first, 1 = black), each exactly
     /// `ceil(width / 8)` bytes; `width` is the print width in dots. Columns are
     /// rounded up to a multiple of 8 for SetPageSize (the printer reads whole
     /// bytes).
     ///
-    /// Sequence: SetLabelType -> SetDensity -> PrintStart (9-byte) ->
-    /// one-way PrintStatus -> SetPageSize (13-byte) -> rows (`0x85`, split
-    /// counters, paced) -> PageEnd -> PrintStatus polled until the completed
-    /// page (`page >= copies`, 100 %/100 %) -> PrintEnd -> one-way Heartbeat.
+    /// See [`Self::print_job_with_profile`] for the per-model command flow.
     pub async fn print_job(
         &mut self,
         rows: &[Vec<u8>],
         width: u16,
         options: &PrintOptions,
+    ) -> Result<(), SessionError> {
+        self.print_job_with_profile(rows, width, options, &print_task::D110M_V4)
+            .await
+    }
+
+    /// Print a 1-bit bitmap using a per-model print-task profile.
+    ///
+    /// The profile decides the command order and which optional steps run:
+    ///
+    /// * SetLabelType/SetDensity order (`label_type_before_density`),
+    /// * PrintStart payload variant (`print_start_variant`),
+    /// * PrintClear (`0x20`), PageStart (`0x03`, payload `01`) and the one-way
+    ///   PrintStatus probe before SetPageSize (`status_before_page_size`),
+    /// * SetPageSize payload variant (`page_size_variant`) and PrintQuantity
+    ///   (`0x15`, payload = copies),
+    /// * completion detection (`progress`): PrintStatus polling, the
+    ///   `In_PrinterPageIndex` (`0xE0`) event, the PageEnd response, or the
+    ///   PrintEnd poll,
+    /// * the Heartbeat/PrinterFree tail (`heartbeat_after_print_end`).
+    ///
+    /// `options` supplies copies, density, label type, page color, speed, row
+    /// pacing and status polling; the profile supplies the payload variants.
+    pub async fn print_job_with_profile(
+        &mut self,
+        rows: &[Vec<u8>],
+        width: u16,
+        options: &PrintOptions,
+        profile: &PrintTaskProfile,
     ) -> Result<(), SessionError> {
         if rows.is_empty() || width == 0 {
             return Err(SessionError::EmptyJob);
@@ -948,61 +974,11 @@ impl<T: Transport> PrinterSession<T> {
         // The printer's column count is byte-aligned.
         let cols = u16::try_from(stride * 8).unwrap_or(u16::MAX);
 
-        // 1. Label type and density.
-        let response = self
-            .request_frame(
-                Frame::new(opcodes::SET_LABEL_TYPE, vec![options.label_type]),
-                &[opcodes::SET_LABEL_TYPE_RESP],
-                false,
-            )
-            .await?;
-        expect_ok(&response, opcodes::SET_LABEL_TYPE)?;
-        let response = self
-            .request_frame(
-                Frame::new(opcodes::SET_DENSITY, vec![options.density]),
-                &[opcodes::SET_DENSITY_RESP],
-                false,
-            )
-            .await?;
-        expect_ok(&response, opcodes::SET_DENSITY)?;
+        self.begin_job(options, profile, height, cols).await?;
 
-        // 2. PrintStart.
-        let start = payload::print_start_payload(
-            options.print_start_variant,
-            options.copies,
-            options.page_color,
-            options.speed,
-        )?;
-        let response = self
-            .request_frame(
-                Frame::new(opcodes::PRINT_START, start),
-                &[opcodes::PRINT_START_RESP],
-                false,
-            )
-            .await?;
-        expect_ok(&response, opcodes::PRINT_START)?;
-
-        // 3. One-way progress probe before the page geometry.
-        self.send(opcodes::PRINT_STATUS, &[0x01]).await?;
-
-        // 4. SetPageSize.
-        let size = if options.page_size_variant == 13 {
-            payload::page_size_payload_13(height, cols, options.copies, options.page_size_extras)
-        } else {
-            payload::page_size_payload(options.page_size_variant, height, cols, options.copies)?
-        };
-        let response = self
-            .request_frame(
-                Frame::new(opcodes::SET_PAGE_SIZE, size),
-                &[opcodes::SET_PAGE_SIZE_RESP],
-                false,
-            )
-            .await?;
-        expect_ok(&response, opcodes::SET_PAGE_SIZE)?;
-
-        // 5. Rows, paced by the printer packet interval. With no pacing (the
-        //    default) rows are batched into a few larger writes: a WriteFile
-        //    per 24-byte row over Windows Bluetooth SPP is far too slow.
+        // Rows, paced by the printer packet interval. With no pacing (the
+        // default) rows are batched into a few larger writes: a WriteFile
+        // per 24-byte row over Windows Bluetooth SPP is far too slow.
         if options.row_delay.is_zero() {
             let mut batch: Vec<u8> = Vec::with_capacity(ROW_BATCH_BYTES * 2);
             for (index, row) in rows.iter().enumerate() {
@@ -1031,9 +1007,130 @@ impl<T: Transport> PrinterSession<T> {
             }
         }
 
-        // 6. PageEnd. The printer starts printing before answering, so this
-        //    waits longer than a plain request.
+        self.finish_job(options, profile).await
+    }
+
+    async fn set_density(&mut self, options: &PrintOptions) -> Result<(), SessionError> {
         let response = self
+            .request_frame(
+                Frame::new(opcodes::SET_DENSITY, vec![options.density]),
+                &[opcodes::SET_DENSITY_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::SET_DENSITY)
+    }
+
+    async fn set_label_type(&mut self, options: &PrintOptions) -> Result<(), SessionError> {
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::SET_LABEL_TYPE, vec![options.label_type]),
+                &[opcodes::SET_LABEL_TYPE_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::SET_LABEL_TYPE)
+    }
+
+    /// Density/label type, PrintStart, the task's pre-page steps and
+    /// SetPageSize / PrintQuantity.
+    async fn begin_job(
+        &mut self,
+        options: &PrintOptions,
+        profile: &PrintTaskProfile,
+        height: u16,
+        cols: u16,
+    ) -> Result<(), SessionError> {
+        // 1. Label type and density, in the order the task expects.
+        if profile.label_type_before_density {
+            self.set_label_type(options).await?;
+            self.set_density(options).await?;
+        } else {
+            self.set_density(options).await?;
+            self.set_label_type(options).await?;
+        }
+
+        // 2. PrintStart.
+        let start = payload::print_start_payload(
+            profile.print_start_variant,
+            options.copies,
+            options.page_color,
+            options.speed,
+        )?;
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::PRINT_START, start),
+                &[opcodes::PRINT_START_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::PRINT_START)?;
+
+        // 3. Optional per-page steps before the page geometry.
+        if profile.print_clear {
+            let response = self
+                .request_frame(
+                    Frame::new(opcodes::PRINT_CLEAR, vec![0x01]),
+                    &[opcodes::PRINT_CLEAR_RESP],
+                    false,
+                )
+                .await?;
+            expect_ok(&response, opcodes::PRINT_CLEAR)?;
+        }
+        if profile.page_start {
+            let response = self
+                .request_frame(
+                    Frame::new(opcodes::PAGE_START, vec![0x01]),
+                    &[opcodes::PAGE_START_RESP],
+                    false,
+                )
+                .await?;
+            expect_ok(&response, opcodes::PAGE_START)?;
+        }
+        if profile.status_before_page_size {
+            // One-way progress probe before the page geometry (D110M_V4 task).
+            self.send(opcodes::PRINT_STATUS, &[0x01]).await?;
+        }
+
+        // 4. SetPageSize.
+        let size = if profile.page_size_variant == 13 {
+            payload::page_size_payload_13(height, cols, options.copies, options.page_size_extras)
+        } else {
+            payload::page_size_payload(profile.page_size_variant, height, cols, options.copies)?
+        };
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::SET_PAGE_SIZE, size),
+                &[opcodes::SET_PAGE_SIZE_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::SET_PAGE_SIZE)?;
+
+        // 5. PrintQuantity (tasks that set the copy count separately).
+        if profile.print_quantity {
+            let quantity = options.copies.max(1);
+            let response = self
+                .request_frame(
+                    Frame::new(opcodes::PRINT_QUANTITY, quantity.to_be_bytes().to_vec()),
+                    &[opcodes::PRINT_QUANTITY_RESP],
+                    false,
+                )
+                .await?;
+            expect_ok(&response, opcodes::PRINT_QUANTITY)?;
+        }
+        Ok(())
+    }
+
+    /// PageEnd, completion detection and PrintEnd, then the task tail.
+    async fn finish_job(
+        &mut self,
+        options: &PrintOptions,
+        profile: &PrintTaskProfile,
+    ) -> Result<(), SessionError> {
+        // 1. PageEnd. The printer starts printing before answering, so this
+        //    waits longer than a plain request.
+        let mut page_end = self
             .request_frame_timeout(
                 Frame::new(opcodes::PAGE_END, vec![0x01]),
                 &[opcodes::PAGE_END_RESP],
@@ -1041,48 +1138,119 @@ impl<T: Transport> PrinterSession<T> {
                 PAGE_END_TIMEOUT,
             )
             .await?;
-        expect_ok(&response, opcodes::PAGE_END)?;
 
-        // 7. Poll PrintStatus until the printer reports the completed page:
-        //    `page` must have reached the copy count, and print and feed must
-        //    both be 100 %. Percentages alone are not enough: right after
-        //    PageEnd the printer still answers with its idle state
-        //    (`page = 0, print = 100, feed = 100`) before the page starts, and
-        //    sending PrintEnd on that answer silently aborts the job.
-        if options.poll_status {
-            let pages = options.copies.max(1);
-            let mut complete = false;
-            let mut last_error = 0;
-            for poll in 0..=self.config.max_polls {
-                let status = self.print_status().await?;
-                #[cfg(debug_assertions)]
-                eprintln!(
-                    "[niimbot] PrintStatus poll {poll}: page {} print {} feed {}",
-                    status.page, status.print_percent, status.feed_percent
-                );
-                if status.is_page_complete(pages) {
-                    complete = true;
-                    break;
-                }
-                // Some models report a benign RFID-write error while the
-                // page still prints; only surface it if the page never ends.
-                if status.error_code != 0 {
-                    last_error = status.error_code;
-                }
-                if poll < self.config.max_polls {
-                    tokio::time::sleep(self.config.poll_interval).await;
+        // 2. Completion detection.
+        match profile.progress {
+            ProgressMode::PrintStatus => {
+                expect_ok(&page_end, opcodes::PAGE_END)?;
+                if options.poll_status {
+                    // Poll PrintStatus until the printer reports the completed
+                    // page: `page` must have reached the copy count, and print
+                    // and feed must both be 100 %. Percentages alone are not
+                    // enough: right after PageEnd the printer still answers
+                    // with its idle state (`page = 0, print = 100, feed = 100`)
+                    // before the page starts, and sending PrintEnd on that
+                    // answer silently aborts the job.
+                    let pages = options.copies.max(1);
+                    let mut complete = false;
+                    let mut last_error = 0;
+                    for poll in 0..=self.config.max_polls {
+                        let status = self.print_status().await?;
+                        if status.is_page_complete(pages) {
+                            complete = true;
+                            break;
+                        }
+                        // Some models report a benign RFID-write error while
+                        // the page still prints; only surface it if the page
+                        // never ends.
+                        if status.error_code != 0 {
+                            last_error = status.error_code;
+                        }
+                        if poll < self.config.max_polls {
+                            tokio::time::sleep(self.config.poll_interval).await;
+                        }
+                    }
+                    if !complete {
+                        return Err(if last_error != 0 {
+                            SessionError::PrintError(last_error)
+                        } else {
+                            SessionError::PrintNotFinished
+                        });
+                    }
                 }
             }
-            if !complete {
-                return Err(if last_error != 0 {
-                    SessionError::PrintError(last_error)
-                } else {
-                    SessionError::PrintNotFinished
-                });
+            ProgressMode::PageIndexE0 => {
+                expect_ok(&page_end, opcodes::PAGE_END)?;
+                if options.poll_status {
+                    // D11_V1: wait for In_PrinterPageIndex (0xE0) whose u16
+                    // payload equals the total page count.
+                    let pages = options.copies.max(1);
+                    let mut complete = false;
+                    for _ in 0..=self.config.max_polls {
+                        match self
+                            .wait_for_event(&[opcodes::PAGE_INDEX], self.config.poll_interval)
+                            .await
+                        {
+                            Ok(frame) => {
+                                let value = if frame.data.len() >= 2 {
+                                    u16::from_be_bytes([frame.data[0], frame.data[1]])
+                                } else {
+                                    0
+                                };
+                                if value >= pages {
+                                    complete = true;
+                                    break;
+                                }
+                            }
+                            Err(SessionError::Timeout { .. }) => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    if !complete {
+                        return Err(SessionError::PrintNotFinished);
+                    }
+                }
+            }
+            ProgressMode::PageEndResponse => {
+                // B21_L2B: the PageEnd response itself reports completion
+                // (`01` finished, `00` still printing).
+                let mut complete = false;
+                for poll in 0..=self.config.max_polls {
+                    let code = page_end.data.first().copied().unwrap_or(0x01);
+                    if code == 0x01 {
+                        complete = true;
+                        break;
+                    }
+                    if code != 0x00 {
+                        return Err(SessionError::PrinterRejected {
+                            cmd: opcodes::PAGE_END,
+                            code,
+                        });
+                    }
+                    if poll == self.config.max_polls {
+                        break;
+                    }
+                    tokio::time::sleep(self.config.poll_interval).await;
+                    page_end = self
+                        .request_frame_timeout(
+                            Frame::new(opcodes::PAGE_END, vec![0x01]),
+                            &[opcodes::PAGE_END_RESP],
+                            false,
+                            PAGE_END_TIMEOUT,
+                        )
+                        .await?;
+                }
+                if !complete {
+                    return Err(SessionError::PrintNotFinished);
+                }
+            }
+            ProgressMode::PrintEndPoll => {
+                // B21_V1: the PrintEnd polling loop below is the completion check.
+                expect_ok(&page_end, opcodes::PAGE_END)?;
             }
         }
 
-        // 8. PrintEnd, retried while the printer still reports "printing".
+        // 3. PrintEnd, retried while the printer still reports "printing".
         let mut finished = false;
         for poll in 0..=self.config.max_polls {
             let response = self
@@ -1105,8 +1273,12 @@ impl<T: Transport> PrinterSession<T> {
             return Err(SessionError::PrintNotFinished);
         }
 
-        // One-way heartbeat and PrinterFree release the printer.
-        self.close_job().await
+        // 4. Tail: the D110M_V4 task sends a one-way Heartbeat (and the
+        //    best-effort PrinterFree query) after PrintEnd.
+        if profile.heartbeat_after_print_end {
+            self.close_job().await?;
+        }
+        Ok(())
     }
 
     /// Heartbeat and GetPrinterFree (`0xc3`).
@@ -1127,20 +1299,32 @@ impl<T: Transport> PrinterSession<T> {
         Ok(())
     }
 
-    /// Print a 16-level grayscale label.
+    /// Print a 16-level grayscale label (D110M_V4 task).
     ///
-    /// `levels` is row-major, one 4-bit level per dot (`0` = white,
-    /// `15` = black), exactly `width` levels per row. Rows are sent as `0x8d`
-    /// frames (16-bit length); runs of blank rows are collapsed into `0x84`
-    /// payloads.
-    ///
-    /// Sequence: PrintStart -> PageStart -> SetPageSize -> rows -> PageEnd ->
-    /// PrintEnd polled until the printer reports completion.
+    /// See [`Self::print_gray_job_with_profile`].
     pub async fn print_gray_job(
         &mut self,
         levels: &[u8],
         width: u16,
         options: &PrintOptions,
+    ) -> Result<(), SessionError> {
+        self.print_gray_job_with_profile(levels, width, options, &print_task::D110M_V4)
+            .await
+    }
+
+    /// Print a 16-level grayscale label with a per-model print-task profile.
+    ///
+    /// `levels` is row-major, one 4-bit level per dot (`0` = white,
+    /// `15` = black), exactly `width` levels per row. Rows are sent as `0x8d`
+    /// frames (16-bit length); runs of blank rows are collapsed into `0x84`
+    /// payloads. Callers must set `options.page_color = 3` and only use a
+    /// profile whose `gray` is capability-gated.
+    pub async fn print_gray_job_with_profile(
+        &mut self,
+        levels: &[u8],
+        width: u16,
+        options: &PrintOptions,
+        profile: &PrintTaskProfile,
     ) -> Result<(), SessionError> {
         if levels.is_empty() || width == 0 {
             return Err(SessionError::EmptyJob);
@@ -1157,7 +1341,8 @@ impl<T: Transport> PrinterSession<T> {
             return Err(SessionError::GrayTooTall(height));
         }
 
-        self.begin_page(height as u16, width, options).await?;
+        self.begin_job(options, profile, height as u16, width)
+            .await?;
 
         let mut y = 0usize;
         while y < height {
@@ -1182,99 +1367,7 @@ impl<T: Transport> PrinterSession<T> {
             }
         }
 
-        self.end_page(options).await
-    }
-
-    /// PrintStart, PageStart and SetPageSize for one page.
-    async fn begin_page(
-        &mut self,
-        height: u16,
-        width: u16,
-        options: &PrintOptions,
-    ) -> Result<(), SessionError> {
-        // 1. PrintStart.
-        let start = payload::print_start_payload(
-            options.print_start_variant,
-            options.copies,
-            options.page_color,
-            options.speed,
-        )?;
-        let response = self
-            .request_frame(
-                Frame::new(opcodes::PRINT_START, start),
-                &[opcodes::PRINT_START_RESP],
-                false,
-            )
-            .await?;
-        expect_ok(&response, opcodes::PRINT_START)?;
-
-        // 2. PageStart.
-        let response = self
-            .request_frame(
-                Frame::new(opcodes::PAGE_START, Vec::new()),
-                &[opcodes::PAGE_START_RESP],
-                false,
-            )
-            .await?;
-        expect_ok(&response, opcodes::PAGE_START)?;
-
-        // 3. SetPageSize.
-        let size =
-            payload::page_size_payload(options.page_size_variant, height, width, options.copies)?;
-        let response = self
-            .request_frame(
-                Frame::new(opcodes::SET_PAGE_SIZE, size),
-                &[opcodes::SET_PAGE_SIZE_RESP],
-                false,
-            )
-            .await?;
-        expect_ok(&response, opcodes::SET_PAGE_SIZE)
-    }
-
-    /// PageEnd and the PrintEnd polling loop, then the job tail that releases
-    /// the printer.
-    async fn end_page(&mut self, options: &PrintOptions) -> Result<(), SessionError> {
-        // PageEnd.
-        let response = self
-            .request_frame(
-                Frame::new(opcodes::PAGE_END, vec![0x01]),
-                &[opcodes::PAGE_END_RESP],
-                false,
-            )
-            .await?;
-        expect_ok(&response, opcodes::PAGE_END)?;
-
-        // PrintEnd, polled while the printer is still feeding.
-        let mut finished = false;
-        for poll in 0..=self.config.max_polls {
-            let response = self
-                .request_frame(
-                    Frame::new(opcodes::PRINT_END, vec![0x01]),
-                    &[opcodes::PRINT_END_RESP],
-                    true,
-                )
-                .await?;
-            // 0x01 = finished, 0x00 = still printing.
-            if response.data.first().copied().unwrap_or(0x01) == 0x01 {
-                finished = true;
-                break;
-            }
-            if options.poll_status {
-                let status = self.print_status().await?;
-                if status.error_code != 0 {
-                    return Err(SessionError::PrintError(status.error_code));
-                }
-            }
-            if poll < self.config.max_polls {
-                tokio::time::sleep(self.config.poll_interval).await;
-            }
-        }
-        if !finished {
-            return Err(SessionError::PrintNotFinished);
-        }
-        // The grayscale path must release the printer too, otherwise the next
-        // job prints nothing.
-        self.close_job().await
+        self.finish_job(options, profile).await
     }
 }
 

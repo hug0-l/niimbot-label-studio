@@ -98,6 +98,12 @@ Updated: 2026-12-17
   hardware-code and model-name selection, `PrintOptions::for_profile`). Only
   D110M_V4 is hardware-verified (D11 Pro); the rest come from the wiki + SDK
   inventory and need per-family hardware tests.
+- Per-profile print flow: `PrinterSession::print_job_with_profile` and
+  `print_gray_job_with_profile` follow the profile (label/density order,
+  PrintClear, PageStart, one-way PrintStatus, PrintQuantity, progress modes
+  PrintStatus / PageIndexE0 / PageEndResponse / PrintEndPoll, heartbeat tail);
+  mock + session tests cover every profile (D11_V1, D110, B21_V1, B21_L2B,
+  H1S, B1, D110M_V4).
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -105,13 +111,11 @@ Updated: 2026-12-17
   switching now updates DPI and print rotation; template loading uses the
   model DPI and adapts to the current roll size.
 - Still D11 Pro-specific at the protocol layer: the print-task profile table
-  now exists (`niimbot-protocol::print_task`: D11_V1, D110, B21_V1, B21_L2B,
-  H1S, B1, D110M_V4 with PrintStart/SetPageSize variants, page flow, progress
-  mode, gray eligibility, SDK task class hints, and
-  `profile_for_hardware_code` / `profile_for_model_name` /
-  `PrintOptions::for_profile`), but `PrinterSession::print_job` still runs only
-  the D110M_V4 sequence. Wire the per-profile flow (PrintClear, PrintQuantity,
-  PageStart, progress mode) and test each printer family on hardware.
+  exists (`niimbot-protocol::print_task`) and `PrinterSession::print_job_with_profile`
+  / `print_gray_job_with_profile` now follow it (PrintClear, PageStart,
+  PrintQuantity, progress mode, heartbeat tail) with mock tests for every
+  profile; hardware tests on each printer family are still pending. The
+  default `print_job` remains the D110M_V4 (D11 Pro) sequence.
 - Wide-head / `printDirection = 0` models (B21, B3S, B1, ...) still use the
   narrow-roll landscape convention for presets, orientation and RFID roll
   sizing; verify axis mapping and printable-width clamping on hardware.

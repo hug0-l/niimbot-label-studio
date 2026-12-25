@@ -54,6 +54,15 @@ pub struct MockPrinter {
     /// PrintStatus polls served since the last PageEnd (hardware first
     /// reports its idle state, then the completed page).
     pub status_polls: u8,
+    /// Number of PageEnd answers that report "still printing" (`0x00`) before
+    /// the finishing `0x01` (B21_L2B progress mode).
+    pub page_end_busy_responses: u8,
+    /// Number of PrintEnd answers that report "still printing" (`0x00`)
+    /// before the finishing `0x01` (B21_V1 progress mode).
+    pub print_end_busy_responses: u8,
+    /// Emit an unsolicited `In_PrinterPageIndex` (`0xE0`, payload = copies)
+    /// after every PageEnd (D11_V1 progress mode).
+    pub page_index_notifications: bool,
     /// Received bitmap rows, keyed by row index.
     pub rows: BTreeMap<u16, Vec<u8>>,
     /// Received grayscale rows (decoded 4-bit levels), keyed by row index.
@@ -97,6 +106,9 @@ impl MockPrinter {
             print_started: false,
             page_ended: false,
             status_polls: 0,
+            page_end_busy_responses: 0,
+            print_end_busy_responses: 0,
+            page_index_notifications: false,
             rows: BTreeMap::new(),
             gray_rows: BTreeMap::new(),
             log: Vec::new(),
@@ -180,6 +192,8 @@ impl MockPrinter {
                 vec![Frame::new(opcodes::PRINT_START_RESP, [0x01])]
             }
             opcodes::PAGE_START => vec![Frame::new(opcodes::PAGE_START_RESP, [0x01])],
+            opcodes::PRINT_CLEAR => vec![Frame::new(opcodes::PRINT_CLEAR_RESP, [0x01])],
+            opcodes::PRINT_QUANTITY => vec![Frame::new(opcodes::PRINT_QUANTITY_RESP, [0x01])],
             opcodes::SET_PAGE_SIZE => {
                 if data.len() >= 2 {
                     self.page_rows = u16::from_be_bytes([data[0], data[1]]);
@@ -223,11 +237,30 @@ impl MockPrinter {
             opcodes::PAGE_END => {
                 self.page_ended = true;
                 self.status_polls = 0;
-                vec![Frame::new(opcodes::PAGE_END_RESP, [0x01])]
+                let payload = if self.page_end_busy_responses > 0 {
+                    self.page_end_busy_responses -= 1;
+                    0x00
+                } else {
+                    0x01
+                };
+                let mut responses = vec![Frame::new(opcodes::PAGE_END_RESP, [payload])];
+                if self.page_index_notifications {
+                    responses.push(Frame::new(
+                        opcodes::PAGE_INDEX,
+                        self.page_copies.to_be_bytes().to_vec(),
+                    ));
+                }
+                responses
             }
             opcodes::PRINT_END => {
                 self.printing = false;
-                vec![Frame::new(opcodes::PRINT_END_RESP, [0x01])]
+                let payload = if self.print_end_busy_responses > 0 {
+                    self.print_end_busy_responses -= 1;
+                    0x00
+                } else {
+                    0x01
+                };
+                vec![Frame::new(opcodes::PRINT_END_RESP, [payload])]
             }
             opcodes::PRINTER_FREE => vec![Frame::new(opcodes::PRINTER_FREE_RESP, [0x01])],
             opcodes::PRINT_STATUS => {

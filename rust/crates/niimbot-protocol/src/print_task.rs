@@ -51,6 +51,9 @@ pub struct PrintTaskProfile {
     pub print_start_variant: u8,
     /// SetPageSize payload variant (2, 4, 6, 9 or 13 bytes).
     pub page_size_variant: u8,
+    /// Whether SetLabelType is sent before SetDensity (D110M_V4) instead of
+    /// after it.
+    pub label_type_before_density: bool,
     /// Whether PageStart (0x03) is sent per page.
     pub page_start: bool,
     /// Whether PrintClear (0x20) is sent per page.
@@ -78,6 +81,7 @@ pub struct PrintTaskProfile {
 /// PrintQuantity per page, completion via `In_PrinterPageIndex`.
 pub const D11_V1: PrintTaskProfile = PrintTaskProfile {
     id: "D11_V1",
+    label_type_before_density: false,
     print_start_variant: 1,
     page_size_variant: 2,
     page_start: true,
@@ -96,6 +100,7 @@ pub const D11_V1: PrintTaskProfile = PrintTaskProfile {
 /// PrintQuantity per page, completion via PrintStatus.
 pub const D110: PrintTaskProfile = PrintTaskProfile {
     id: "D110",
+    label_type_before_density: false,
     print_start_variant: 1,
     page_size_variant: 4,
     page_start: true,
@@ -114,6 +119,7 @@ pub const D110: PrintTaskProfile = PrintTaskProfile {
 /// PrintEnd.
 pub const B21_V1: PrintTaskProfile = PrintTaskProfile {
     id: "B21_V1",
+    label_type_before_density: false,
     print_start_variant: 1,
     page_size_variant: 4,
     page_start: true,
@@ -131,6 +137,7 @@ pub const B21_V1: PrintTaskProfile = PrintTaskProfile {
 /// B21 L2B: like B21_V1 but completion comes from the PageEnd response.
 pub const B21_L2B: PrintTaskProfile = PrintTaskProfile {
     id: "B21_L2B",
+    label_type_before_density: false,
     print_start_variant: 1,
     page_size_variant: 4,
     page_start: true,
@@ -148,6 +155,7 @@ pub const B21_L2B: PrintTaskProfile = PrintTaskProfile {
 /// H1S: 2-byte PrintStart (total pages), 9-byte SetPageSize.
 pub const H1S: PrintTaskProfile = PrintTaskProfile {
     id: "H1S",
+    label_type_before_density: false,
     print_start_variant: 2,
     page_size_variant: 9,
     page_start: true,
@@ -166,6 +174,7 @@ pub const H1S: PrintTaskProfile = PrintTaskProfile {
 /// SetPageSize, completion via PrintStatus.
 pub const B1: PrintTaskProfile = PrintTaskProfile {
     id: "B1",
+    label_type_before_density: false,
     print_start_variant: 7,
     page_size_variant: 6,
     page_start: true,
@@ -188,6 +197,7 @@ pub const B1: PrintTaskProfile = PrintTaskProfile {
 /// first packet after PrintStart and after PrintEnd.
 pub const D110M_V4: PrintTaskProfile = PrintTaskProfile {
     id: "D110M_V4",
+    label_type_before_density: true,
     print_start_variant: 9,
     page_size_variant: 13,
     page_start: false,
@@ -305,12 +315,15 @@ mod tests {
                 profile.id
             );
         }
-        // Only the D110M_V4 task drops PageStart and uses the one-way status.
+        // Only the D110M_V4 task drops PageStart, uses the one-way status and
+        // sends SetLabelType before SetDensity.
         assert!(!D110M_V4.page_start);
         assert!(D110M_V4.status_before_page_size);
+        assert!(D110M_V4.label_type_before_density);
         for profile in [&D11_V1, &D110, &B21_V1, &B21_L2B, &H1S, &B1] {
             assert!(profile.page_start, "{}", profile.id);
             assert!(!profile.status_before_page_size, "{}", profile.id);
+            assert!(!profile.label_type_before_density, "{}", profile.id);
         }
     }
 
