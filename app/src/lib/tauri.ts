@@ -32,6 +32,30 @@ export async function printLabel(json: string, gray = false): Promise<string> {
   return invoke<string>('print_label', { json, gray });
 }
 
+/** One paper-roll record from the printer's printing history. */
+export interface PrintingHistoryRecord {
+  /** Paper RFID UUID (16 hex digits). */
+  uuid: string;
+  /** Roll capacity (same units as RfidInfo capacity). */
+  capacity: number;
+  /** Consumed labels (same units as RfidInfo used). */
+  used: number;
+}
+
+/** Read the printer's per-roll printing history (0x52 -> 0x62/0x63). */
+export async function readPrintingHistory(): Promise<PrintingHistoryRecord[]> {
+  const raw = await invokeCommand<unknown>('read_printing_history');
+  if (!Array.isArray(raw)) return [];
+  return raw.map((entry) => {
+    const o = (entry ?? {}) as Record<string, unknown>;
+    return {
+      uuid: String(o.uuid ?? ''),
+      capacity: Math.max(0, Math.round(Number(o.capacity) || 0)),
+      used: Math.max(0, Math.round(Number(o.used) || 0)),
+    };
+  });
+}
+
 /** Print several label documents, optionally `copies` times each. */
 export async function printBatch(labels: string[], copies?: number): Promise<string[]> {
   const raw = await invokeCommand<unknown>('print_batch', {

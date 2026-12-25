@@ -554,6 +554,38 @@ impl<T: Transport> PrinterSession<T> {
         self.gray_supported
     }
 
+    /// Read the printer's per-roll printing history (`0x52` pages).
+    ///
+    /// Each `0x62` reply carries up to five 12-byte records
+    /// (`uuid[8]`, capacity u16, used u16); the firmware answers `0x63`
+    /// (data = record count) once the pages are exhausted.
+    pub async fn printing_history(&mut self) -> Result<Vec<payload::HistoryRecord>, SessionError> {
+        let mut records = Vec::new();
+        for page in 1u8..=4 {
+            let frame = Frame::new(opcodes::PRINTING_HISTORY, vec![page]);
+            let response = self
+                .request_frame(
+                    frame,
+                    &[
+                        opcodes::PRINTING_HISTORY_DATA,
+                        opcodes::PRINTING_HISTORY_END,
+                    ],
+                    false,
+                )
+                .await?;
+            if response.cmd == opcodes::PRINTING_HISTORY_END {
+                break;
+            }
+            let page_records = payload::parse_history_records(&response.data);
+            let count = page_records.len();
+            records.extend(page_records);
+            if count < 5 {
+                break;
+            }
+        }
+        Ok(records)
+    }
+
     /// Send a heartbeat (`0xDC [01]`) and return the response frame.
     pub async fn heartbeat(&mut self) -> Result<Frame, SessionError> {
         self.request_frame(

@@ -6,7 +6,8 @@ import { serializeDocument } from '../document';
 import { useT } from '../i18n';
 import { remainingOnRoll } from '../lib/roll';
 import type { RollSnapshot } from '../lib/roll';
-import { renderLabelPreview } from '../lib/tauri';
+import { readPrintingHistory, renderLabelPreview } from '../lib/tauri';
+import type { PrintingHistoryRecord } from '../lib/tauri';
 import { profileForModel } from '../printerProfile';
 import { printMetrics } from '../lib/printMetrics';
 import { normalizeRotation } from '../rotation';
@@ -71,6 +72,22 @@ export function PrintPanel({
   const remaining = roll ? remainingOnRoll(roll) : null;
   const desktop = printer.desktop;
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  // Printer-side printing history (0x52), read on demand.
+  const [history, setHistory] = useState<PrintingHistoryRecord[] | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const loadHistory = () => {
+    setHistoryBusy(true);
+    setHistoryError(null);
+    readPrintingHistory()
+      .then((records) => setHistory(records))
+      .catch((err) => {
+        setHistoryError(err instanceof Error ? err.message : String(err));
+        setHistory(null);
+      })
+      .finally(() => setHistoryBusy(false));
+  };
 
   // Real raster preview in the desktop app (browser preview keeps the cheap
   // schematic thumbnail). Debounced so dragging elements stays smooth.
@@ -139,6 +156,39 @@ export function PrintPanel({
       </section>
 
       <PrintQueuePanel queue={queue} />
+
+      {desktop && printer.connected && (
+        <section className="section print-history">
+          <h3>{t('print.historyTitle')}</h3>
+          <p className="hint">{t('print.historyHint')}</p>
+          <button type="button" className="btn" disabled={historyBusy} onClick={loadHistory}>
+            {historyBusy ? t('print.historyLoading') : t('print.historyRead')}
+          </button>
+          {historyError && (
+            <p className="error-text">
+              {t('print.historyFailed', { error: historyError })}
+            </p>
+          )}
+          {!historyError && history && history.length === 0 && (
+            <p className="hint">{t('print.historyEmpty')}</p>
+          )}
+          {!historyError && history && history.length > 0 && (
+            <ul className="print-history-list">
+              {history.map((record) => (
+                <li key={record.uuid}>
+                  <span className="print-history-uuid">{record.uuid}</span>
+                  <span>
+                    {t('print.historyUsed', {
+                      used: record.used,
+                      capacity: record.capacity,
+                    })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {desktop && (
         <section className="section">

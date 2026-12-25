@@ -210,6 +210,35 @@ pub fn gray_supported_from_capabilities(data: &[u8]) -> bool {
     }
 }
 
+/// One 12-byte PrintingHistory (`0x62`) record.
+///
+/// Layout verified on the D11 Pro: `uuid[8] | capacity:u16 BE | used:u16 BE`
+/// (capacity/used use the same units as RfidInfo).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryRecord {
+    /// Paper RFID UUID (8 bytes, same as RfidInfo's UUID).
+    pub uuid: [u8; 8],
+    /// Roll capacity.
+    pub capacity: u16,
+    /// Consumed labels.
+    pub used: u16,
+}
+
+/// Parse a PrintingHistory (`0x62`) payload into its 12-byte records.
+///
+/// Trailing bytes that do not form a whole record are ignored.
+pub fn parse_history_records(data: &[u8]) -> Vec<HistoryRecord> {
+    data.chunks_exact(12)
+        .map(|record| HistoryRecord {
+            uuid: [
+                record[0], record[1], record[2], record[3], record[4], record[5], record[6], record[7],
+            ],
+            capacity: u16::from_be_bytes([record[8], record[9]]),
+            used: u16::from_be_bytes([record[10], record[11]]),
+        })
+        .collect()
+}
+
 /// Three black-dot counters for one row of packed pixels (MSB first, 1 = dot).
 pub fn count_segment(pixels: &[u8], mode: CountMode) -> [u8; 3] {
     let total: usize = pixels.iter().map(|b| b.count_ones() as usize).sum();
@@ -371,6 +400,24 @@ pub fn page_size_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_printing_history_records() {
+        let raw = [
+            0x88, 0x1d, 0x20, 0xe8, 0xb7, 0x1e, 0x10, 0x80, 0x00, 0x9c, 0x00, 0x00, //
+            0x88, 0x1d, 0x43, 0x22, 0x4b, 0x20, 0x10, 0x80, 0x2e, 0xde, 0x0f, 0x86, //
+            0x88, 0x1d, 0x25, 0x9b, 0xa3, 0x1e, 0x10, 0x80, 0x00, 0xba, 0x00, 0x33, //
+            0xff, 0xff, // trailing partial record is ignored
+        ];
+        let records = parse_history_records(&raw);
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].uuid, [0x88, 0x1d, 0x20, 0xe8, 0xb7, 0x1e, 0x10, 0x80]);
+        assert_eq!((records[0].capacity, records[0].used), (156, 0));
+        assert_eq!((records[1].capacity, records[1].used), (11998, 3974));
+        assert_eq!(records[2].uuid, [0x88, 0x1d, 0x25, 0x9b, 0xa3, 0x1e, 0x10, 0x80]);
+        assert_eq!((records[2].capacity, records[2].used), (186, 51));
+        assert!(parse_history_records(&[]).is_empty());
+    }
 
     #[test]
     fn gray_support_comes_from_the_sixteen_gray_buffer_field() {

@@ -36,6 +36,7 @@ pub use payload::{
     count_segment, empty_row_frame, empty_row_payload, page_size_frame, page_size_payload,
     page_size_payload_13, pack_row_msb, print_start_frame, print_start_payload,
     printhead_width_from_capabilities, row_frame, row_payload, tlv_field, CountMode,
-    PageSizeExtras, PayloadError,
+    HistoryRecord, PageSizeExtras, PayloadError, gray_supported_from_capabilities,
+    parse_history_records,
 };
 pub use reassembler::{parse_step, ParseStep, Reassembler};

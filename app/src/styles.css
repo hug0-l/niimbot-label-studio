@@ -1763,6 +1763,36 @@ button.printer-chip:hover {
   color: var(--faint);
 }
 
+/* Printer-side printing history list (0x52 readout). */
+.print-history-list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.print-history-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.print-history-uuid {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The Print tab wants a bigger version of the same document thumbnail. */
 .print-preview .template-preview {
   height: 140px;

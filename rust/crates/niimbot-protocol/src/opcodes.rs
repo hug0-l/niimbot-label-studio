@@ -115,6 +115,13 @@ pub const HEARTBEAT_RESP: [u8; 4] = [0xDD, 0xDE, 0xDF, 0xD9];
 pub const CONNECT: u8 = 0xC1;
 /// Connect response (`01` Connected, `02` ConnectedV3, `03` ...).
 pub const CONNECT_RESP: u8 = 0xC2;
+/// Printing history query (request; data byte = page 1..4).
+pub const PRINTING_HISTORY: u8 = 0x52;
+/// Printing history records response (12-byte records).
+pub const PRINTING_HISTORY_DATA: u8 = 0x62;
+/// Printing history end response (`data[0]` = record count, capped at 20).
+pub const PRINTING_HISTORY_END: u8 = 0x63;
+
 /// Printer free query (request).
 pub const PRINTER_FREE: u8 = 0xC3;
 /// Printer free response.

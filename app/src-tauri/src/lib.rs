@@ -331,6 +331,16 @@ impl<B: Transport, S: Transport> Link<B, S> {
         }
     }
 
+    /// Read the printer's paper-roll printing history (`0x52` pages).
+    async fn printing_history(
+        &mut self,
+    ) -> Result<Vec<niimbot_protocol::payload::HistoryRecord>, SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.printing_history().await,
+            Link::Serial(connected) => connected.session.printing_history().await,
+        }
+    }
+
     /// Print one 16-level grayscale page over whichever link is active.
     async fn print_gray_job(
         &mut self,
@@ -1191,6 +1201,51 @@ async fn print_label_mode(
     };
     print_job_with_timeout(connected, &rendered.rows, width, &options).await?;
     Ok(print_summary(&rendered, 1))
+}
+
+/// One paper-roll record from the printer's printing history (`0x52`/`0x62`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrintingHistoryRecord {
+    /// Paper RFID UUID as 16 uppercase hex digits.
+    pub uuid: String,
+    /// Roll capacity (same units as RfidInfo capacity).
+    pub capacity: u16,
+    /// Consumed labels (same units as RfidInfo used).
+    pub used: u16,
+}
+
+/// Read the printer's per-roll printing history.
+#[tauri::command]
+async fn read_printing_history(
+    state: State<'_, PrinterState>,
+) -> Result<Vec<PrintingHistoryRecord>, String> {
+    read_printing_history_in(&state).await
+}
+
+/// Core of [`read_printing_history`].
+pub(crate) async fn read_printing_history_in(
+    state: &PrinterState,
+) -> Result<Vec<PrintingHistoryRecord>, String> {
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    let records = connected
+        .printing_history()
+        .await
+        .map_err(|err| format!("printing history failed: {err}"))?;
+    Ok(records
+        .into_iter()
+        .map(|record| PrintingHistoryRecord {
+            uuid: record
+                .uuid
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect(),
+            capacity: record.capacity,
+            used: record.used,
+        })
+        .collect())
 }
 
 /// Print several label documents in order, `copies` times each (default 1).
@@ -3572,6 +3627,7 @@ pub fn run() {
             connect_serial,
             disconnect_printer,
             printer_status,
+            read_printing_history,
             printer_heartbeat,
             render_label_preview,
             read_rfid,

@@ -79,6 +79,9 @@ Updated: 2026-12-17
   preview maps GS1-128/ITF to their bwip-js names. PDF417 is still preview-only.
 - Gallery: template cards for very wide rolls (>= 2.4:1, e.g. 40 x 12 mm) span
   two grid columns with a taller (96 px) preview box.
+- Printing history UI: the Print tab reads the printer's `0x52` history on
+  demand (`read_printing_history` → `0x62` records parsed as RFID UUID +
+  capacity/used) and lists the per-roll records.
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -102,8 +105,14 @@ Updated: 2026-12-17
   (`docs/native-printing.md`). One label was used for the hardware test.
 
 ### 2. Remaining local features
-- PDF import in the editor (rasterize pages/labels to images), PDF417 barcode
-  encoding, printer key-function settings and printing history UI.
+- PDF import in the editor (rasterize pages/labels to images) - needs a
+  renderer decision: `Windows.Data.Pdf` (`windows` crate, already used by
+  `niimbot-ipp`) is Windows-only; a cross-platform crate would be a new
+  dependency.
+- PDF417 barcode encoding (in the schema and preview, not encoded yet).
+- Printer key-function settings: D11 Pro 4.28 only exposes GetKeyFunction
+  (`0x09` -> `0x0A 01 00`); there is no setter in the 47-opcode dispatch
+  table, so only a readout is possible.
 - Optional horizontal head-offset calibration for the D11 Pro (the 0.9 mm
   margin is currently symmetric).
 - Hardware-validate the 16-level gray printout on the D11 Pro (the desktop
