@@ -299,10 +299,15 @@ response is captured.
    are the gates.
 3. **Firmware patch** (we already have a working `0xF5`/`0x90`–`0x9E` flash
    path and the 4.28 image): patch `0x101e03c` to `movs r0,#0; bx lr` (all
-   print commands ignore the error word), or NOP the bit-19 OR at `0x101f22a`
-   and the limit branch at `0x1027558`–`0x102755e`. Recompute the firmware
-   container CRC32 (our `pull_firmware.py` already validates it) before flashing.
-   Untested; requires owner go-ahead and a label for verification.
+   print commands ignore the error word), or suppress the three bit-19 set
+   sites (verify-fail `0x101f22a`–`0x101f22e`, accounting `0x1027558`–`0x1027562`,
+   history sync `0x102763c`–`0x1027646`). **Built and statically verified
+   offline** with `analysis/tools/fw_patch.py` (default `unlock` preset =
+   3 bit-19 suppressions + `no_tag_writeback` `0x1024f76` `01 AD → 19 E0`,
+   container CRCs recomputed, diff limited to the 4 patch sites + 2 CRC
+   fields, CLI `firmware` dry-run + `--flash --mock` accepted): see
+   `analysis/d11pro_rfid_patch_image.md`. Not flashed yet; requires owner
+   go-ahead and a label for verification.
 4. **USB-serial debug console `#20001`**: `#20001 V04.01,IB27010469` sets
    `[0x207ec+0xb] = 1` (bypasses the error-word check only; cleared on
    PrintEnd; other PrintStart guards still apply). Reachable only through the
@@ -391,6 +396,17 @@ B1 + B2 = the printer neither writes the count to the tag nor ever blocks on
 it. Flash via the existing `0xF5`/`0x90..0x9E` path (`niimbot firmware --flash
 --port COM4 --force`, same tooling that flashed 4.27 → 4.28). Requires owner
 go-ahead; verify with a label.
+
+**Builder (2026-12-26, offline, not flashed):** `analysis/tools/fw_patch.py`
+produces a patched 4.28 container with recomputed payload/header CRC32 and
+verification (`list` / `build` / `verify`). The default `unlock` preset applies
+the three bit-19 suppressions (`no_bit19_verify` `0x0101F22C` `11 43 → 00 00`,
+`no_bit19_account` `0x01027558` `09 48 → 09 E0`, `no_bit19_sync` `0x0102763C`
+`08 48 → 09 E0`) plus B2 (`no_tag_writeback` `0x01024F76` `01 AD → 19 E0`);
+optional presets `unlock_all` (adds `ignore_errorword` `0x0101E03C`), `limit_only`,
+`nowrite`, `errorword`, and `--bump-version` (4.29, for an equal-version flash
+rejection). Details, manifest, flash and rollback steps:
+`analysis/d11pro_rfid_patch_image.md`.
 
 **No-flash equivalent of B2 (wiki trick):** let the printer read the tag at
 cover-close (session start, `0x1024B9C` → bit4 → `0x1024EF4`), then remove

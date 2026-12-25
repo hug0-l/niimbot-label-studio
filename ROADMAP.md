@@ -167,12 +167,15 @@ Updated: 2026-12-17
   paper, T2b wiki "tag then remove" trick, T3 restore — run
   `python local/r5_test.py <tag>` per step. Optional follow-up: test the
   USB-CDC console `#20001 V04.01,IB27010469` bypass (USB charge mode).
-- R5 counter reset: no protocol opcode resets the tag `used` counter (it is in
-  the TEA-encrypted payload + the flash-persisted per-UUID history record that
-  keeps `max`). Options: NFC rewrite with `analysis/tools/rfid_tag_tool.py
-  reset <pages5..34 hex> 0 --new-uuid` (needs an NFC writer/phone), or the
-  firmware patch at `0x1027558` (`b 0x102756E`) to skip the over-limit bit 19
-  + reflash. Waiting on owner for reader access or go-ahead to flash.
+- R5 counter reset / unlock: no protocol opcode resets the tag `used` counter
+  (it is in the TEA-encrypted payload + the flash-persisted per-UUID history
+  record that keeps `max`). Two offline-ready options: NFC rewrite with
+  `analysis/tools/rfid_tag_tool.py reset <pages5..34 hex> 0 --new-uuid` (needs
+  an NFC writer/phone); or the patched firmware image built by
+  `analysis/tools/fw_patch.py` (`unlock` preset: 3 bit-19 suppressions +
+  `no_tag_writeback`, CRCs recomputed and verified, CLI dry-run + `--flash
+  --mock` accepted — see "Prepared, awaiting owner approval to flash"). Owner
+  decision pending: flash it (needs COM4 + one label to verify) or not.
 
 ### 3. Minor polish
 - (none open)
@@ -251,6 +254,41 @@ Updated: 2026-12-17
 - Optional: read the physical gap between the printed 144-dot ruler bars and
   the paper edges to add a non-symmetric safe margin.
 
+## Prepared, awaiting owner approval to flash (offline done, 2026-12-26)
+
+The owner's goal is a D11 Pro that prints without a chip / with third-party
+labels, so the R5 lock is patched at the firmware level instead of worked
+around. Everything that can be done offline is done; only the flash itself
+(and one verification label) is left and needs the owner's go-ahead.
+
+- **Builder**: `analysis/tools/fw_patch.py` (`list` / `build` / `verify`).
+  Applies byte patches at payload VAs, recomputes the container payload CRC32
+  (`0x08..0x0B`) and header CRC32 (`0x18..0x1B`), then verifies: valid CRCs,
+  diff limited to the patch sites + CRC fields, Capstone disassembly of each
+  site. Refuses to build if the source bytes at a site differ from 4.28.
+- **Default `unlock` preset** (4 patches, 15 changed bytes incl. the 2 CRC
+  fields): `no_bit19_verify` `0x0101F22C` `11 43 → 00 00` (verify failure no
+  longer sets error bit 19), `no_bit19_account` `0x01027558` `09 48 → 09 E0`
+  (accounting `used > limit` no bit 19), `no_bit19_sync` `0x0102763C`
+  `08 48 → 09 E0` (history sync no bit 19), `no_tag_writeback` `0x01024F76`
+  `01 AD → 19 E0` (skip TEA re-encrypt + write blocks 5–6 + readback; tag
+  `used` frozen). Real errors (cover-open/paper-out/overheat) still block.
+- **Other presets**: `unlock_all` (adds `ignore_errorword` `0x0101E03C`
+  `movs r0,#0; bx lr` — blanket error-word bypass), `limit_only`, `nowrite`,
+  `errorword`; `--bump-version` writes 4.29 (`0x01AD`) as a fallback if the
+  printer rejects an equal-version (4.28 → 4.28) flash.
+- **Built images** (local, git-ignored): `local/firmware/D11_Pro_4.28_rfid_unlock.bin`
+  (payload CRC `F1E5423E`, header CRC `BCA87DF1`, whole `EC5B65A1`, 741
+  chunks), `..._rfid_unlock_all.bin`, `..._rfid_unlock_v429.bin`. Validated by
+  `niimbot-cli firmware` dry-run and `--flash --mock` (741 chunks, commit
+  `0x9E = 1`); no printer contacted.
+- **Owner step**: flash and verify per `analysis/d11pro_rfid_patch_image.md` §6
+  (`cargo run -p niimbot-cli -- firmware --file ..\local\firmware\D11_Pro_4.28_rfid_unlock.bin
+  --flash --port COM4 --force`, power-cycle, print one label without a tag,
+  check `RfidInfo used` stays put with the original tag, rollback = original
+  4.28 image). Documented in `analysis/d11pro_rfid_patch_image.md` and
+  `analysis/d11pro_rfid_r5.md` §4/§6.
+
 ## Blocked on owner (offline analysis exhausted, 2026-12-25)
 
 Everything that can be resolved statically from the D11 Pro 4.28 image is
@@ -258,8 +296,8 @@ done (`analysis/d11pro_opcodes_heartbeat.md` §6/§7). The rest needs one of:
 
 - **Hardware runs**: R5 tag swaps T1/T2/T2b/T3, gray `0x8D` printout check,
   head-offset measurement, USB-CDC `#20001` console, `0x15` PrintQuantity,
-  `0x8E` calibration, BLE bond across power cycles, firmware flashing
-  (B1/B2 counter patches).
+  `0x8E` calibration, BLE bond across power cycles, flashing the prepared R5
+  patch image (see the section above).
 - **Firmware images**: other printer families (D11 203 dpi is the only other
   image on hand) for opcode/profile diffs.
 - **Yichip YC3122 BLE SDK or a live RAM trace**: the BLE stack is not in the

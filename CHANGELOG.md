@@ -6,6 +6,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- R5 RFID-lock patched D11 Pro 4.28 image (offline build, **not flashed**):
+  `analysis/tools/fw_patch.py` (`list` / `build` / `verify`) applies byte
+  patches, recomputes the container payload + header CRC32 and verifies the
+  diff + disassembly; default `unlock` preset = three bit-19 suppressions
+  (`0x0101F22C` `11 43 → 00 00`, `0x01027558` `09 48 → 09 E0`, `0x0102763C`
+  `08 48 → 09 E0`) + `no_tag_writeback` (`0x01024F76` `01 AD → 19 E0`); other
+  presets `unlock_all` (adds `ignore_errorword` `0x0101E03C`), `limit_only`,
+  `nowrite`, `errorword`; `--bump-version` (4.29 fallback). Patched image
+  validated by `niimbot-cli firmware` dry-run and `--flash --mock` (741
+  chunks, commit `0x9E = 1`). Docs: `analysis/d11pro_rfid_patch_image.md`,
+  `analysis/d11pro_rfid_r5.md` §4/§6, `ROADMAP.md` "Prepared, awaiting owner
+  approval to flash".
+
 - Firmware deep-dive of the last unnamed D11 Pro 4.28 internals
   (`analysis/d11pro_opcodes_heartbeat.md` §7): `0x58` SoundSettings request
   layout `[mode, target, value]` (mode 1 set / 2 get, target 1 BT / 2 power,
