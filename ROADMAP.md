@@ -92,17 +92,26 @@ Updated: 2026-12-17
   GF(929) Reed-Solomon, 3 x 929 codeword patterns from bwip-js/bwipp, columns
   chosen from the element box aspect, 3-module row height). Unit tests match
   the bwip-js reference matrix for a byte-mode payload.
+- Print-task profiles: `niimbot-protocol::print_task` with the D11_V1, D110,
+  B21_V1, B21_L2B, H1S, B1 and D110M_V4 tasks (PrintStart/SetPageSize variants,
+  page flow flags, progress mode, gray eligibility, SDK task class hints,
+  hardware-code and model-name selection, `PrintOptions::for_profile`). Only
+  D110M_V4 is hardware-verified (D11 Pro); the rest come from the wiki + SDK
+  inventory and need per-family hardware tests.
 ## Queued
 
 ### 1. Other-printer interoperability
 - The editor/template/paper/RFID layers follow the model catalog, and model
   switching now updates DPI and print rotation; template loading uses the
   model DPI and adapts to the current roll size.
-- Still D11 Pro-specific at the protocol layer: PrintStart 9-byte and
-  SetPageSize 13-byte variants and the PrintStatus completion rule are verified
-  only on the D11 Pro. Add a per-model/hardware-code print-task profile
-  (PrintStart/SetPageSize variants, protocol generation v2-v6, gray support)
-  from the SDK inventory and test on each printer family.
+- Still D11 Pro-specific at the protocol layer: the print-task profile table
+  now exists (`niimbot-protocol::print_task`: D11_V1, D110, B21_V1, B21_L2B,
+  H1S, B1, D110M_V4 with PrintStart/SetPageSize variants, page flow, progress
+  mode, gray eligibility, SDK task class hints, and
+  `profile_for_hardware_code` / `profile_for_model_name` /
+  `PrintOptions::for_profile`), but `PrinterSession::print_job` still runs only
+  the D110M_V4 sequence. Wire the per-profile flow (PrintClear, PrintQuantity,
+  PageStart, progress mode) and test each printer family on hardware.
 - Wide-head / `printDirection = 0` models (B21, B3S, B1, ...) still use the
   narrow-roll landscape convention for presets, orientation and RFID roll
   sizing; verify axis mapping and printable-width clamping on hardware.

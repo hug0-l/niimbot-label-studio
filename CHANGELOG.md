@@ -21,6 +21,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   bwip-js/bwipp, columns chosen from the element box aspect, 3-module row
   height); verified against the bwip-js reference matrix for a byte-mode
   payload.
+- Print-task profiles (`niimbot-protocol::print_task`): per-family PrintStart /
+  SetPageSize variants, page-flow flags, progress mode, gray eligibility and
+  SDK task-class hints for D11_V1, D110, B21_V1, B21_L2B, H1S, B1 and
+  D110M_V4; selection by hardware code or model name; `PrintOptions::for_profile`.
+  Only D110M_V4 (D11 Pro) is hardware-verified; per-profile print flow wiring
+  and hardware tests for the other families remain queued.
 - Printing history UI: the Print tab reads the printer's `0x52` history on
   demand (`0x62` 12-byte records: RFID UUID + capacity/used; `0x63` end).
 - PDF import: an image element can be filled from a PDF page via

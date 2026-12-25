@@ -26,7 +26,13 @@ pub mod frame;
 pub mod opcodes;
 pub mod firmware;
 pub mod payload;
+pub mod print_task;
 pub mod reassembler;
+
+pub use print_task::{
+    profile_for_hardware_code, profile_for_model, profile_for_model_name, GraySupport,
+    PrintTaskProfile, ProgressMode, DEFAULT_PROFILE,
+};
 
 pub use frame::{
     bcc, build_firmware, crc32, find_head, parse_firmware, parse_one, FirmwareFrame, Frame,

@@ -13,6 +13,7 @@ use std::time::Duration;
 use niimbot_protocol::{
     opcodes,
     payload::{self, CountMode, PageSizeExtras},
+    print_task::PrintTaskProfile,
     Frame, ParseError, PayloadError, Reassembler,
 };
 use tokio::sync::mpsc;
@@ -219,6 +220,23 @@ impl Default for PrintOptions {
             label_type: 1,
             row_delay: Duration::ZERO,
             page_size_extras: PageSizeExtras::default(),
+        }
+    }
+}
+
+impl PrintOptions {
+    /// Options pre-filled from a per-model print-task profile.
+    ///
+    /// Copies the PrintStart and SetPageSize variants; the remaining fields
+    /// keep the D11 Pro defaults. `page_color` stays 0 (single color): callers
+    /// requesting 16-level grayscale set it to 3 after checking the profile's
+    /// [`niimbot_protocol::print_task::GraySupport`] and the printer's
+    /// capabilities.
+    pub fn for_profile(profile: &PrintTaskProfile) -> Self {
+        Self {
+            print_start_variant: profile.print_start_variant,
+            page_size_variant: profile.page_size_variant,
+            ..Self::default()
         }
     }
 }
@@ -1286,6 +1304,26 @@ fn expect_ok(response: &Frame, cmd: u8) -> Result<(), SessionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_options_for_profile_copy_the_task_variants() {
+        use niimbot_protocol::print_task;
+        let v4 = PrintOptions::for_profile(&print_task::D110M_V4);
+        assert_eq!(v4.print_start_variant, 9);
+        assert_eq!(v4.page_size_variant, 13);
+        assert_eq!(v4.page_color, 0);
+        let d110 = PrintOptions::for_profile(&print_task::D110);
+        assert_eq!(d110.print_start_variant, 1);
+        assert_eq!(d110.page_size_variant, 4);
+        let b1 = PrintOptions::for_profile(&print_task::B1);
+        assert_eq!(b1.print_start_variant, 7);
+        assert_eq!(b1.page_size_variant, 6);
+        // Unknown models fall back to the current D110M_V4 task.
+        assert_eq!(
+            print_task::profile_for_model(None, Some("unknown")).id,
+            print_task::DEFAULT_PROFILE.id
+        );
+    }
 
     #[test]
     fn protocol_version_roundtrip() {
