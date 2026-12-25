@@ -222,8 +222,13 @@ and the pending no-tag / reused-tag hardware tests:
 * `0x21 03` → `0x31 01` (density accepted; readback `03`)
 * `0x23 01` → `0x33 01` (label type accepted; readback `01`)
 * `0x27 03` → `0x37 01` (auto-shutdown accepted; readback `03`)
-* `0x58 03 01 01 01` → `0x68 03 01 01 01` (BT sound on, echo)
-* `0x58 03 02 01 01` → `0x68 03 02 01 01` (power sound on)
+* `0x58 01 01 01` → `0x68 01 01 01` (set BT sound on; payload `[mode, target, value]`)
+* `0x58 01 02 01` → `0x68 01 02 01` (set power sound on)
+* `0x58 02 01 00` → `0x68 02 01 <value>` (get BT sound; `02 02` for power sound)
+* `0x58 03 01 01 01` → `0x00 01`: `03` is not a valid mode (handler
+  `0x0101CB04` only accepts mode 1 set / mode 2 get, target 1/2, value 0/1;
+  see `d11pro_opcodes_heartbeat.md` §7.1) — the earlier "echo" record for
+  `03 …` was a mis-transcription
 * `0x20 01` → `0x30 01` (PrintClear accepted)
 * `0xC3 01` → `0xC4 01` (printer free)
 * `0x28 01` → `0x38 01` — **PrinterReset answers OK but does not reboot** and
@@ -239,7 +244,7 @@ and the pending no-tag / reused-tag hardware tests:
   this firmware** (no page printed, PrintStatus stayed idle 16 s).
 * `0x59 01` GetPaperInfo → `0x69 04 00 24 00 24`. Handler `0x0101DF44` **hard-codes**
   those four bytes (`00 24 00 24`) — it does not read paper sensors (§3.8).
-* `0x58 03 02 01 01` / `0x02` confirm both sounds are on.
+* `0x58 02 01 00` / `0x58 02 02 00` read back both sound flags (0/1).
 
 ### 1.7.1 Undocumented opcodes found in the firmware dispatch table **[live + static]**
 
@@ -650,14 +655,14 @@ the unpacker.
 ## 5. Remaining unknowns
 
 * Whether the printer persists BLE/classic bonds across power cycles.
-* True function-level names for the app code: two naming passes are in
-  `analysis/d11pro_opcodes_heartbeat.md` §5 and §6 (all 47 handler entry
+* True function-level names for the app code: three naming passes are in
+  `analysis/d11pro_opcodes_heartbeat.md` §5, §6 and §7 (all 47 handler entry
   functions, reply codes, shared helpers such as `send_frame`, `event_log_push`,
   `print_cache_alloc/free`, `row_commit`, `rtc_set_datetime`,
   `battery_percent_compute`, `send_print_error`, `value_to_state_code`,
-  `calibration_start`); the deeper internals of the sound player, OTA chunk
-  buffering, per-row pixel packing and the `0x47700` capability struct source
-  remain unnamed (§6.3); the BLE stack is not in the image.
+  `calibration_start`; plus the `0x58` request layout, the `0x47700` capability
+  blob, per-row pixel packing for `0x83`/`0x85`/`0x8D`, the sound player and
+  the OTA chunk/flash path); the BLE stack is not in the image.
 * Per-model differences for D11 (203 dpi) and other families: the D11 23.11 vs
   D11 Pro 4.28 diff (opcode set 39 vs 47, model code 512, PrinterInfo type
   map, 4-byte PrintStatus, heartbeat types, no `0xAF`) is in

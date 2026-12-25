@@ -209,11 +209,24 @@ Updated: 2026-12-17
   0x09, 0x0B AntiFake pages, 0x54, 0xA4, 0xA5, 0xAF, 0x86, 0xC3, 0x50→0x60.
   Incident: 0x80 is a session-arm command (not a query) — one label fed,
   CancelPrint/PrintEnd did not clear job state [0x21d0c], power cycle restored
-  idle (used 57→58); documented in `d11pro_hw_20261225.md` §7. Remaining
-  unnamed: deeper internals of the sound player, OTA chunk buffering, row
-  pixel packing and the `0x47700` capability struct source; 0x58 request
-  layout not matched live; BLE stack not in image; other printer families need
-  images. Owner hardware items parked.
+  idle (used 57→58); documented in `d11pro_hw_20261225.md` §7.
+
+- Deep-dive of the last unnamed offline internals done
+  (`analysis/d11pro_opcodes_heartbeat.md` §7): `0x58` SoundSettings request
+  layout `[mode, target, value]` (mode 1 set / 2 get, target 1 BT / 2 power;
+  the old `03 …` echo record was a mis-transcription); `0x47700` capability
+  blob = 0x30-byte values-only TLV-order struct filled once at boot by
+  `0x10234F8` (no runtime writers); row pixel packing byte-level for `0x85`
+  (raw 1-bit bitmap, bit shift `(144-cols)/2` into `0x22134` stride 0x14),
+  `0x83` (u16 BE dot-position list → 18-byte temp row) and `0x8D` (4-bit
+  nibble rows, stride 0x4A at `[0x3C834+0x28]`); sound player (`0x101B7A4`
+  asset filter via `[0x20A40+8/9]`, `0x20020` state, `0x101B768` busy poll,
+  `0x101210C` = WDT kick `0x5937` → `0xF0008`); OTA chunk buffering (`0x9B`
+  header parse/CRC/model table `0x102A190`, 0x100-byte staging at `0x20527`,
+  `0x204F4` context, flash `0x1020A34`; `0x9C` flush + flash CRC verify
+  `0x10209A8` → `0x9D`). Offline analysis is now exhausted: the remaining
+  items need the owner (BLE stack not in image → Yichip SDK/RAM trace; other
+  printer families → images; hardware validations).
 
 ## Cloud policy
 
@@ -237,3 +250,17 @@ Updated: 2026-12-17
   B18, ...) with real print jobs and pick their task variants.
 - Optional: read the physical gap between the printed 144-dot ruler bars and
   the paper edges to add a non-symmetric safe margin.
+
+## Blocked on owner (offline analysis exhausted, 2026-12-25)
+
+Everything that can be resolved statically from the D11 Pro 4.28 image is
+done (`analysis/d11pro_opcodes_heartbeat.md` §6/§7). The rest needs one of:
+
+- **Hardware runs**: R5 tag swaps T1/T2/T2b/T3, gray `0x8D` printout check,
+  head-offset measurement, USB-CDC `#20001` console, `0x15` PrintQuantity,
+  `0x8E` calibration, BLE bond across power cycles, firmware flashing
+  (B1/B2 counter patches).
+- **Firmware images**: other printer families (D11 203 dpi is the only other
+  image on hand) for opcode/profile diffs.
+- **Yichip YC3122 BLE SDK or a live RAM trace**: the BLE stack is not in the
+  image (only `yc_bt_mult.c` glue + RAM-init GATT record stream).

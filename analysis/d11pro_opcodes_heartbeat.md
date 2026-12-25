@@ -306,28 +306,28 @@ response command byte the handler builds (0xDB = `In_PrintError`).
 | `50` | `01015924` | `60` | telemetry stream start (§1.1) |
 | `52` | `01013A44` | `62`/`63` | PrintingHistory: page `n`, 12-byte records at `0x2094C` (count `0x20948`) |
 | `54` | `01016250` | `64` | RfidSuccessTimes: u16 BE `[0x20920+0x22]`, `[0x20920+0x24]`; live: +1 per `0x1A` RfidInfo read, stable idle |
-| `58` | `0101CB04` | `68` | SoundSettings: data 1 → BT sound `[0x20A40+8]`, data 2 → power sound `[0x20A40+9]` (values 0/1); live probe 2026-12-25 returned `0x00 01` for `03 01 01 01` variants — request layout not matched live (open) |
+| `58` | `0101CB04` | `68` | SoundSettings: request `[mode, target, value]` (data at frame `+6`): `mode 1` set, `mode 2` get; `target 1` BT sound `[0x20A40+8]`, `target 2` power sound `[0x20A40+9]`; value 0/1. Reply `0x68 [mode, target, 1]` (set) / `[2, target, value]` (get); any other mode/target/value → `0x00 01`. See §7.1. (Earlier live note `03 01 01 01` → `0x68 …` was a mis-record; `03 …` takes the fail path, consistent with the 2026-12-25 probe `0x00 01`.) |
 | `59` | `0101DF44` | `69` | GetPaperInfo stub (`00 24 00 24`) |
 | `5A` | `0101DF22` | `6A` | PrintTestPage stub (uninitialised stack byte) |
 | `80` | `0101B590` | `81` | print session **arm** (§1.2; live: sets `[0x2080c]=1`, starts a session → feeds labels; not a query) |
 | `82` | `0101B584` | — | PowerOff: `0x1020B4C` (plays `power_off_song`, loops) |
-| `83` | `01012D10` | — | PrintBitmapRowIndexed: `0x1016034` error path, `0x101DE80` nibble checksum, `0x1023C9C` row_commit, `0x10142B0` check-line, `0x101FB5C`, `0x10230C4` job_state_update |
+| `83` | `01012D10` | — | PrintBitmapRowIndexed: `(frame, out_status)`; row idx u16 BE at data[0..1], repeat data[5], payload = list of u16 BE dot positions from data[6] (count `(len-6)/2`); sets bit `7-(pos&7)` in an 18-byte temp row, then shifts by `(144-cols)/2` dots into the `0x22134` entry (`0x14` stride). Guards/commit: `0x1016034` error, `0x101DE80` nibble checksum, `0x1023C9C` row_commit, `0x10142B0` check-line, `0x101FB5C`, `0x10230C4` job_state_update; 16-byte reorder table at `0x3C6F4` (`0x22134+0x1A5C0`). See §7.3 |
 | `84` | `010132D4` | — | PrintEmptyRow: same row pipeline without payload |
-| `85` | `01014764` | — | PrintBitmapRow: same pipeline + `0x101DE80` checksum |
+| `85` | `01014764` | — | PrintBitmapRow: row idx u16 BE data[0..1], counts data[2..4], repeat data[5], raw 1-bit bitmap bytes from data[6]; packed bit-wise into the `0x22134` entry (`0x14` stride = 18-byte row + u16 repeat at `+0x12`) at bit offset `(144-cols)/2`; `0x101DE80` checksum × repeat; `[0x3C834+0x30]` row index, wraps at `0x1518`. See §7.3 |
 | `86` | `010142B0` | `D3` | PrinterCheckLine: error check (0/7 OK), replies `0xD3` 3 bytes (line/page), else `0xDB` |
 | `8A` | `010149C0` | — | PrintBitmapRowDoubleColor: two row buffers at `[sp+0x3C]`/`[sp+0x40]`, `[0x207EC+0xC]=0x9388` |
 | `8B` | `01023254` | `8C` | print session arm, data byte 1 (§1.2; live `0x8C 03` when already armed) |
-| `8D` | `01015340` | — | PrintBitmapRowGray: gray row pipeline (`0x1016034`, `0x101DE80`, `0x1023C9C`, `0x10142B0`, `0x101FB5C`, `0x10230C4`) |
+| `8D` | `01015340` | — | PrintBitmapRowGray: data[0] = row type (`0x84` blank, `0x85` gray, `0x86` other), row idx u16 BE data[1..2], repeat data[3], 4-bit pixel bytes from data[4]; 72-byte nibble row at `[0x3C834+0x28]` + idx*`0x4A` (72 + 2 repeat), nibble-shifted by `(144-cols)/2` dots; `0x1016034`, `0x101DE80`, `0x1023C9C`, `0x10142B0`, `0x101FB5C`, `0x10230C4`. See §7.3 |
 | `8E` | `01017DC8` | `8F` | LabelPositioningCalibration: guards + data 1; `calibration_start`, `arm_timer`, `battery_percent_compute` |
-| `91` | `01011ACC` | — | FirmwareCrc: stores CRC/size from `[+6]`/`[+8..9]` into `[0x47740+4]`, sets `[0x47740+8]=1` (OTA state) |
+| `91` | `01011ACC` | — | FirmwareCrc: CRC32 frame; stores u32 BE data[0..3] into `[0x47740+4]`, sets `[0x47740+8]=1` (OTA state) |
 | `92` | `01011AA8` | — | FirmwareCommit: sets `[0x47740+9]=1` (OTA commit flag) |
-| `9B` | `01011B00` | — | FirmwareChunk: checks `[0x47740]` seq vs `[frame]`; replies `0x9A`/`0x9C` state frames, buffers chunks |
-| `9C` | `01011EB8` | — | FirmwareNoMoreChunks: finalises OTA (uses `0x20920` settings block, `0x205F4` OTA struct) |
+| `9B` | `01011B00` | `9A` | FirmwareChunk: CRC32 frame; index `[frame+0]` must equal `[0x47740]` (else reply `0x9A` with expected index). Chunk 0 carries the 0x1C-byte file header (data[0]=0x18 CRC length, data[4..7]=payload size, data[8..0xB]=payload CRC32, data[0x10..0x13]=(0), data[0x14..0x15]=version, data[0x16..0x17]=model, data[0x18..0x1B]=header CRC32): validated via CRC32 `0x101C5D0` and 4-entry model table `0x102A190` (`D11_H-`/`Fust_H-`/`D11S_H-`/`D11_Pro-`, u16 @+0xA = 0x210..0x213); failure → `[0x47740+8]=3`. Payload bytes appended to 0x100-byte staging buffer `0x20527` (count `[0x20628]`), flushed in 0x100 blocks to flash via `0x1020A34` (dest `[0x20510]+[0x20514]`). See §7.5 |
+| `9C` | `01011EB8` | `9D` | FirmwareNoMoreChunks: flushes remaining staging bytes to primary `[0x20510]` and mirror `[0x2051C]` (`0x1020A34`/`0x1020A70`), persists state in `0x20920` (`0x10253C0`), verifies both flash images with CRC32 (`0x10209A8`) against `[0x204FC]`/`[0x20504]`; OK → `[0x47740+8]=2`, event `0x608`, `0x102532C`, reply `0x9D [1]`; fail → state 3, event `0x60A`, reply `0x9D [0]` (CRC32 frame via `0x101A3B4`). See §7.5 |
 | `A3` | `0101C6A0` | `B3` | PrintStatus (§3) |
 | `A4` | `0101C850` | `B4` | static 220/120 parameter (§1.3) |
 | `A5` | `0101C888` | `B5` | PrinterStatusData: static 16-byte status (`0x3030 0x1518 0x00C8 0 0 0 0x0302 0x0B1A 0`) |
 | `A6` | `0101CA00` | `A7` | Pause: data 1 → `pause_job` (`0x102248C`), `[0x207EC+0xC]=0`, `[0x204DC+?]`; data 2 → resume path (`0x10230C4`); `send_print_error(5)` if busy |
-| `AF` | `01023338` | `BF` | GetPrinterCapabilities: builds 110-byte TLV from `[0x47700]` capability struct + constants (head width `00 90`, 300 dpi, gray `05 B3`, …) |
+| `AF` | `01023338` | `BF` | GetPrinterCapabilities: builds 110-byte TLV from `[0x47700]` capability struct + constants; the struct is a 0x30-byte values-only blob filled once at boot by `0x10234F8` (from init `0x10158BC`), no runtime writers. See §7.2 |
 | `C1` | `0101405C` | `C2` | Connect: static `0xC2 [03]` (protocol v3) |
 | `C3` | `0101C67A` | `C4` | PrinterFree: static `0xC4 [01]` |
 | `DA` | `01012AD4` | `D0` | CancelPrint: if job idle (`[0x47484+0x24]==0` or `==+0x20`) → `print_job_reset` (`0x1020E64`), event log `0x0602`, `[0x203C0]=7`, reply `0xD0 [01]`; busy → `0xD0 [00]` |
@@ -338,20 +338,202 @@ response command byte the handler builds (0xDB = `In_PrintError`).
 
 ### 6.3 What is still not named
 
-The handler *entry* functions and the shared helpers above are named; what
-remains unnamed is the deeper internals of a few subsystems whose code is
-generic or data-driven and has no distinguishing strings:
-* the sound/beep player (`0x101B7A4` takes an asset name such as `key_song`
-  / `tishi_note`; `0x101B768` is polled in the wait loop, `0x101210C` is
-  called inside that loop);
-* the OTA chunk buffering internals behind `0x1011B00` / `0x1011EB8`
-  (`0x205F4` OTA struct, flash write helpers);
-* the print-row data path inside `0x1012D10`/`0x1014764`/`0x1015340`
-  (row buffer layout at `0x22134`, `0x3C834` feed counters) — the entry
-  points and their guards are named, the per-row pixel packing is not traced
-  to the byte level;
-* the `0x10233338` capabilities builder source struct `0x47700` (fields
-  written by connect/boot code, not traced field-by-field);
-* the BLE stack (not in the image, see `d11_23.11_vs_d11pro_4.28.md` §3).
-These are generic code without further static anchors; no hardware or SDK
-evidence is available to name them further.
+Everything that has a static anchor in the D11 Pro 4.28 image is now named
+(§7: `0x58` layout, `0x47700` capability blob, row pixel packing for
+`0x83`/`0x85`/`0x8D`, sound player, OTA chunk buffering and flash helpers).
+
+What remains is **not in the image** or needs hardware/SDK material:
+
+* **BLE stack** — not in the image (only `yc_bt_mult.c` glue at
+  `0x1013F80`-`0x1014100`; the GATT record stream is decompressed RAM-init at
+  `0x20150`-`0x20187`, see `d11_23.11_vs_d11pro_4.28.md` §3). Needs the
+  Yichip YC3122 BLE SDK format or a live RAM trace on the BLE controller.
+* **Other printer families** — need their own firmware images (only D11 23.11
+  and D11 Pro 4.28 are on hand).
+* **Hardware-only validations** — gray `0x8D` printout, `0x8E` calibration,
+  `0x15` PrintQuantity, R5 tag swaps, head offset, USB-CDC `#20001` console,
+  BLE bond behaviour across power cycles (`ROADMAP.md` "Later (needs
+  hardware)").
+
+No further offline work is queued; the remaining items are blocked on the
+owner (hardware / images / SDK).
+
+---
+
+## 7. Deep-dive: formerly unnamed internals (2026-12-25, static)
+
+All addresses are D11 Pro 4.28 payload VAs (base `0x01010000`).
+
+### 7.1 `0x58` SoundSettings request layout (`0x0101CB04`)
+
+Request frame struct (same as `0x40`): cmd `+3`, len u16 `+4..5`, data `+6`.
+The handler reads `data[0]` (`[r0+6]`), `data[1]` (`[r0+7]`) and `data[2]`
+(`[r0+8]`): a 3-byte payload `[mode, target, value]`.
+
+| mode | target | value | effect | reply data |
+|---|---|---|---|---|
+| `01` set | `01` BT sound | 0/1 | `[0x20A40+8] = value` | `68 01 01 01` |
+| `01` set | `02` power sound | 0/1 | `[0x20A40+9] = value` | `68 01 02 01` |
+| `02` get | `01` | — | — | `68 02 01 <[0x20A40+8]>` |
+| `02` get | `02` | — | — | `68 02 02 <[0x20A40+9]>` |
+
+Anything else (unknown mode, unknown target, set value > 1) replies `0x00 01`
+(cmd 0, len 1, data `[01]`) — the exact frame the 2026-12-25 live probe saw
+for `03 01 01 01`. `03` is not a valid mode, so the earlier
+`0x58 03 01 01 01` → `0x68 …` record in `d11pro_verified.md` §1.7 was a
+mis-transcription: the valid forms are `0x58 01 01 01` (set BT sound on) and
+`0x58 02 01 00` (get). The stored bytes `[0x20A40+8]` / `[0x20A40+9]` are the
+same flags the sound player checks (§7.4).
+
+### 7.2 `0x47700` capability struct (`0xAF` source)
+
+* Filled once at boot by `0x010234F8`, called from init `0x010158BC`
+  (sequence `0x102766C`, `0x1023AB4`, `0x1023D2C`, `0x101D39C`, `0x101C8E0`,
+  `0x10234F8`). The literal `0x47700` appears only in `0x10234F8` and in the
+  `0xAF` builder `0x1023338` (read-only) — there are no runtime writers.
+* It is a 0x30-byte **values-only** blob in TLV order: the builder supplies
+  each `id, len` constant and copies the value from the struct. The boot
+  defaults equal the live `0xAF` output byte-for-byte:
+
+| struct off | size | default | TLV id | TLV bytes |
+|---|---|---|---|---|
+| `+0x00` | 4 | `00 00 00 17` | `09` | `09 04 00 00 00 17` |
+| `+0x04` | 1 | `00` | `01` | `01 01 00` |
+| `+0x05` | 1 | `01` | `02` | `02 01 01` |
+| `+0x06` | 1 | `00` | `03` | `03 01 00` |
+| `+0x07` | 2 | `01 2c` | `04` | `04 02 01 2c` |
+| `+0x09` | 1 | `01` | `05` | `05 01 01` |
+| `+0x0a` | 2 | `04 00` | `06` | `06 02 04 00` |
+| `+0x0c` | 2 | `05 01` | `07` | `07 02 05 01` |
+| `+0x0e` | 2 | `05 01` | `08` | `08 02 05 01` |
+| `+0x10` | 2 | `00 90` | `0a` | `0a 02 00 90` |
+| `+0x12` | 2 | `09 60` | `0b` | `0b 02 09 60` |
+| `+0x14` | 1 | `01` | `0c` | `0c 01 01` |
+| `+0x15` | 1 | `02` | `0d` | `0d 01 02` |
+| `+0x16` | 1 | `01` | `0e` | `0e 01 01` |
+| `+0x17` | 1 | `03` | `0f` | `0f 01 03` |
+| `+0x18` | 1 | `01` | `10` | `10 01 01` |
+| `+0x19` | 2 | `04 01` | `11` | `11 02 04 01` |
+| `+0x1b` | 1 | `00` | `12` | `12 01 00` |
+| `+0x1c` | 2 | `00 00` | `13` | `13 02 00 00` |
+| `+0x1e` | 1 | `03` | `14` | `14 01 03` |
+| `+0x1f` | 1 | `00` | `15` | `15 01 00` |
+| `+0x20` | 1 | `00` | `16` | `16 01 00` |
+| `+0x21` | 1 | `01` | `17` | `17 01 01` |
+| `+0x22` | 5 | `01 07 00 00 00` | `18` | `18 05 01 07 00 00 00` |
+| `+0x27` | 1 | `01` | `19` | `19 01 01` |
+| `+0x28` | 1 | `0f` | `1a` | `1a 01 0f` |
+| `+0x29` | 1 | `02` | `1b` | `1b 01 02` |
+| `+0x2a` | 1 | `00` | `1c` | `1c 01 00` |
+| `+0x2b` | 1 | `00` | `1d` | `1d 01 00` |
+| `+0x2c` | 2 | `00 00` | `1e` | `1e 02 00 00` |
+| `+0x2e` | 2 | `05 b3` | `20` | `20 02 05 b3` |
+
+* `0x47730` (PrinterLog, `0x05` handler) and `0x47740` (OTA control, §7.5)
+  are separate structs right after it.
+
+### 7.3 Row pixel packing (`0x83` / `0x85` / `0x8D`)
+
+Shared 1-bit row buffer: `0x22134`, entries of `0x14` bytes (`0x12` = 18-byte
+144-dot row + u16 repeat at `+0x12`), row index in `[0x3C834+0x30]` (wraps at
+`0x1518` = 5400). Head width from `[0x207C8+0xE]` (dots, 144); horizontal shift
+`s = (144 - cols) / 2` dots (computed at `0x10147F4`: `((0x90 - cols) << 15) >> 16`).
+
+* **`0x85` PrintBitmapRow** (`0x1014764`): data[0..1] = row index u16 BE
+  (`rev16`), data[2..4] = per-segment counts (not read by this handler),
+  data[5] = repeat (stored at `[entry+0x12]`; `[0x207C8+0x18] += repeat`),
+  data[6..] = raw 1-bit pixel bytes, `n = len - 6`. Each pixel byte `px` is
+  OR-ed into the entry at bit offset `s`:
+  `entry[(s>>3)+i] |= px >> (s&7)` and
+  `entry[(s>>3)+i+1] |= px << (8 - (s&7))` (bounds-checked against `0x12`,
+  `0x1014818`-`0x101486A`); when `s&7 == 0` the memcpy fast path at
+  `0x10148DC` is used. If `[0x204DC+4] != 0`, the nibble checksum
+  (`0x101DE80(entry, 0x12)`) × repeat is accumulated into `[0x204DC+0xC]`.
+  Next expected row `[0x204DA] = idx + repeat`; then `row_commit`
+  (`0x1023C9C`).
+* **`0x83` PrintBitmapRowIndexed** (`0x1012D10`, args `(frame, out_status)`):
+  same row buffer, but the payload after the 6-byte header is a list of
+  **u16 BE dot positions** (`r5 += 2`, loop `0x1012DDA`); each position sets
+  bit `7 - (pos & 7)` in an 18-byte stack temp row, which is then shifted
+  left by `s` dots into the `0x22134` entry (`0x1012E16`-`0x1012E6A`).
+  Payload length = `(frame+4) - 6`. Also uses a 16-byte reorder table at
+  `0x3C6F4` (`0x22134 + 0x1A5C0`; `+0x26` = order index, `+0x28` = u16 row
+  number) to commit out-of-order rows in sequence.
+* **`0x8D` PrintBitmapRowGray** (`0x1015340`): data[0] = row type
+  (`0x84` blank, `0x85` gray, `0x86` other), data[1..2] = row index u16 BE
+  (`rev16`), data[3] = repeat, data[4..] = 4-bit pixel bytes. Gray row buffer
+  `[0x3C834+0x28]`, stride `0x4A` (72-byte 144-dot 4-bit row + 2-byte
+  repeat), index `[0x3C834+0x30]`. Pixel byte `px` at byte `i` is OR-ed as a
+  nibble stream: `buf[i] |= px >> 4`, `buf[i+1] |= px << 4`, at nibble offset
+  `s = (144 - cols)/2` dots (`s>>1` bytes + the odd/even nibble path at
+  `0x101547C`); blank row (`0x84`) fills the 0x48-byte row with `(n<<4)|n`
+  via `0x1010174`, `n = data[4]`; repeat is stored at `[entry+0x48]`.
+
+### 7.4 Sound player (`0x101B7A4` / `0x101B768` / `0x101210C`)
+
+* `0x101B7A4(asset_name)`: request-play wrapper. State at `0x20020`:
+  `[+0]` = active, `[+2]` = busy. If busy → return (dropped). Asset filter:
+  `bt_concected_song` (`0x102A26E`) / `bt_no_concected_song` (`0x102A2BE`)
+  require `[0x20A40+8] != 0`; `power_on_song` (`0x102A1CE`) / `power_off_song`
+  require `[0x20A40+9] != 0` (same bytes as `0x58`). Then sets
+  `[0x20020]=1`, `[+2]=1` and the request slot at `0x20038`: `[+0]=5` (type),
+  `[+1]=0`, `[+4]=asset_name` pointer.
+* `0x101B768()`: returns `[0x20020+2]` (busy) — polled in wait loops.
+* `0x101210C()`: writes `0x5937` to `0x000F0008` — the YC3122 WDT kick
+  register (`yc_wdt.c`: `0x000F0000` control, bit 5 enable / bits 4:0 reload
+  in `0x101A6F4` / `0x101A758`); called inside long loops (e.g. the flash CRC
+  read `0x10209A8`) to avoid a watchdog reset.
+* `0x101B778`: `0x10187E8(0x000F0C00, 8, 0)` (peripheral/timer stop) then
+  `0x101B708`, which calls `0x1013514(3, 4, 0x80)` and `0x10137E0(3, 4)`
+  (pin/GPIO helper — the beeper output line).
+
+### 7.5 OTA chunk buffering (`0x9B` / `0x9C`, flash helpers)
+
+State blocks:
+* `0x47740` OTA control: `+0` expected chunk index u16, `+4` u32 CRC32 from
+  `0x91`, `+8` state (1 = CRC received, 2 = verified, 3 = error), `+9` commit
+  flag (`0x92`).
+* `0x204F4` OTA context (0x30 bytes): `+0` header length / payload offset
+  (`0x18` → +4 = `0x1C`), `+4` payload size (u32), `+8` payload CRC32 (u32),
+  `+0x10` mirror CRC32 (u32), `+0x14` version u16, `+0x16` model u16,
+  `+0x18` header CRC32 u32, `+0x1C` flash dest base, `+0x20` bytes written,
+  `+0x28` mirror dest base, `+0x2C` mirror bytes written.
+* `0x20514` flags: `+4` size non-zero, `+5` all bytes received, `+0x10`
+  state, `+0x11` mirror done, `+0x12` started.
+* `0x20527` staging buffer, 0x100 bytes; fill count at `[0x20628]`
+  (`0x205F4+0x34`).
+
+`0x9B` (`0x1011B00`, CRC32 frame):
+1. `index = [frame+0]` u16 vs `[0x47740]`; mismatch → reply `0x9A` with the
+   expected index (retransmit request).
+2. index 0 → parse the 0x1C-byte image header from data[0..0x1B] into
+   `0x204F4` (file format: `[0]=0x18` CRC length, `[4..7]` payload size,
+   `[8..0xB]` payload CRC32, `[0x14..0x15]` version `0x01AC`, `[0x16..0x17]`
+   model `0x0210`, `[0x18..0x1B]` header CRC32). Checks: CRC32 of the
+   normalized 0x18-byte struct (`0x101C5D0`) vs the header CRC; model u16
+   against the 4-entry table `0x102A190` (`D11_H-` 0x210, `Fust_H-` 0x211,
+   `D11S_H-` 0x212, `D11_Pro-` 0x213); any failure → `[0x47740+9]=1`,
+   `[0x47740+8]=3`.
+3. Payload bytes (`len - 0x1C` for chunk 0, `len` otherwise) are appended to
+   the `0x20527` staging buffer; whenever it reaches 0x100 bytes it is
+   written to flash at `[0x20510] + [0x20514]` by `0x1020A34` (0x100-byte
+   blocks), then `[0x20514] += 0x100`, `[0x20628] = 0`.
+4. After accepting a chunk: reply `0x9A` with `index + 1` and set
+   `[0x47740] = index + 1`.
+
+`0x9C` (`0x1011EB8`):
+1. Flush the remaining `[0x20628]` bytes to the primary region (`[0x20510]`)
+   and, once, to the mirror (`[0x2051C]`, flag `[0x20525]`).
+2. Persist state into the settings block `0x20920` via `0x10253C0`
+   (checksum/persist, flash `0x10FF000`).
+3. Verify both flash regions: CRC32 over flash (`0x10209A8` = 0x100-byte
+   reads + `0x101C5F8` running CRC, WDT-kicked) equals `[0x204FC]` (primary)
+   and `[0x20504]` (mirror).
+   * OK → `[0x47740+8]=2`, event log `0x0608`, `0x102532C`, reply `0x9D [1]`.
+   * fail → `[0x47740+8]=3`, event log `0x060A`, reply `0x9D [0]`.
+   The reply is a CRC32 frame built by `0x101A3B4`
+   (`FF 55 55 cmd idx:u16 len data crc32:u32 AA AA`).
+
+Flash helpers: `0x1020A34(dest, src, len)` = range check (`0x1060000` ..
+`0x07EC010B`, state at `[0x20010]`) then `cpsid i` + `0x101D2B8` (SPI flash
+program); `0x1020A70` = erase/write path used by the final flush.

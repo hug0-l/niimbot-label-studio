@@ -6,6 +6,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- Firmware deep-dive of the last unnamed D11 Pro 4.28 internals
+  (`analysis/d11pro_opcodes_heartbeat.md` §7): `0x58` SoundSettings request
+  layout `[mode, target, value]` (mode 1 set / 2 get, target 1 BT / 2 power,
+  value 0/1; old `03 …` echo record corrected to `0x00 01`), `0x47700`
+  capability blob (0x30-byte values-only TLV-order struct filled at boot by
+  `0x10234F8`), byte-level row packing for `0x85`/`0x83`/`0x8D` (bit shift
+  `(144-cols)/2` into `0x22134` stride 0x14; gray nibble rows stride 0x4A at
+  `[0x3C834+0x28]`), sound player (`0x101B7A4` asset filter, `0x20020` state,
+  `0x101B768` busy, `0x101210C` = WDT kick `0x5937` → `0xF0008`), OTA chunk
+  buffering (`0x9B` header/CRC/model table `0x102A190`, staging `0x20527`,
+  `0x204F4` context, flash `0x1020A34`; `0x9C` flush + flash CRC `0x10209A8`
+  → `0x9D`). ROADMAP now lists the remaining items as blocked on the owner.
+
 - Desktop 16-level grayscale print path: connect caches the printer
   capabilities (`0xAF` field `0x20` → `gray_supported`), the Print tab shows a
   "16-level grayscale" toggle only when advertised, queue label jobs carry a
