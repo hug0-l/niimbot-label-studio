@@ -234,7 +234,7 @@ pub enum Symbology {
     Itf14,
     /// Codabar (start/stop A-D are added when missing).
     Codabar,
-    /// PDF417. Declared for schema compatibility; not encoded yet.
+    /// PDF417 stacked 2D symbol (byte compaction).
     Pdf417,
 }
 

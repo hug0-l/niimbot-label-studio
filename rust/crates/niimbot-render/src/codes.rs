@@ -422,7 +422,7 @@ fn encode_1d(index: usize, sym: Symbology, data: &str) -> Result<Vec<u8>, Render
             return Err(RenderError::element(
                 index,
                 "barcode",
-                "pdf417 not supported yet",
+                "pdf417 is a 2D symbol; draw_barcode renders it as a matrix",
             ))
         }
     };
@@ -447,6 +447,9 @@ pub(crate) fn draw_barcode(
         dpi,
     )?;
     let data = resolve_placeholders(&element.data, values);
+    if element.sym == Symbology::Pdf417 {
+        return draw_pdf417(canvas, index, &rect, &data);
+    }
     let bits = encode_1d(index, element.sym, &data)?;
     if bits.is_empty() {
         return Ok(());
@@ -460,6 +463,71 @@ pub(crate) fn draw_barcode(
         let x1 = rect.x + ((i + 1) as f64 * module).round() as i64;
         if x1 > x0 {
             canvas.fill_rect(x0, rect.y, x1 - x0, rect.h);
+        }
+    }
+    Ok(())
+}
+
+/// Draw a PDF417 stacked symbol, scaled into the box preserving aspect.
+///
+/// Columns are chosen to fit the data and the box aspect (row height 3
+/// modules); no quiet zone is added inside the box.
+fn draw_pdf417(
+    canvas: &mut Canvas,
+    index: usize,
+    rect: &Rect,
+    data: &str,
+) -> Result<(), RenderError> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    let box_aspect = rect.h as f64 / rect.w as f64;
+    let (columns, _rows) =
+        crate::pdf417::choose_layout(data.len(), crate::pdf417::DEFAULT_EC_LEVEL, box_aspect)
+            .ok_or_else(|| {
+                RenderError::element(
+                    index,
+                    "barcode",
+                    "pdf417 data is too long for the symbol".to_string(),
+                )
+            })?;
+    let symbol = crate::pdf417::encode(data.as_bytes(), columns, crate::pdf417::DEFAULT_EC_LEVEL)
+        .map_err(|err| RenderError::element(index, "barcode", err))?;
+    let mw = symbol.width as i64;
+    let mh = (symbol.rows * symbol.row_height) as i64;
+    let scale = f64::min(rect.w as f64 / mw as f64, rect.h as f64 / mh as f64);
+    let draw_w = ((mw as f64 * scale).round() as i64).max(1);
+    let draw_h = ((mh as f64 * scale).round() as i64).max(1);
+    let ox = rect.x + (rect.w - draw_w) / 2;
+    let oy = rect.y + (rect.h - draw_h) / 2;
+    let xb: Vec<i64> = (0..=mw)
+        .map(|i| (i as f64 * draw_w as f64 / mw as f64).round() as i64)
+        .collect();
+    let yb: Vec<i64> = (0..=mh)
+        .map(|i| (i as f64 * draw_h as f64 / mh as f64).round() as i64)
+        .collect();
+    for row in 0..symbol.rows {
+        let start = row * symbol.width;
+        for (x, &bit) in symbol.modules[start..start + symbol.width]
+            .iter()
+            .enumerate()
+        {
+            if bit == 0 {
+                continue;
+            }
+            let x0 = xb[x];
+            let x1 = xb[x + 1];
+            if x1 <= x0 {
+                continue;
+            }
+            for ry in 0..symbol.row_height {
+                let y = row * symbol.row_height + ry;
+                let y0 = yb[y];
+                let y1 = yb[y + 1];
+                if y1 > y0 {
+                    canvas.fill_rect(ox + x0, oy + y0, x1 - x0, y1 - y0);
+                }
+            }
         }
     }
     Ok(())
@@ -607,11 +675,24 @@ mod tests {
     }
 
     #[test]
-    fn pdf417_is_rejected_clearly() {
+    fn pdf417_renders_as_a_matrix_not_1d_bits() {
         let err = modules(Symbology::Pdf417, "anything").unwrap_err();
+        assert!(err.to_string().contains("2D symbol"), "{err}");
+
+        let element = BarcodeElement {
+            x_mm: 1.0,
+            y_mm: 1.0,
+            w_mm: 30.0,
+            h_mm: 12.0,
+            rotation: 0,
+            sym: Symbology::Pdf417,
+            data: "HELLO".to_string(),
+        };
+        let mut canvas = Canvas::new(400, 160);
+        draw_barcode(&mut canvas, 0, &element, &BTreeMap::new(), 300).unwrap();
         assert!(
-            err.to_string().contains("pdf417 not supported yet"),
-            "{err}"
+            canvas.luma().iter().any(|&value| value == 0),
+            "expected PDF417 ink"
         );
     }
 

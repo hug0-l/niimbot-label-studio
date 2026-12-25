@@ -15,7 +15,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 - Barcode symbologies: renderer + editor dropdown now cover GS1-128, Code 93,
   UPC-A (new; EAN-13 with a leading zero), UPC-E and ITF in addition to Code
   128, Code 39, EAN-13/8, ITF-14 and Codabar; the preview maps GS1-128/ITF to
-  their bwip-js names. PDF417 remains preview-only.
+  their bwip-js names.
+- PDF417 encoding: the Rust renderer emits PDF417 stacked symbols (byte
+  compaction, Reed-Solomon over GF(929), 3 x 929 codeword table from
+  bwip-js/bwipp, columns chosen from the element box aspect, 3-module row
+  height); verified against the bwip-js reference matrix for a byte-mode
+  payload.
 - Printing history UI: the Print tab reads the printer's `0x52` history on
   demand (`0x62` 12-byte records: RFID UUID + capacity/used; `0x63` end).
 - PDF import: an image element can be filled from a PDF page via

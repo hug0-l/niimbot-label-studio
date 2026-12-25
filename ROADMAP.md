@@ -76,7 +76,7 @@ Updated: 2026-12-17
 - Barcode symbology coverage: the renderer and the editor dropdown now cover
   Code 128, GS1-128, Code 39, Code 93, EAN-13, EAN-8, UPC-A (new; encoded as
   EAN-13 with a leading zero), UPC-E, ITF, ITF-14 and Codabar; the editor
-  preview maps GS1-128/ITF to their bwip-js names. PDF417 is still preview-only.
+  preview maps GS1-128/ITF to their bwip-js names. PDF417 is encoded too (see below).
 - Gallery: template cards for very wide rolls (>= 2.4:1, e.g. 40 x 12 mm) span
   two grid columns with a taller (96 px) preview box.
 - Printing history UI: the Print tab reads the printer's `0x52` history on
@@ -88,6 +88,10 @@ Updated: 2026-12-17
   for the page number.
 - Key-function readout: the Print tab queries `0x09` -> `0x0A` (`read_key_function`);
   read-only because the D11 Pro 4.28 dispatch table has no setter.
+- PDF417 barcode encoding: `niimbot-render/src/pdf417.rs` (byte compaction,
+  GF(929) Reed-Solomon, 3 x 929 codeword patterns from bwip-js/bwipp, columns
+  chosen from the element box aspect, 3-module row height). Unit tests match
+  the bwip-js reference matrix for a byte-mode payload.
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -111,7 +115,6 @@ Updated: 2026-12-17
   (`docs/native-printing.md`). One label was used for the hardware test.
 
 ### 2. Remaining local features
-- PDF417 barcode encoding (in the schema and preview, not encoded yet).
 - Optional horizontal head-offset calibration for the D11 Pro (the 0.9 mm
   margin is currently symmetric) - needs a printed ruler measurement on hardware.
 - Hardware-validate the 16-level gray printout on the D11 Pro (the desktop

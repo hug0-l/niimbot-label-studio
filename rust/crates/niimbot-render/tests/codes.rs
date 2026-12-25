@@ -194,26 +194,34 @@ fn itf14_renders_known_value() {
 }
 
 #[test]
-fn pdf417_reports_unsupported() {
-    let doc = Document::from_json_str(
-        r#"{"width_mm": 20, "height_mm": 10, "elements": [
-             {"type": "barcode", "x_mm": 1, "y_mm": 1, "w_mm": 15, "h_mm": 5,
-              "sym": "pdf417", "data": "PDF417"}
+fn pdf417_renders_a_stacked_symbol() {
+    // 20 x 10 mm at 300 dpi; box 1..19 mm x 1..9 mm -> 12..225 x 12..106 px.
+    let rendered = render_json(
+        r#"{"width_mm": 20, "height_mm": 10, "dpi": 300, "elements": [
+             {"type": "barcode", "x_mm": 1, "y_mm": 1, "w_mm": 18, "h_mm": 8,
+              "sym": "pdf417", "data": "PDF417 HELLO 1234567890"}
            ]}"#,
-    )
+    );
+    assert_eq!((rendered.width_px, rendered.height_px), (236, 118));
+    let (x0, y0, x1, y1) = ink_bbox(&rendered);
+    assert!(x0 >= 11 && x1 <= 226, "inside the box: {x0}..{x1}");
+    assert!(y0 >= 11 && y1 <= 107, "inside the box: {y0}..{y1}");
+    assert!(x1 - x0 >= 150, "symbol width {}", x1 - x0);
+    assert!(y1 - y0 >= 40, "symbol height {}", y1 - y0);
+}
+
+#[test]
+fn pdf417_rejects_too_much_data() {
+    let data = "A".repeat(4000);
+    let doc = Document::from_json_str(&format!(
+        r#"{{"width_mm": 20, "height_mm": 10, "elements": [
+             {{"type": "barcode", "x_mm": 1, "y_mm": 1, "w_mm": 18, "h_mm": 8,
+               "sym": "pdf417", "data": "{data}"}}
+           ]}}"#
+    ))
     .unwrap();
-    match niimbot_render::render(&doc) {
-        Err(RenderError::Element {
-            index,
-            kind,
-            message,
-        }) => {
-            assert_eq!(index, 0);
-            assert_eq!(kind, "barcode");
-            assert!(message.contains("pdf417 not supported yet"), "{message}");
-        }
-        other => panic!("expected an element error, got {other:?}"),
-    }
+    let err = niimbot_render::render(&doc).unwrap_err();
+    assert!(err.to_string().contains("pdf417"), "{err}");
 }
 
 #[test]

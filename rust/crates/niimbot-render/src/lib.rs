@@ -34,7 +34,7 @@
 //!   font, horizontal alignment, multiline text.
 //! * `qr` - QR code with L/M/Q/H error correction.
 //! * `barcode` - code128, gs1_128, ean13, ean8, upce, code39, code93, itf,
-//!   itf14, codabar (pdf417 is declared but not encoded yet).
+//!   itf14, codabar and the stacked 2D pdf417.
 //! * `datamatrix` - Data Matrix ECC 200.
 //! * `image` - PNG, fit into the box preserving aspect and thresholded.
 //! * `date` - formatted date, today unless a `value_key` overrides it.
@@ -60,6 +60,8 @@ mod codes;
 mod elements;
 mod error;
 mod image_element;
+mod pdf417;
+mod pdf417_tables;
 mod text;
 
 pub mod document;

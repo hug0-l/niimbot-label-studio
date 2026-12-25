@@ -19,7 +19,9 @@ This project builds on public documentation and open-source work by others.
 ## Open-source libraries
 
 Rust: btleplug, tokio, tauri, serde, fontdue, qrcode, barcoders, datamatrix,
-image, calamine, clap, csv, anyhow.
+image, calamine, clap, csv, anyhow. The PDF417 codeword pattern table
+(`niimbot-render/src/pdf417_tables.rs`) is generated from bwip-js / Barcode
+Writer in Pure PostScript (MIT, © Terry Burton).
 
 Python: bleak, Pillow, openpyxl, segno, python-barcode, ppf-datamatrix.
 
