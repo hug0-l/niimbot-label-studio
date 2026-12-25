@@ -322,3 +322,59 @@ response is captured.
 trick, and notes it "may not work on all models/firmware versions" and "will
 not work with the official app, as the counter there is synchronized with the
 cloud". Our firmware analysis matches that layout.
+
+## 6. Resetting the RFID "used" counter — what is possible
+
+**No protocol command resets it.** Firmware writers of the cache `used` field
+(`0x491C8+0x0E`): `0x1027518` (accounting: `used += pending`, or `0xFFFF` on
+overflow), `0x102758C` (history sync), and `0x1024C3C` (zero on CRC mismatch —
+which also fails the tag). `PrinterReset 0x28` (`0x1024B08`) resets the
+settings defaults only; `0x54`/`0x52` are read-only; the write-back path
+(`0x1024EF4`) only writes `used + pending` to blocks 5–6.
+
+The counter exists in two places:
+
+1. **Tag payload** (pages 5–34, TEA-ECB, key `0x207A8`): `used` u16 LE at
+   decrypted `0x02..0x03`, CRC32 #1 at `0x04..0x07`, CRC32 #2 at `0x74..0x77`.
+2. **Printer history record** (settings block `0x20920`, persisted to flash
+   `0x10FF000`; count `0x20948`, 12-byte records at `0x2094C`, keyed by the
+   8-byte UUID at record+4). `0x102758C` (called on every tag-ok read) keeps
+   `used = max(tag used, record used)` — so zeroing the tag with the **same
+   UUID** is undone on the next read (`cache.used` is raised back to the
+   record's value). Changing the payload UUID (any byte of `0x08..0x0F`, e.g.
+   `0x80 → 0x81`) makes the lookup miss and a **new record** is appended with
+   `used = 0` (the UID-vs-payload `memcmp` at `0x1024F3A` then falls back to
+   the TEA/CRC verify at `0x1024C3C`, which does not check the UID — accepted).
+
+### Option A — rewrite the tag with an NFC writer (true reset)
+
+1. Read NTAG213 pages 5–34 (120 bytes) with a phone NFC app or USB reader
+   (PWD_AUTH password `0x12345678`, PACK `0x5555`; the printer sends
+   `PWD_AUTH` before every read, so the pages are likely read-protected).
+2. `python analysis/tools/rfid_tag_tool.py reset <240-hex> 0 --new-uuid` →
+   decrypts (TEA key), sets `used = 0`, flips the last payload UUID byte
+   (`0x0F`) so the printer's history-record lookup misses and a fresh record
+   is created with `used = 0`, recomputes both CRC32s, re-encrypts and prints
+   the new 120 bytes. (Without `--new-uuid` the printer's existing history
+   record raises `used` back to its old max on the next read.)
+3. Write pages 5–34 back (30 pages; keep page 43/44 PWD/PACK untouched).
+4. On the next tag read the printer creates a fresh history record and the
+   limit check (`used <= limit`) passes.
+
+### Option B — firmware patch (keep counting, never lock)
+
+Patch the "over limit" branch in `0x1027518`: at `0x1027558` the code sets
+bit 19 (`WriteRfidFail`) when `used > limit`. Replace the first halfword at
+`0x01027558` (`ldr r0, =0x207EC`, 2 bytes) with `b 0x102756E` (`09 E0`) so the
+whole bit-19/log block is skipped (`0x102756E` is the `pop {r4,r5,r6,pc}`).
+The tag keeps counting, but the printer never sets bit 19 for `used > limit`.
+Flash via the existing `0xF5`/`0x90..0x9E` path (`niimbot firmware --flash
+--port COM4 --force`, same tooling that flashed 4.27 → 4.28). Requires owner
+go-ahead; verify with a label.
+
+### Not a reset
+
+The wiki trick (place the tag near the antenna, close the lid, remove the tag)
+only stops the write-back from incrementing the counter; a tag already over
+its limit is still rejected at read time (`used > limit` → bit 19), and the
+history record keeps the old max.

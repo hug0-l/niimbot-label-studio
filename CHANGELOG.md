@@ -65,6 +65,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   `0x70000` (vector SP; BSS ends `0x492d0`), GATT blob at `0x1033f70`.. with
   the service UUID at `0x1033fd2`; first function-name pass (router, main
   loop, timers, error word, battery, console, RFID driver).
+- R5 counter-reset analysis + tool (`analysis/d11pro_rfid_r5.md` §6,
+  `analysis/tools/rfid_tag_tool.py`): no protocol command resets the RFID
+  `used` counter; it lives in the tag's TEA-encrypted payload (`0x02..0x03`)
+  and in the printer's per-UUID history record (`0x2094C`, flash-persisted,
+  keeps `max`), so a tag reset needs `used=0` + a new payload UUID (or the
+  firmware patch at `0x1027558` `b 0x102756E` to skip the over-limit bit 19).
+  The tool decrypts/encrypts the 120-byte payload (TEA key, both CRC32s) and
+  `reset <hex> 0 --new-uuid` prints the new pages 5–34.
 - Protocol handler second-pass naming (D11 Pro 4.28,
   `analysis/d11pro_opcodes_heartbeat.md` §6, tool
   `analysis/tools/fw_callgraph.py`): all 47 dispatch-table handlers mapped to

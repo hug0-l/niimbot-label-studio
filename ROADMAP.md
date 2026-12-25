@@ -167,6 +167,12 @@ Updated: 2026-12-17
   paper, T2b wiki "tag then remove" trick, T3 restore — run
   `python local/r5_test.py <tag>` per step. Optional follow-up: test the
   USB-CDC console `#20001 V04.01,IB27010469` bypass (USB charge mode).
+- R5 counter reset: no protocol opcode resets the tag `used` counter (it is in
+  the TEA-encrypted payload + the flash-persisted per-UUID history record that
+  keeps `max`). Options: NFC rewrite with `analysis/tools/rfid_tag_tool.py
+  reset <pages5..34 hex> 0 --new-uuid` (needs an NFC writer/phone), or the
+  firmware patch at `0x1027558` (`b 0x102756E`) to skip the over-limit bit 19
+  + reflash. Waiting on owner for reader access or go-ahead to flash.
 
 ### 3. Minor polish
 - (none open)
