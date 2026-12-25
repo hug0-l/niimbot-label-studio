@@ -159,11 +159,13 @@ Updated: 2026-12-17
   bands is pending.
 - R5 RFID lock live tests (owner, physical): static analysis shows firmware
   (not the app) blocks printing without a valid tag (TEA + CRC32, error
-  `0x14 WriteRfidFail`); baseline with the original roll done
-  (`analysis/d11pro_rfid_r5.md` §1). Pending: T1 no-RFID / third-party paper,
-  T2 original tag beside third-party paper, T2b wiki "tag then remove" trick,
-  T3 restore — run `python local/r5_test.py <tag>` per step. Optional
-  follow-ups: locate the TEA key init, test the USB-serial `#20001` bypass.
+  `0x14 WriteRfidFail`; TEA key extracted from the RAM init image
+  `a1 cc 00 00 b7 72 00 00 58 67 00 00 c9 65 00 00`); baseline with the
+  original roll done (`analysis/d11pro_rfid_r5.md` §1). Pending: T1 no-RFID /
+  third-party paper, T2 original tag beside third-party paper, T2b wiki "tag
+  then remove" trick, T3 restore — run `python local/r5_test.py <tag>` per
+  step. Optional follow-ups: test the USB-serial `#20001` bypass, tag clone
+  (needs the NTAG PWD_AUTH password).
 
 ### 3. Minor polish
 - (none open)

@@ -95,9 +95,23 @@ cache (returns data `00` when `+0x08 == 0`).
 This is exactly the wiki's "Label RFID tags" schema (NTAG213, pages 5–34
 TEA-ECB encrypted; CRC32 of `0x00..0x03` at `0x04`; CRC32 of `0x08..0x73` at
 `0x74`; `0x6c = 0x74 - 0x08`). **So the tag is authenticated with a symmetric
-key (TEA) + CRC32, not just UID/barcode.** The key is held in RAM at `0x207a8`;
-its initialisation (boot copy from a flash constant or derivation) has not been
-located yet — the literal `0x207a8` is referenced only by the two TEA routines.
+key (TEA) + CRC32, not just UID/barcode.**
+
+**TEA key found [static]:** the 16 bytes at RAM `0x207a8` come from the
+unpacked RAM init record 1 (`{src=0x01033F8C, dst=0x00020004, len=0x7C4}`
+unpacked with `analysis/tools/fw_dispatch.py:unpack`; the key is at RAM
+`0x207a8` = image offset `0x7a4`):
+
+```
+a1 cc 00 00  b7 72 00 00  58 67 00 00  c9 65 00 00
+```
+
+TEA key words (little-endian, as loaded by `0x1018c40`/`0x1018ca0`):
+`k0 = 0x0000CCA1`, `k1 = 0x000072B7`, `k2 = 0x00006758`, `k3 = 0x000065C9`.
+No other code writes `0x207a8` (the literal is referenced only by the two TEA
+routines), and the second init record (`{src=0x0103420C, dst=0x207C8,
+len=0x28B08, fn=0x101AA62}`) is a **BSS zero-fill** (`0x101AA62` is a
+`memset(dst, 0, len)` loop), so the key is the boot-time constant above.
 
 ### 2.4 Where bit 19 (`WriteRfidFail`) is set and cleared
 
@@ -128,15 +142,23 @@ located yet — the literal `0x207a8` is referenced only by the two TEA routines
   bit0 → `0x101f1d8` (verify, sets/clears bit 19), bit6 → `0x101f288`,
   bit1/bit4 → re-read via `0x1024ef4` (failure only clears tag-present).
 * 100 ms timer `0x1024e90` (called from the main loop at `0x1018bfe`): when
-  `rfidMode` (`[0x2080c+2]`) is **3** → calls `0x1024c28` every 10 ticks (1 s);
-  when **2** → every 100 ticks (10 s). `0x1024c28` turns `[0x2079e]` bit4 into
-  bit0, so the verify handler runs periodically.
+  `rfidMode` (`[0x2080c+2]` = `0x2080e`) is **3** → calls `0x1024c28` every
+  10 ticks (1 s); when **2** → every 100 ticks (10 s). `0x1024c28` turns
+  `[0x2079e]` bit4 into bit0, so the verify handler runs periodically.
 * `0x1024b9c` (paper sensor check; `0x1013464` returns 0 when paper is present)
-  sets `[0x2079e]` bit4.
+  sets `[0x2079e]` bit4; it is called from the boot/init path (`0x101fa40`,
+  reachable via the thunk at `0x10100ec`). The main loop then runs
+  `0x1024dcc`, which consumes bit4 by calling `0x1024ef4` (read + verify +
+  writeback, failure only clears tag-present).
 * `rfidMode` is set by the USB-serial debug command `test rfidMode <1|2|3>`
   (`0x1026c00`: `'1'`→1, `'2'`→2, `'3'`→3, anything else→0; 0/1 never trigger
-  the periodic verify). The default value comes from the RAM init image and has
-  not been unpacked.
+  the periodic verify). Because the 0x207C8..0x492D0 region is zero-filled at
+  boot, **rfidMode defaults to 0**; only the debug console or `0x1024c28`
+  callers (RfidInfo handler `0x101525c`, boot path `0x1014598`, tishi handler
+  `0x101ef24`, `0x1025c38`, jig status dump `0x102637c`) trigger verification.
+* The jig commands `test rfid1`/`test rfid2` (`0x1024768`) call `0x1023d62`
+  (`0x1024b2c` reset + `0x101f1d8` forced verify) — a debug-console way to set
+  bit19 when no tag is present.
 
 ### 2.6 The only firmware bypass found
 
@@ -177,8 +199,9 @@ response is captured.
    remove it after lid close" trick relies on the cached tag state; test T2b
    will show whether 4.28 still re-verifies periodically (`rfidMode`).
 2. **Clone the tag** (NTAG213): needs
-   * the 16-byte TEA key at RAM `0x207a8` (not yet located in flash; can be
-     read with a debug probe or by finding the boot init), and
+   * the 16-byte TEA key — **now extracted** from the RAM init image:
+     `k0=0x0000CCA1, k1=0x000072B7, k2=0x00006758, k3=0x000065C9`
+     (bytes `a1 cc 00 00 b7 72 00 00 58 67 00 00 c9 65 00 00`, see §2.3), and
    * the NTAG213 4-byte `PWD_AUTH` password (page 43; `test unlock chip` /
      `test get chip lock` debug commands; may be default/per-batch), and
    * the two CRC32 values (public algorithm, table in firmware).

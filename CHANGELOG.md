@@ -62,7 +62,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   encrypted (16-byte key in RAM `0x207a8`) + CRC32 checked (`0x1024c3c`);
   `#20001` USB-serial debug flag is the only firmware bypass found. Baseline
   print with the original roll logged (`local/r5_test.py`); no-tag /
-  reused-tag live tests pending owner.
+  reused-tag live tests pending owner. TEA key extracted from the RAM init
+  image (`a1 cc 00 00 b7 72 00 00 58 67 00 00 c9 65 00 00`); the second init
+  record is a BSS zero-fill, so `rfidMode` defaults to 0.
 
 ### Fixed
 - `niimbot-cli`: grayscale print (`--gray`) now sets the PrintStart page color
