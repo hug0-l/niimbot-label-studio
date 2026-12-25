@@ -3,6 +3,34 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 
+## [Unreleased]
+
+### Added
+- Desktop 16-level grayscale print path: connect caches the printer
+  capabilities (`0xAF` field `0x20` → `gray_supported`), the Print tab shows a
+  "16-level grayscale" toggle only when advertised, queue label jobs carry a
+  `gray` flag, and `print_label(..., gray)` renders via `render_gray` (print
+  rotation + head-width padding, PrintStart page color 3, `0x8d` rows).
+  Hardware gray output is not validated yet.
+- Barcode symbologies: renderer + editor dropdown now cover GS1-128, Code 93,
+  UPC-A (new; EAN-13 with a leading zero), UPC-E and ITF in addition to Code
+  128, Code 39, EAN-13/8, ITF-14 and Codabar; the preview maps GS1-128/ITF to
+  their bwip-js names. PDF417 remains preview-only.
+- Printing history UI: the Print tab reads the printer's `0x52` history on
+  demand (`0x62` 12-byte records: RFID UUID + capacity/used; `0x63` end).
+- PDF import: an image element can be filled from a PDF page via
+  `Windows.Data.Pdf` (Windows) with a `pdftoppm`/`mutool` fallback elsewhere;
+  multi-page PDFs prompt for the page number.
+- Key-function readout: the Print tab queries `0x09` -> `0x0A` (read-only; the
+  4.28 dispatch table has no setter).
+- Template gallery: very wide rolls (>= 2.4:1, e.g. 40 x 12 mm) span two
+  columns with a taller (96 px) preview box.
+
+### Fixed
+- `niimbot_lab`: no BLE pairing on Windows (a Windows bond breaks later GATT
+  connections with `Unreachable`); handle the `0x00` unsupported reply; ignore
+  the empty notification after the CCCD write.
+
 ## [0.5.0] - 2026-12-17
 
 Native Windows printing and complete printer lifecycle support for the D11 Pro.

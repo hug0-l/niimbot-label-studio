@@ -32,6 +32,8 @@ interface Props {
   onDuplicate: (id: string) => void;
   onZOrder: (id: string, dir: 'up' | 'down' | 'front' | 'back') => void;
   onPickImage: (id: string) => void;
+  /** Rasterize a page of a PDF file and use it as the image element's source. */
+  onPickPdfPage: (id: string) => void;
 }
 
 const ALIGNS: TextAlign[] = ['left', 'center', 'right'];
@@ -166,6 +168,7 @@ export function PropertiesPanel({
   onDuplicate,
   onZOrder,
   onPickImage,
+  onPickPdfPage,
 }: Props) {
   const { t, lang } = useI18n();
 
@@ -389,6 +392,9 @@ export function PropertiesPanel({
             <div className="btn-row">
               <button type="button" className="btn" onClick={() => onPickImage(element.id)}>
                 {t('props.chooseImage')}
+              </button>
+              <button type="button" className="btn" onClick={() => onPickPdfPage(element.id)}>
+                {t('props.choosePdfPage')}
               </button>
               {element.path && (
                 <button

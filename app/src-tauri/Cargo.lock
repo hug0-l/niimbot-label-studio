@@ -2196,6 +2196,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "tokio",
+ "windows",
 ]
 
 [[package]]

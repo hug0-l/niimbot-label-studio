@@ -27,6 +27,10 @@ tauri-plugin-fs = "2.8.0"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 base64 = "0.22"
 
+[target.'cfg(windows)'.dependencies]
+# Built-in PDF page rasterization (Windows.Data.Pdf); no Poppler/MuPDF needed.
+windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Graphics_Imaging", "Storage", "Storage_Streams"] }
+
 [features]
 default = []
 custom-protocol = ["tauri/custom-protocol"]

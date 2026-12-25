@@ -45,6 +45,19 @@ export async function saveProjectFile(text: string, suggestedName: string): Prom
   return fileNameOf(path);
 }
 
+/** Ask for a PDF file (desktop only). Resolves the absolute path, or null. */
+export async function pickPdfFile(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const picked = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (!picked || Array.isArray(picked)) return null;
+  return picked;
+}
+
 /** Ask for a project file and read it. Resolves null when cancelled. */
 export async function openProjectFile(): Promise<ProjectSource | null> {
   if (!isTauri()) {

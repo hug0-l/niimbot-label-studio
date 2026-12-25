@@ -16,8 +16,8 @@ import {
   pickImageDataUrl,
   readTextFile,
 } from './lib/files';
-import { openProjectFile, saveProjectFile } from './lib/projectFiles';
-import { printLabel } from './lib/tauri';
+import { openProjectFile, pickPdfFile, saveProjectFile } from './lib/projectFiles';
+import { printLabel, rasterizePdfPage } from './lib/tauri';
 import { elementTypeKey, useI18n } from './i18n';
 import { usePrinter } from './hooks/usePrinter';
 import { usePrintQueue } from './hooks/usePrintQueue';
@@ -934,6 +934,42 @@ export default function App() {
     if (data) updateElement(id, { path: data });
   };
 
+  /** Rasterize a PDF page (default the first) and use it as the image source. */
+  const pickPdfFor = async (id: string) => {
+    const path = await pickPdfFile();
+    if (!path) return;
+    try {
+      let info = await rasterizePdfPage(path);
+      if (info.page_count > 1) {
+        try {
+          const answer = window.prompt(
+            t('props.pdfPagePrompt', { pages: info.page_count }),
+            '1',
+          );
+          const pageNumber = Number(answer);
+          if (
+            Number.isFinite(pageNumber) &&
+            pageNumber >= 1 &&
+            pageNumber <= info.page_count &&
+            pageNumber !== 1
+          ) {
+            info = await rasterizePdfPage(path, pageNumber - 1);
+          }
+        } catch {
+          // Prompt unavailable: keep page 1.
+        }
+      }
+      updateElement(id, { path: info.data_url });
+      notify(
+        t('props.pdfImported', { page: info.page_index + 1, pages: info.page_count || 1 }),
+        'success',
+      );
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      notify(`${t('props.pdfImportFailed')}: ${detail}`, 'error');
+    }
+  };
+
   const newDocument = () => {
     if (dirty && !window.confirm(t('app.confirmNew'))) {
       return;
@@ -1344,6 +1380,7 @@ export default function App() {
                 onDuplicate={duplicate}
                 onZOrder={zOrder}
                 onPickImage={(id) => void pickImageFor(id)}
+                onPickPdfPage={(id) => void pickPdfFor(id)}
               />
             </div>
             <div

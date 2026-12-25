@@ -103,6 +103,11 @@ pub const PRINT_STATUS_RESP: u8 = 0xB3;
 pub const STATUS_DATA: u8 = 0xA5;
 /// Printer status response.
 pub const STATUS_DATA_RESP: u8 = 0xB5;
+/// GetKeyFunction (request; data `01`). The D11 Pro answers `0x0A` with
+/// two bytes (`01 00`); there is no setter in the 4.28 dispatch table.
+pub const GET_KEY_FUNCTION: u8 = 0x09;
+/// GetKeyFunction response.
+pub const GET_KEY_FUNCTION_RESP: u8 = 0x0A;
 /// GetPrinterCapabilities (request); the response is a TLV payload.
 pub const GET_PRINTER_CAPABILITIES: u8 = 0xAF;
 /// GetPrinterCapabilities response (TLV: `tag:u8 len:u8 value[len]...`).
@@ -188,6 +193,7 @@ pub fn response_for(cmd: u8) -> Option<u8> {
         PRINT_END => Some(PRINT_END_RESP),
         PRINT_STATUS => Some(PRINT_STATUS_RESP),
         STATUS_DATA => Some(STATUS_DATA_RESP),
+        GET_KEY_FUNCTION => Some(GET_KEY_FUNCTION_RESP),
         GET_PRINTER_CAPABILITIES => Some(PRINTER_CAPABILITIES_RESP),
         PRINTER_FREE => Some(PRINTER_FREE_RESP),
         PRINT_CANCEL => Some(PRINT_CANCEL_RESP),

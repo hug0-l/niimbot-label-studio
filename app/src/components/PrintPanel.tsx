@@ -6,8 +6,8 @@ import { serializeDocument } from '../document';
 import { useT } from '../i18n';
 import { remainingOnRoll } from '../lib/roll';
 import type { RollSnapshot } from '../lib/roll';
-import { readPrintingHistory, renderLabelPreview } from '../lib/tauri';
-import type { PrintingHistoryRecord } from '../lib/tauri';
+import { readKeyFunction, readPrintingHistory, renderLabelPreview } from '../lib/tauri';
+import type { KeyFunctionInfo, PrintingHistoryRecord } from '../lib/tauri';
 import { profileForModel } from '../printerProfile';
 import { printMetrics } from '../lib/printMetrics';
 import { normalizeRotation } from '../rotation';
@@ -87,6 +87,22 @@ export function PrintPanel({
         setHistory(null);
       })
       .finally(() => setHistoryBusy(false));
+  };
+
+  // Key-function readout (0x09 -> 0x0A; the 4.28 firmware has no setter).
+  const [keyInfo, setKeyInfo] = useState<KeyFunctionInfo | null>(null);
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const loadKeyFunction = () => {
+    setKeyBusy(true);
+    setKeyError(null);
+    readKeyFunction()
+      .then((info) => setKeyInfo(info))
+      .catch((err) => {
+        setKeyError(err instanceof Error ? err.message : String(err));
+        setKeyInfo(null);
+      })
+      .finally(() => setKeyBusy(false));
   };
 
   // Real raster preview in the desktop app (browser preview keeps the cheap
@@ -186,6 +202,28 @@ export function PrintPanel({
                 </li>
               ))}
             </ul>
+          )}
+        </section>
+      )}
+
+      {desktop && printer.connected && (
+        <section className="section print-key-function">
+          <h3>{t('print.keyFunctionTitle')}</h3>
+          <p className="hint">{t('print.keyFunctionHint')}</p>
+          <button type="button" className="btn" disabled={keyBusy} onClick={loadKeyFunction}>
+            {keyBusy ? t('print.historyLoading') : t('print.keyFunctionRead')}
+          </button>
+          {keyError && (
+            <p className="error-text">{t('print.keyFunctionFailed', { error: keyError })}</p>
+          )}
+          {!keyError && keyInfo && (
+            <p className="hint print-key-function-value">
+              {t('print.keyFunctionValue', {
+                raw: keyInfo.raw,
+                key: keyInfo.key,
+                fn: keyInfo.function,
+              })}
+            </p>
           )}
         </section>
       )}

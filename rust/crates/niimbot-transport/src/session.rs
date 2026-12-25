@@ -554,6 +554,21 @@ impl<T: Transport> PrinterSession<T> {
         self.gray_supported
     }
 
+    /// Read the printer's key-function setting (`0x09 [01]` -> `0x0A`).
+    ///
+    /// Read-only: the D11 Pro 4.28 dispatch table only contains GetKeyFunction
+    /// (no setter). The D11 Pro answers two bytes, e.g. `01 00`.
+    pub async fn key_function(&mut self) -> Result<Vec<u8>, SessionError> {
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::GET_KEY_FUNCTION, vec![0x01]),
+                &[opcodes::GET_KEY_FUNCTION_RESP],
+                false,
+            )
+            .await?;
+        Ok(response.data)
+    }
+
     /// Read the printer's per-roll printing history (`0x52` pages).
     ///
     /// Each `0x62` reply carries up to five 12-byte records

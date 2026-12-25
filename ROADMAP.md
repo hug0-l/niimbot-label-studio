@@ -82,6 +82,12 @@ Updated: 2026-12-17
 - Printing history UI: the Print tab reads the printer's `0x52` history on
   demand (`read_printing_history` → `0x62` records parsed as RFID UUID +
   capacity/used) and lists the per-roll records.
+- PDF import: image elements can be filled from a PDF page (`rasterize_pdf_page`):
+  `Windows.Data.Pdf` on Windows (the `windows` crate is a Windows-only
+  dependency), `pdftoppm`/`mutool` fallback elsewhere; multi-page PDFs prompt
+  for the page number.
+- Key-function readout: the Print tab queries `0x09` -> `0x0A` (`read_key_function`);
+  read-only because the D11 Pro 4.28 dispatch table has no setter.
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -105,16 +111,9 @@ Updated: 2026-12-17
   (`docs/native-printing.md`). One label was used for the hardware test.
 
 ### 2. Remaining local features
-- PDF import in the editor (rasterize pages/labels to images) - needs a
-  renderer decision: `Windows.Data.Pdf` (`windows` crate, already used by
-  `niimbot-ipp`) is Windows-only; a cross-platform crate would be a new
-  dependency.
 - PDF417 barcode encoding (in the schema and preview, not encoded yet).
-- Printer key-function settings: D11 Pro 4.28 only exposes GetKeyFunction
-  (`0x09` -> `0x0A 01 00`); there is no setter in the 47-opcode dispatch
-  table, so only a readout is possible.
 - Optional horizontal head-offset calibration for the D11 Pro (the 0.9 mm
-  margin is currently symmetric).
+  margin is currently symmetric) - needs a printed ruler measurement on hardware.
 - Hardware-validate the 16-level gray printout on the D11 Pro (the desktop
   path and CLI `--gray` exist; the `0x8d` job has not been run on hardware).
 

@@ -331,6 +331,14 @@ impl<B: Transport, S: Transport> Link<B, S> {
         }
     }
 
+    /// Read the printer's key-function setting (`0x09`).
+    async fn key_function(&mut self) -> Result<Vec<u8>, SessionError> {
+        match self {
+            Link::Ble(connected) => connected.session.key_function().await,
+            Link::Serial(connected) => connected.session.key_function().await,
+        }
+    }
+
     /// Read the printer's paper-roll printing history (`0x52` pages).
     async fn printing_history(
         &mut self,
@@ -1057,6 +1065,218 @@ pub(crate) async fn flash_firmware_in(
     Ok(message)
 }
 
+/// One PDF page rasterized to a PNG data URL for the editor's image element.
+#[derive(Debug, Clone, Serialize)]
+pub struct PdfPageImage {
+    /// `data:image/png;base64,...` of the rendered page.
+    pub data_url: String,
+    /// Zero-based index of the rendered page.
+    pub page_index: u32,
+    /// Total pages in the PDF (0 when unknown on the external fallback).
+    pub page_count: u32,
+    /// Raster width in pixels.
+    pub width_px: u32,
+    /// Raster height in pixels.
+    pub height_px: u32,
+}
+
+/// Default raster width for an imported PDF page.
+const PDF_RASTER_WIDTH: u32 = 1400;
+
+/// Parse the dimensions from a PNG IHDR header.
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        Some((w, h))
+    } else {
+        None
+    }
+}
+
+/// Rasterize one page of a PDF file (`page` is zero-based) to a PNG data URL.
+///
+/// On Windows this uses the built-in `Windows.Data.Pdf` renderer; elsewhere it
+/// shells out to `pdftoppm` or `mutool` when one is on `PATH`.
+#[tauri::command]
+async fn rasterize_pdf_page(
+    path: String,
+    page: Option<u32>,
+    width: Option<u32>,
+) -> Result<PdfPageImage, String> {
+    let path = PathBuf::from(path.trim());
+    if !path.is_file() {
+        return Err(format!("PDF file not found: {}", path.display()));
+    }
+    let page_index = page.unwrap_or(0);
+    let target_width = width.unwrap_or(PDF_RASTER_WIDTH).clamp(64, 4000);
+    tauri::async_runtime::spawn_blocking(move || {
+        rasterize_pdf_path(&path, page_index, target_width)
+    })
+    .await
+    .map_err(|err| format!("PDF import task failed: {err}"))?
+}
+
+fn rasterize_pdf_path(path: &Path, page_index: u32, width: u32) -> Result<PdfPageImage, String> {
+    use base64::Engine as _;
+
+    let (png, page_count) = rasterize_pdf_bytes(path, page_index, width)?;
+    let (width_px, height_px) =
+        png_dimensions(&png).ok_or_else(|| "PDF renderer returned invalid PNG data".to_string())?;
+    let data_url = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&png)
+    );
+    Ok(PdfPageImage {
+        data_url,
+        page_index,
+        page_count,
+        width_px,
+        height_px,
+    })
+}
+
+#[cfg(windows)]
+fn rasterize_pdf_bytes(path: &Path, page_index: u32, width: u32) -> Result<(Vec<u8>, u32), String> {
+    use futures::executor::block_on;
+    use std::future::IntoFuture;
+    use windows::core::HSTRING;
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Graphics::Imaging::BitmapEncoder;
+    use windows::Storage::StorageFile;
+    use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
+
+    let win_err =
+        |stage: &str, err: windows::core::Error| format!("Windows.Data.Pdf {stage} failed: {err}");
+    let path_str = path
+        .to_str()
+        .ok_or_else(|| "PDF path is not UTF-8".to_string())?;
+    let file = block_on(
+        StorageFile::GetFileFromPathAsync(&HSTRING::from(path_str))
+            .map_err(|e| win_err("open file", e))?
+            .into_future(),
+    )
+    .map_err(|e| win_err("load file", e))?;
+    let document = block_on(
+        PdfDocument::LoadFromFileAsync(&file)
+            .map_err(|e| win_err("load", e))?
+            .into_future(),
+    )
+    .map_err(|e| win_err("load", e))?;
+    let page_count = document.PageCount().map_err(|e| win_err("page count", e))?;
+    if page_index >= page_count {
+        return Err(format!(
+            "PDF has {page_count} page(s); page {} was requested",
+            page_index + 1
+        ));
+    }
+    let page = document.GetPage(page_index).map_err(|e| win_err("page", e))?;
+    let size = page.Size().map_err(|e| win_err("page size", e))?;
+    if size.Width <= 0.0 || size.Height <= 0.0 {
+        return Err("PDF page has no size".to_string());
+    }
+    let dest_width = width.max(1);
+    let dest_height = ((size.Height / size.Width) * dest_width as f32)
+        .round()
+        .max(1.0) as u32;
+    if dest_height > 16_000 {
+        return Err(format!("PDF page raster is too tall ({dest_height} rows)"));
+    }
+    let options = PdfPageRenderOptions::new().map_err(|e| win_err("options", e))?;
+    options
+        .SetDestinationWidth(dest_width)
+        .map_err(|e| win_err("width", e))?;
+    options
+        .SetDestinationHeight(dest_height)
+        .map_err(|e| win_err("height", e))?;
+    options
+        .SetBitmapEncoderId(
+            BitmapEncoder::PngEncoderId().map_err(|e| win_err("PNG encoder", e))?,
+        )
+        .map_err(|e| win_err("encoder", e))?;
+    let stream = InMemoryRandomAccessStream::new().map_err(|e| win_err("stream", e))?;
+    block_on(
+        page.RenderWithOptionsToStreamAsync(&stream, &options)
+            .map_err(|e| win_err("render", e))?
+            .into_future(),
+    )
+    .map_err(|e| win_err("render", e))?;
+    let total = stream.Size().map_err(|e| win_err("size", e))?;
+    if total == 0 || total > 32 * 1024 * 1024 {
+        return Err(format!(
+            "Windows.Data.Pdf produced an invalid PNG size ({total} bytes)"
+        ));
+    }
+    let input = stream
+        .GetInputStreamAt(0)
+        .map_err(|e| win_err("rewind", e))?;
+    let reader = DataReader::CreateDataReader(&input).map_err(|e| win_err("reader", e))?;
+    let loaded = block_on(
+        reader
+            .LoadAsync(total as u32)
+            .map_err(|e| win_err("read", e))?
+            .into_future(),
+    )
+    .map_err(|e| win_err("read", e))?;
+    let mut bytes = vec![0u8; loaded as usize];
+    reader
+        .ReadBytes(&mut bytes)
+        .map_err(|e| win_err("read bytes", e))?;
+    Ok((bytes, page_count))
+}
+
+#[cfg(not(windows))]
+fn find_program(name: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+#[cfg(not(windows))]
+fn rasterize_pdf_bytes(path: &Path, page_index: u32, width: u32) -> Result<(Vec<u8>, u32), String> {
+    use std::process::Command;
+
+    let dir = std::env::temp_dir().join(format!("niimbot-pdf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let result = (|| {
+        let out = dir.join("page");
+        let page = (page_index + 1).to_string();
+        let status = if let Some(pdftoppm) = find_program("pdftoppm") {
+            Command::new(pdftoppm)
+                .args(["-png", "-r", "150", "-f", &page, "-l", &page, "-singlefile"])
+                .arg(path)
+                .arg(&out)
+                .status()
+        } else if let Some(mutool) = find_program("mutool") {
+            Command::new(mutool)
+                .arg("draw")
+                .arg("-o")
+                .arg(out.with_extension("png"))
+                .arg("-r")
+                .arg("150")
+                .arg(path)
+                .arg(&page)
+                .status()
+        } else {
+            return Err(
+                "PDF import needs Windows.Data.Pdf (Windows) or pdftoppm/mutool on PATH".to_string(),
+            );
+        }
+        .map_err(|e| format!("cannot run PDF rasterizer: {e}"))?;
+        if !status.success() {
+            return Err(format!("PDF rasterizer failed ({status})"));
+        }
+        let png = std::fs::read(out.with_extension("png"))
+            .map_err(|e| format!("cannot read rasterized page: {e}"))?;
+        let _ = width;
+        Ok((png, 0u32))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
 mod mcp;
 
 /// Render the document in its physical (unrotated landscape) canvas
@@ -1246,6 +1466,40 @@ pub(crate) async fn read_printing_history_in(
             used: record.used,
         })
         .collect())
+}
+
+/// Key-function readout from the printer (`0x09` -> `0x0A`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyFunctionInfo {
+    /// Raw response payload as lowercase hex (D11 Pro: `0100`).
+    pub raw: String,
+    /// First payload byte: key id (1 on the D11 Pro).
+    pub key: u8,
+    /// Second payload byte: function value (0 on the D11 Pro).
+    pub function: u8,
+}
+
+/// Read the printer's key-function setting (read-only; no setter exists in 4.28).
+#[tauri::command]
+async fn read_key_function(state: State<'_, PrinterState>) -> Result<KeyFunctionInfo, String> {
+    read_key_function_in(&state).await
+}
+
+/// Core of [`read_key_function`].
+pub(crate) async fn read_key_function_in(state: &PrinterState) -> Result<KeyFunctionInfo, String> {
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    let data = connected
+        .key_function()
+        .await
+        .map_err(|err| format!("key function query failed: {err}"))?;
+    Ok(KeyFunctionInfo {
+        raw: data.iter().map(|byte| format!("{byte:02x}")).collect(),
+        key: data.first().copied().unwrap_or(0),
+        function: data.get(1).copied().unwrap_or(0),
+    })
 }
 
 /// Print several label documents in order, `copies` times each (default 1).
@@ -2924,6 +3178,66 @@ mod tests {
     }
 
     #[test]
+    fn png_dimensions_reads_ihdr() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&123u32.to_be_bytes());
+        png.extend_from_slice(&45u32.to_be_bytes());
+        assert_eq!(png_dimensions(&png), Some((123, 45)));
+        assert_eq!(png_dimensions(b"nope"), None);
+    }
+
+    /// Minimal one-page PDF (200 x 100 pt) with a valid xref table.
+    fn minimal_pdf() -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"%PDF-1.4\n");
+        let o1 = out.len();
+        out.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        let o2 = out.len();
+        out.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        let o3 = out.len();
+        out.extend_from_slice(
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>\nendobj\n",
+        );
+        let xref = out.len();
+        out.extend_from_slice(
+            format!(
+                "xref\n0 4\n0000000000 65535 f \n{o1:010} 00000 n \n{o2:010} 00000 n \n{o3:010} 00000 n \n"
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(
+            format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+        );
+        out
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rasterizes_a_minimal_pdf_page() {
+        let dir = std::env::temp_dir().join(format!("niimbot-pdf-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.pdf");
+        std::fs::write(&path, minimal_pdf()).unwrap();
+        let page = rasterize_pdf_path(&path, 0, 200).unwrap();
+        assert_eq!(page.page_index, 0);
+        assert_eq!(page.page_count, 1);
+        // Windows.Data.Pdf may scale by the system DPI, but the 2:1 aspect
+        // ratio of the 200 x 100 pt page is preserved and the raster is at
+        // least as wide as requested.
+        assert!(page.width_px >= 200, "width {}", page.width_px);
+        assert!(
+            (page.width_px as i64 - 2 * page.height_px as i64).abs() <= 2,
+            "aspect {}x{}",
+            page.width_px,
+            page.height_px
+        );
+        assert!(page.data_url.starts_with("data:image/png;base64,"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn render_label_preview_returns_a_png_data_url() {
         let json = r#"{"version":1,"width_mm":40,"height_mm":12,"dpi":300,"values":{},"elements":[]}"#;
         let url = render_label_preview(json.to_string()).unwrap();
@@ -3620,6 +3934,7 @@ pub fn run() {
             validate_firmware,
             flash_firmware,
             read_table,
+            rasterize_pdf_page,
             scan_printers,
             connect_printer,
             list_serial_ports,
@@ -3628,6 +3943,7 @@ pub fn run() {
             disconnect_printer,
             printer_status,
             read_printing_history,
+            read_key_function,
             printer_heartbeat,
             render_label_preview,
             read_rfid,

@@ -32,6 +32,53 @@ export async function printLabel(json: string, gray = false): Promise<string> {
   return invoke<string>('print_label', { json, gray });
 }
 
+/** One PDF page rasterized by the desktop backend (Rust `PdfPageImage`). */
+export interface PdfPageImage {
+  /** `data:image/png;base64,...`. */
+  data_url: string;
+  /** Zero-based page index that was rendered. */
+  page_index: number;
+  /** Total pages in the PDF (0 when unknown). */
+  page_count: number;
+  width_px: number;
+  height_px: number;
+}
+
+/** Rasterize one page of a local PDF file (`page` is zero-based). */
+export async function rasterizePdfPage(path: string, page?: number): Promise<PdfPageImage> {
+  const raw = await invokeCommand<Record<string, unknown>>('rasterize_pdf_page', {
+    path,
+    ...(typeof page === 'number' ? { page } : {}),
+  });
+  return {
+    data_url: String(raw.data_url ?? ''),
+    page_index: Number(raw.page_index) || 0,
+    page_count: Number(raw.page_count) || 0,
+    width_px: Number(raw.width_px) || 0,
+    height_px: Number(raw.height_px) || 0,
+  };
+}
+
+/** Key-function readout from the printer (Rust `KeyFunctionInfo`). */
+export interface KeyFunctionInfo {
+  /** Raw response payload as lowercase hex (D11 Pro: `0100`). */
+  raw: string;
+  /** First payload byte: key id (1 on the D11 Pro). */
+  key: number;
+  /** Second payload byte: function value (0 on the D11 Pro). */
+  function: number;
+}
+
+/** Read the printer's key-function setting (0x09 -> 0x0A; read-only). */
+export async function readKeyFunction(): Promise<KeyFunctionInfo> {
+  const raw = await invokeCommand<Record<string, unknown>>('read_key_function');
+  return {
+    raw: String(raw.raw ?? ''),
+    key: Number(raw.key) || 0,
+    function: Number(raw.function) || 0,
+  };
+}
+
 /** One paper-roll record from the printer's printing history. */
 export interface PrintingHistoryRecord {
   /** Paper RFID UUID (16 hex digits). */
