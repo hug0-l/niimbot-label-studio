@@ -200,10 +200,15 @@ The printer firmware (not the app) enforces the roll RFID tag. A tag read
 failure or `used > limit` sets error bit 19 of the error word at
 `0x207ec + 0x14` → error code `0x14` (`WriteRfidFail`); `PrintStart`
 (`0x10183b4`), `SetPageSize` (`0x1018144`) and `PrintQuantity` (`0x10180e0`)
-then reply `0xDB In_PrintError <code>` instead of ACK. The tag payload is
-TEA-ECB encrypted (16-byte key in RAM at `0x207a8`) and CRC32-checked
-(`0x1024c3c`), so UID/barcode cloning alone is not enough. Full analysis,
-baseline log and the pending no-tag / reused-tag hardware tests:
+then reply `0xDB In_PrintError <code>` instead of ACK. The auth chain is
+ISO14443A select → `PWD_AUTH(0x12345678)` requiring PACK `0x5555` →
+TEA-ECB payload (16-byte key in RAM `0x207a8`) → two CRC32s (`0x1024c3c`);
+the payload-UUID vs chip-UID `memcmp` (`0x1024f3a`, `0x101f2c2`) is only a
+fast-path (mismatch falls back to `0x1024c3c`), so UID cloning is not a gate.
+The only firmware bypass is `[0x207ec+0xb] = 1` set by the USB-CDC debug
+console `#20001 V04.01,IB27010469` (not reachable over Bluetooth, cleared at
+PrintEnd, bypasses only the error-word check). Full analysis, baseline log
+and the pending no-tag / reused-tag hardware tests:
 `analysis/d11pro_rfid_r5.md`.
 
 ### 1.7 Settings / misc **[live]**

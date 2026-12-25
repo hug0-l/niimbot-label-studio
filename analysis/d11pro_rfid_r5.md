@@ -15,16 +15,20 @@ Firmware image analysed: `local/firmware/D11_Pro_4.28.bin` (payload base
 ## 0. Answer in one paragraph
 
 **The firmware blocks, not the app.** The D11 Pro 4.28 image has an RFID state
-machine that reads the roll tag (NTAG213), TEA-decrypts its data with a 16-byte
-key held in RAM, checks two CRC32 values, and when the tag is missing/unreadable
-(or the tag's used count exceeds its limit) it sets error bit 19 of the printer
-error word (`0x207ec + 0x14`). `PrintStart`, `SetPageSize` and `PrintQuantity`
-all call the error-code lookup `0x101e03c` first; on a non-zero code they reply
-`0xDB In_PrintError <code>` (bit 19 → code **`0x14` WriteRfidFail**) instead of
-the normal ACK and do not start a job. So the lock is **tag presence + TEA/CRC32
-tag authenticity + counter limit**, enforced in firmware. The only firmware-side
-bypass found is a debug flag (`[0x207ec+0xb] = 1`, set by the USB-serial debug
-command `#20001`, cleared at PrintEnd) that makes `0x101e03c` return 0.
+machine that selects the roll tag (NTAG213), sends `PWD_AUTH(0x12345678)`
+(expects PACK `0x5555`), TEA-decrypts the 120-byte payload with a 16-byte key
+held in RAM (`0x207a8`), checks two CRC32 values, and when the tag is
+missing/unreadable (or the tag's used count exceeds its limit) it sets error
+bit 19 of the printer error word (`0x207ec + 0x14`). `PrintStart`, `SetPageSize`
+and `PrintQuantity` all call the error-code lookup `0x101e03c` first; on a
+non-zero code they reply `0xDB In_PrintError <code>` (bit 19 → code **`0x14`
+WriteRfidFail**) instead of the normal ACK and do not start a job. So the lock
+is **tag presence + PWD_AUTH + TEA/CRC32 tag authenticity + counter limit**,
+enforced in firmware; the payload-UUID vs chip-UID comparison is only a
+fast-path, not a gate. The only firmware-side bypass found is a debug flag
+(`[0x207ec+0xb] = 1`, set by the USB-CDC debug console command
+`#20001 V04.01,IB27010469`, cleared at PrintEnd) that makes `0x101e03c`
+return 0; it is not reachable over Bluetooth.
 
 ## 1. Live baseline with the original T14x40 roll (tag present) **[live]**
 
@@ -81,9 +85,21 @@ cache (returns data `00` when `+0x08 == 0`).
 
 ### 2.3 Tag read + authentication (`0x1024c3c`, `r0 = 0` roll / `1` ribbon)
 
-1. Reads the 20-byte header (`0x1015d18`) into the cache.
-2. Reads tag blocks 7/11/15/19/23/27/31 and block 5 (`0x1015df8`) and
-   **TEA-ECB decrypts** 8-byte chunks into the cache with `0x1018c40`
+0. **ISO14443A select + PWD_AUTH** (`0x1015d18` → `0x1015d78`):
+   * `0x1015c74` / `0x1015e52` do the anticollision + SELECT (`0x93/0x95/0x97` +
+     `0x20`/`0x70`) and store the UID blob in `cache[0..len)`: for the 7-byte
+     NTAG213 UID this is `cache[0..7] = 88 UID0 UID1 UID2 UID3 UID4 UID5 UID6`
+     (8 bytes, `out_len = 8`).
+   * After the select loop `0x1015d18` calls `0x1015d78`, which sends
+     **`PWD_AUTH` = `1B 12 34 56 78`** (built from immediates at
+     `0x1015d9e`–`0x1015db2`, not a flash literal) and requires response
+     length 2 with PACK bytes **`55 55`** (`0x1015dde`–`0x1015df0`). Any other
+     answer → `0xF4` → read/verify fails. So the NTAG213 tags are provisioned
+     with **password `0x12345678`, PACK `0x5555`** (matches the wiki's
+     `PACK = 55 55 00 00` default at page 44).
+1. Reads the 16-byte header (`0x1015d18`) into the cache.
+2. Reads tag blocks 7/11/15/19/23/27/31 and block 5 (`0x1015df8`, `READ 0x30`)
+   and **TEA-ECB decrypts** 8-byte chunks into the cache with `0x1018c40`
    (32 rounds, delta `0x9E3779B9`, initial sum `0xC6EF3720`) using the
    **16-byte key at RAM `0x207a8`** (`0x1018ca0` is the matching TEA encrypt).
 3. Verifies two **CRC32** values with `0x101c5d0` (standard reflected CRC32,
@@ -91,6 +107,10 @@ cache (returns data `00` when `+0x08 == 0`).
    * `crc32(cache + 0xc, 4) == *(u32 *)(cache + 0x10)`
    * `crc32(cache + 0x14, 0x6c) == *(u32 *)(cache + 0x80)`
    Mismatch → log (`0x310f`/`0x3010`) and return `0xf7` (fail).
+
+So the full auth chain is: ISO14443A select → `PWD_AUTH(0x12345678)` must
+return PACK `0x5555` → TEA-ECB payload → two CRC32s. `0x1024c3c` itself does
+**not** compare the UID with the payload UUID (see §2.4).
 
 This is exactly the wiki's "Label RFID tags" schema (NTAG213, pages 5–34
 TEA-ECB encrypted; CRC32 of `0x00..0x03` at `0x04`; CRC32 of `0x08..0x73` at
@@ -112,6 +132,40 @@ No other code writes `0x207a8` (the literal is referenced only by the two TEA
 routines), and the second init record (`{src=0x0103420C, dst=0x207C8,
 len=0x28B08, fn=0x101AA62}`) is a **BSS zero-fill** (`0x101AA62` is a
 `memset(dst, 0, len)` loop), so the key is the boot-time constant above.
+
+### 2.3.1 UID vs payload UUID (resolved) **[static]**
+
+The payload starts at `cache + 0xc`; payload offset `0x08` is `cache + 0x14`.
+For the NTAG213 (7-byte UID) the firmware's select (`0x1015d18`) leaves
+`cache[0..7] = 88 UID0 UID1 UID2 UID3 UID4 UID5 UID6` (`out_len = 8`), which is
+exactly the 8-byte "UUID" returned by `RfidInfo` (`88 1d 25 9b a3 1e 10 80`
+for UID `1d 25 9b a3 1e 10 80`) and stored at payload `0x08..0x0f`.
+
+Two functions compare them with `memcmp` (`0x1010204`):
+
+* `0x1024ef4` (read-verify-writeback) at `0x1024f3a`:
+  `memcmp(cache, cache + 0x14, len)` where `len = [sp]` (8 from `0x1015d18`).
+* `0x101f288` (bit6 handler) at `0x101f2c2`: same `memcmp(cache, cache + 0x14, len)`.
+
+Behaviour on **match** vs **mismatch**:
+
+* match → skip the TEA/CRC re-check and go straight to accounting
+  (`0x1027518`) / writeback.
+* mismatch → clear pending `[0x2079e+4] = 0`, call `0x1024c3c` (TEA + CRC32,
+  which does **not** look at the UID), and if that returns 0 the tag is still
+  accepted (`0x101f158` clears bit 19, `0x102758c` updates history) and the
+  flow continues to accounting + writeback. Only when `0x1024c3c` also fails
+  does the retry loop end with tag-present = 0.
+* `0x101f1d8` (the path that sets bit 19) calls `0x1024c3c` directly and never
+  runs the `memcmp`.
+
+**Conclusion:** the UID/payload-UUID match is a consistency fast-path, not an
+authentication gate. The authoritative checks are `PWD_AUTH(0x12345678)` →
+PACK `0x5555`, TEA-ECB with the key in §2.3, and the two CRC32s. A cloned
+NTAG213 with a **different UID** but the same decrypted payload (payload
+`0x08..0x0f` still holding the original `88 + UID` bytes) and valid CRCs would
+be accepted (it would take the mismatch → `0x1024c3c` → accept branch); it
+only needs PWD `0x12345678` / PACK `0x5555` set on the clone.
 
 ### 2.4 Where bit 19 (`WriteRfidFail`) is set and cleared
 
@@ -160,16 +214,46 @@ len=0x28B08, fn=0x101AA62}`) is a **BSS zero-fill** (`0x101AA62` is a
   (`0x1024b2c` reset + `0x101f1d8` forced verify) — a debug-console way to set
   bit19 when no tag is present.
 
-### 2.6 The only firmware bypass found
+### 2.6 The only firmware bypass found: `[0x207ec+0xb]` / `#20001` **[static]**
 
-* `[0x207ec+0xb] = 1` makes `0x101e03c` return 0, so `PrintStart`/`SetPageSize`/
-  `PrintQuantity` skip the error check.
-* Written only at `0x1024484` inside the **USB-serial debug console** command
-  handler `0x10240c0`: command `#20001` → prints `#20001:1` and sets the flag
-  (the `#20001:0` branch does not clear it; `PrintEnd` `0x101427a` clears it).
-  The console is the wiki's "USB serial debug commands" (USB connected, printer
-  off / charge mode); whether the D11 Pro exposes it over its USB-C port is
-  untested.
+**Flag.** `[0x207ec+0xb] = 1` makes `0x101e03c` return 0 (checked at
+`0x101e044`–`0x101e04a`), so `PrintStart`/`SetPageSize`/`PrintQuantity` skip the
+`0xDB In_PrintError` abort. `PrintStart` also reads the flag at `0x101856e`:
+when it is 1 it runs the extra init at `0x1018598` (`[0x207ec+0xc] = 0x9388`,
+`[0x203c0] = 5`, zero `[sp]+0x30` and `[0x204dc+6]`) before replying `0x02`.
+What it does **not** bypass: the remaining `PrintStart` guards at
+`0x1018450`–`0x1018466` (`0x10218a0` → `[0x21d0c]`, `0x101fdf4` →
+`[0x21cec+0x1c]`, `[0x204f1] == 1`) still abort with `0xDB` (data 0).
+
+**Writers/readers (whole image):**
+* set to 1 only at `0x1024484` (USB debug console, below);
+* cleared to 0 at `0x101427a` in `PrintEnd` `0x10141fc` (`0x1014274`: if 1 → 0);
+* read at `0x101e044` (`0x101e03c`) and `0x101856e` (`PrintStart`).
+
+**How `#20001` is reached — USB CDC serial console only:**
+* The console line buffer is `0x47750` (`0x101dc5c`); the byte ring is
+  `0x48160` (head/tail at `0x20690`/`0x20694`, pop `0x101a60c`).
+* The ring is fed by the **USB CDC OUT endpoint 0x01** (`0x1027c4c` sets up
+  EP `0x81`/`0x01`/`0x82` and submits a 64-byte read into `0x48560`; the USB
+  stack strings `YICHIP FS USB` are at `0x1019e88`). So it is the wiki's
+  "USB serial debug commands" (USB connected, printer off / charge mode).
+* The parser `0x10278cc` runs from the main loop (`0x101be58` ← `0x101f020` /
+  `0x101fac0`); for each received line it checks `0x101d410` (starts with `#`)
+  → `0x10240c0`, or `0x101d3b4` (starts with `test `) → `0x102637c`.
+* `0x10240c0` handles `#10001`–`#20101`; the `#20001` branch at `0x102446a`
+  parses the argument with `0x10260b4`, which requires the format
+  **`V%02d.%02d,<serial>`** (it checks `V04.`, two digits, `,`, then the serial
+  string; it also writes the parsed hardware version + device name to
+  `[0x20818+4..]` and persists it). With a valid argument it prints
+  `#20001:1` and sets `[0x207ec+0xb] = 1`; the invalid branch prints
+  `#20001:0` and leaves the flag unchanged. For this D11 Pro the string is
+  **`#20001 V04.01,IB27010469`** (hardware `04 01` from PrinterInfo `0x0c`,
+  serial from `0x0b`).
+* No path from the SPP/BLE frame router `0x1015848` (47-opcode dispatch table,
+  §3.8 of `d11pro_verified.md`) to `0x10278cc` / `0x10240c0` exists: the only
+  caller of `0x10278cc` is the main loop, and the only caller of `0x10240c0` is
+  `0x10278cc`. So `#20001` cannot be triggered over Bluetooth; it needs the
+  USB CDC console.
 * No opcode in the 47-entry protocol dispatch table sets this flag.
 
 ## 3. Live R5 tests — pending owner (physical paper swap)
@@ -198,25 +282,34 @@ response is captured.
    consume the original counter). The wiki's "tag on the outer case, then
    remove it after lid close" trick relies on the cached tag state; test T2b
    will show whether 4.28 still re-verifies periodically (`rfidMode`).
-2. **Clone the tag** (NTAG213): needs
-   * the 16-byte TEA key — **now extracted** from the RAM init image:
+2. **Clone the tag** (NTAG213): all three secrets are now known from the
+   firmware:
+   * `PWD_AUTH` password **`0x12345678`**, expected PACK **`0x5555`**
+     (hard-coded at `0x1015d78`; set on the tag at page 43/44, see §2.3);
+   * the 16-byte TEA key from the RAM init image:
      `k0=0x0000CCA1, k1=0x000072B7, k2=0x00006758, k3=0x000065C9`
-     (bytes `a1 cc 00 00 b7 72 00 00 58 67 00 00 c9 65 00 00`, see §2.3), and
-   * the NTAG213 4-byte `PWD_AUTH` password (page 43; `test unlock chip` /
-     `test get chip lock` debug commands; may be default/per-batch), and
+     (bytes `a1 cc 00 00 b7 72 00 00 58 67 00 00 c9 65 00 00`, §2.3);
    * the two CRC32 values (public algorithm, table in firmware).
-   UID/barcode/serial alone are not enough — the TEA + CRC32 check fails.
-   The payload UUID is `0x88 + UID[0..5]`; whether the firmware cross-checks it
-   against the chip UID is not yet verified.
+   A clone must accept `PWD_AUTH(0x12345678)` (PWD/PACK set on the clone) and
+   carry the TEA-encrypted 120-byte payload (pages 5–34) with valid CRCs. The
+   payload UUID (`88 + UID[0..6]`) does **not** have to match the clone's UID:
+   the `memcmp` at `0x1024f3a`/`0x101f2c2` only short-cuts the TEA/CRC re-check,
+   and a mismatch falls back to `0x1024c3c` which accepts any valid payload
+   (§2.3.1). UID/barcode/serial alone are not enough — PWD_AUTH + TEA + CRC32
+   are the gates.
 3. **Firmware patch** (we already have a working `0xF5`/`0x90`–`0x9E` flash
    path and the 4.28 image): patch `0x101e03c` to `movs r0,#0; bx lr` (all
    print commands ignore the error word), or NOP the bit-19 OR at `0x101f22a`
    and the limit branch at `0x1027558`–`0x102755e`. Recompute the firmware
    container CRC32 (our `pull_firmware.py` already validates it) before flashing.
    Untested; requires owner go-ahead and a label for verification.
-4. **USB-serial debug console `#20001`**: sets the bypass flag without flashing
-   (cleared on PrintEnd). Only useful if the D11 Pro exposes the debug console
-   on USB in charge mode; untested.
+4. **USB-serial debug console `#20001`**: `#20001 V04.01,IB27010469` sets
+   `[0x207ec+0xb] = 1` (bypasses the error-word check only; cleared on
+   PrintEnd; other PrintStart guards still apply). Reachable only through the
+   USB CDC console (charge mode), not over Bluetooth; whether the D11 Pro
+   exposes the console on its USB-C port is untested. The console also has
+   `test rfidMode <1|2|3>` (sets `rfidMode`, §2.5) and `test rfid1`/`test rfid2`
+   (forced verify).
 5. **Client-side bypass is pointless**: the block happens in the printer before
    any print job starts; the official app additionally runs its own RFID /
    `PrintStrategy` checks (see `analysis/cross_platform_plan.md` R5), so a

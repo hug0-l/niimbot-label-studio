@@ -58,13 +58,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 - R5 RFID lock analysis (`analysis/d11pro_rfid_r5.md`): firmware 4.28 enforces
   the roll RFID tag in the printer — tag read failure or `used > limit` sets
   error bit 19 (`0x14 WriteRfidFail`), `PrintStart`/`SetPageSize`/`PrintQuantity`
-  reply `0xDB In_PrintError` instead of ACK, and the tag payload is TEA-ECB
-  encrypted (16-byte key in RAM `0x207a8`) + CRC32 checked (`0x1024c3c`);
-  `#20001` USB-serial debug flag is the only firmware bypass found. Baseline
-  print with the original roll logged (`local/r5_test.py`); no-tag /
-  reused-tag live tests pending owner. TEA key extracted from the RAM init
-  image (`a1 cc 00 00 b7 72 00 00 58 67 00 00 c9 65 00 00`); the second init
-  record is a BSS zero-fill, so `rfidMode` defaults to 0.
+  reply `0xDB In_PrintError` instead of ACK. Auth chain: ISO14443A select →
+  `PWD_AUTH(0x12345678)` requiring PACK `0x5555` → TEA-ECB payload (16-byte
+  key in RAM `0x207a8`) → two CRC32s (`0x1024c3c`). The payload-UUID vs
+  chip-UID `memcmp` (`0x1024f3a`/`0x101f2c2`) is only a fast-path (mismatch
+  falls back to the TEA/CRC check), so UID cloning is not a gate. The
+  `[0x207ec+0xb]` bypass flag is set only by the USB-CDC debug console command
+  `#20001 V04.01,IB27010469` (not reachable over Bluetooth; cleared at
+  PrintEnd; bypasses only the error-word check). Baseline print with the
+  original roll logged (`local/r5_test.py`); no-tag / reused-tag live tests
+  pending owner. TEA key extracted from the RAM init image
+  (`a1 cc 00 00 b7 72 00 00 58 67 00 00 c9 65 00 00`); the second init record
+  is a BSS zero-fill, so `rfidMode` defaults to 0.
 
 ### Fixed
 - `niimbot-cli`: grayscale print (`--gray`) now sets the PrintStart page color
