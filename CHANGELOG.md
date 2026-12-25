@@ -65,6 +65,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   `0x70000` (vector SP; BSS ends `0x492d0`), GATT blob at `0x1033f70`.. with
   the service UUID at `0x1033fd2`; first function-name pass (router, main
   loop, timers, error word, battery, console, RFID driver).
+- D11 (203 dpi) 23.11 vs D11 Pro 4.28 firmware diff
+  (`analysis/d11_23.11_vs_d11pro_4.28.md`, `analysis/tools/d11_dispatch.py`):
+  D11 raw image at `0x01010000` (SP `0x30000`), 39-opcode table at RAM
+  `0x2016C` (u32 opcode layout) vs 47 at `0x20188`; only-D11 `0x26` stub and
+  `0xC7` connect variant, only-Pro `05 07 09 59 5A 8A 8D A6 AF C3`; model code
+  512 (prefix table `0x1024ADE`); PrinterInfo type map (type 8 = model, type 9
+  = `09 07`, type 0x0C = `23.01`); 4-byte `0xB3` PrintStatus; `0xA4` 150/120;
+  heartbeat `0xDF` built from RAM and no `0xDE`/`0xD9`; no `0xAF` capabilities.
+  BLE stack check: `0x102A000`+ is data (names, fonts, SDK strings, init
+  stream), BT code only the `yc_bt_mult.c` glue + USB VCP stack; the "GATT
+  blob" is the compressed RAM-init stream (decompressed at RAM
+  `0x20150`-`0x20187`, service UUID at `0x20167`), BLE stack not in the image.
 - R5 RFID lock analysis (`analysis/d11pro_rfid_r5.md`): firmware 4.28 enforces
   the roll RFID tag in the printer — tag read failure or `used > limit` sets
   error bit 19 (`0x14 WriteRfidFail`), `PrintStart`/`SetPageSize`/`PrintQuantity`

@@ -653,16 +653,21 @@ the unpacker.
 * True function-level names for the app code: a first naming pass for the
   router, main loop, timer, error-word, battery/temperature, console and RFID
   driver layers is in `analysis/d11pro_opcodes_heartbeat.md` §5; the BLE stack
-  (`0x102A000`+) and the protocol handler internals beyond the ones listed are
-  still unnamed.
-* Per-model differences for D11 (203 dpi) and other families.
+  (`0x102A000`+ is data — see `analysis/d11_23.11_vs_d11pro_4.28.md` §3) and
+  the protocol handler internals beyond the ones listed are still unnamed.
+* Per-model differences for D11 (203 dpi) and other families: the D11 23.11 vs
+  D11 Pro 4.28 diff (opcode set 39 vs 47, model code 512, PrinterInfo type
+  map, 4-byte PrintStatus, heartbeat types, no `0xAF`) is in
+  `analysis/d11_23.11_vs_d11pro_4.28.md`; other families still need their own
+  images.
 * Gray `0x8D` printing, calibration `0x8E` and `PrintQuantity 0x15` have not
   been exercised on hardware (with a label for 0x8D/0x15; 0x8E feeds paper).
   The desktop app + CLI gray path now exist (`print_label(..., gray)` →
   `print_gray_job`, page color 3) but the actual gray printout is unvalidated.
-* The GATT blob at `0x01033F70`.. is a compact Yichip record stream (header +
-  service UUID at `0x01033FD2` + repeated `0c 32 … 4b …` records); the record
-  encoding needs the Yichip SDK format to decode fully.
+* The "GATT blob" is the compressed RAM-init stream (`0x1033F8C`, unpacked to
+  RAM `0x20150`-`0x20187`, service UUID at `0x20167`); the BLE stack that
+  walks it is not in the image (ROM/precompiled), so the Yichip record
+  encoding still needs the Yichip SDK format or a live RAM trace.
 * `0x50`/`0x60`/`0x61` (telemetry push), `0x80`/`0x81` and `0x8B`/`0x8C`
   (print-ready check/arm), `0xA4`/`0xB4` (static 220/120 parameter), the
   `0xDD`/`0xD9` heartbeat fields and PrintStatus bytes 4–5 are now named from

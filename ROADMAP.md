@@ -180,6 +180,17 @@ Updated: 2026-12-17
   init records mapped; GATT blob header/UUID located (record encoding still
   needs the Yichip format); first function-name pass. Remaining: BLE stack
   internals, GATT record decode, other printer families, owner hardware items.
+- D11 (203 dpi) 23.11 vs D11 Pro 4.28 diff (`analysis/d11_23.11_vs_d11pro_4.28.md`,
+  `analysis/tools/d11_dispatch.py`): D11 raw image at `0x01010000`, SP `0x30000`,
+  RAM init record at `0x17FF4`, 39-opcode table at RAM `0x2016C` (u32 opcode
+  layout) vs 47 at `0x20188`; only-D11 `0x26` stub + `0xC7` connect variant,
+  only-Pro `05 07 09 59 5A 8A 8D A6 AF C3`; model code 512 from prefix table
+  `0x1024ADE`; PrinterInfo type map (type 8 model, type 9 `09 07`, type 0x0C
+  `23.01`); 4-byte `0xB3` PrintStatus; `0xA4` 150/120; heartbeat `0xDF` from
+  RAM, no `0xDE`/`0xD9`; no `0xAF`. BLE stack finding: `0x102A000`+ is data,
+  BT code only `yc_bt_mult.c` glue + USB VCP stack; "GATT blob" is the
+  compressed RAM-init stream (decompressed at RAM `0x20150`-`0x20187`, UUID at
+  `0x20167`), BLE stack not in image.
 
 ## Cloud policy
 
