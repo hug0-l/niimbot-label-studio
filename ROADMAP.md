@@ -73,6 +73,12 @@ Updated: 2026-12-17
   `gray` flag, and `print_label(..., gray)` renders via `render_gray`, applies
   `print_rotation` + head-width padding, sets PrintStart page color 3 and
   sends `0x8d` rows. Hardware gray printout still to be validated.
+- Barcode symbology coverage: the renderer and the editor dropdown now cover
+  Code 128, GS1-128, Code 39, Code 93, EAN-13, EAN-8, UPC-A (new; encoded as
+  EAN-13 with a leading zero), UPC-E, ITF, ITF-14 and Codabar; the editor
+  preview maps GS1-128/ITF to their bwip-js names. PDF417 is still preview-only.
+- Gallery: template cards for very wide rolls (>= 2.4:1, e.g. 40 x 12 mm) span
+  two grid columns with a taller (96 px) preview box.
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -96,17 +102,15 @@ Updated: 2026-12-17
   (`docs/native-printing.md`). One label was used for the hardware test.
 
 ### 2. Remaining local features
-- PDF import in the editor (rasterize pages/labels to images), more barcode
-  symbologies (GS1-128, ITF, ...), printer key-function settings and printing
-  history.
+- PDF import in the editor (rasterize pages/labels to images), PDF417 barcode
+  encoding, printer key-function settings and printing history UI.
 - Optional horizontal head-offset calibration for the D11 Pro (the 0.9 mm
   margin is currently symmetric).
 - Hardware-validate the 16-level gray printout on the D11 Pro (the desktop
   path and CLI `--gray` exist; the `0x8d` job has not been run on hardware).
 
 ### 3. Minor polish
-- Template card thumbnails for very wide (40 × 12) labels could use a larger
-  preview area in the gallery.
+- (none open)
 
 ## Cloud policy
 

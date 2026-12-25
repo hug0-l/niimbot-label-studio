@@ -379,11 +379,16 @@ export function TemplatesGallery({ open, onClose, onLoad, modelId }: Props) {
                 <div className="template-grid">
                   {builtin.map((item) => {
                     const fits = templateFitsPrinter(item, maxWidthMm);
+                    // Very wide rolls (e.g. 40 x 12 mm) get a two-column card
+                    // with a taller preview so the thumbnail stays readable.
+                    const wide = item.doc
+                      ? item.doc.width_mm / item.doc.height_mm >= 2.4
+                      : false;
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        className="template-card template-card-builtin"
+                        className={`template-card template-card-builtin${wide ? ' template-card-wide' : ''}`}
                         onClick={() => loadBuiltin(item)}
                       >
                         {item.doc ? (

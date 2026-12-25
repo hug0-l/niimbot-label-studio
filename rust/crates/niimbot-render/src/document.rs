@@ -219,6 +219,9 @@ pub enum Symbology {
     /// UPC-E (6 digits, or 7/8 digits with the check digit).
     #[serde(rename = "upce", alias = "upc-e")]
     Upce,
+    /// UPC-A (11 digits, or 12 with the check digit). Encoded as EAN-13 with
+    /// a leading zero, which has the same check digit and module layout.
+    Upca,
     /// Code 39.
     Code39,
     /// Code 93 (the C and K checksums are appended automatically).
@@ -244,6 +247,7 @@ impl Symbology {
             Self::Ean13 => "ean13",
             Self::Ean8 => "ean8",
             Self::Upce => "upce",
+            Self::Upca => "upca",
             Self::Code39 => "code39",
             Self::Code93 => "code93",
             Self::Itf => "itf",

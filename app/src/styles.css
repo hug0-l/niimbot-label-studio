@@ -1562,6 +1562,22 @@ button.printer-chip:hover {
 
 /* template gallery: sources, filters and previews */
 
+/* Wide rolls (40 x 12 mm and similar) span two grid columns and get a taller
+   preview box so the label thumbnail stays legible. */
+.template-card-wide {
+  grid-column: span 2;
+}
+
+.template-card-wide .template-preview {
+  height: 96px;
+}
+
+@media (max-width: 520px) {
+  .template-card-wide {
+    grid-column: auto;
+  }
+}
+
 .template-tabs {
   display: flex;
   gap: 2px;

@@ -327,6 +327,31 @@ fn encode_itf14(index: usize, data: &str) -> Result<Vec<u8>, RenderError> {
         .map_err(|e| invalid(e.to_string()))
 }
 
+/// Encode UPC-A: 11 digits (check computed) or 12 with the check digit.
+///
+/// UPC-A is EAN-13 with a leading `0`; adding it on the left keeps the
+/// 3-1-... weighting from the right, so the check digit and 95 modules match.
+fn encode_upca(index: usize, data: &str) -> Result<Vec<u8>, RenderError> {
+    let invalid = |message: String| {
+        RenderError::element(
+            index,
+            "barcode",
+            format!("cannot encode upca data {data:?}: {message}"),
+        )
+    };
+    if !data.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid("upca requires digits".into()));
+    }
+    match data.len() {
+        11 | 12 => {}
+        n => return Err(invalid(format!("upca requires 11 or 12 digits, got {n}"))),
+    }
+    let ean = format!("0{data}");
+    EAN13::new(&ean)
+        .map(|code| code.encode())
+        .map_err(|e| invalid(e.to_string()))
+}
+
 /// Encode Codabar, framing the data with 'A' when no start/stop is given.
 fn encode_codabar(index: usize, data: &str) -> Result<Vec<u8>, RenderError> {
     let invalid = |message: String| {
@@ -387,6 +412,7 @@ fn encode_1d(index: usize, sym: Symbology, data: &str) -> Result<Vec<u8>, Render
         Symbology::Ean13 => EAN13::new(data).map_err(context)?.encode(),
         Symbology::Ean8 => EAN8::new(data).map_err(context)?.encode(),
         Symbology::Upce => encode_upce(index, data)?,
+        Symbology::Upca => encode_upca(index, data)?,
         Symbology::Code39 => Code39::new(data).map_err(context)?.encode(),
         Symbology::Code93 => Code93::new(data).map_err(context)?.encode(),
         Symbology::Itf => TF::interleaved(data).map_err(context)?.encode(),
@@ -522,6 +548,15 @@ mod tests {
         // Raw AI data with a GS separator encodes to the same pattern.
         let raw = modules(Symbology::Gs1128, "0112345678901231\u{1d}10ABC").unwrap();
         assert_eq!(raw, bits);
+    }
+
+    #[test]
+    fn upca_matches_ean13_with_leading_zero() {
+        let ean = modules(Symbology::Ean13, "0036000291452").unwrap();
+        assert_eq!(modules(Symbology::Upca, "036000291452").unwrap(), ean);
+        assert_eq!(modules(Symbology::Upca, "03600029145").unwrap(), ean);
+        assert!(modules(Symbology::Upca, "03600029145x").is_err());
+        assert!(modules(Symbology::Upca, "12345").is_err());
     }
 
     #[test]

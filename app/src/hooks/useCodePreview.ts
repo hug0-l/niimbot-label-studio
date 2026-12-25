@@ -11,8 +11,11 @@ export interface CodePreview {
   empty: boolean;
 }
 
+// bwip-js bcid names differ from the document symbology ids for these.
 const BWIP_BCID: Record<string, string> = {
   codabar: 'rationalizedCodabar',
+  gs1128: 'gs1-128',
+  itf: 'interleaved2of5',
 };
 
 function bcidFor(sym: string): string {

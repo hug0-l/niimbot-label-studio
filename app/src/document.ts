@@ -23,12 +23,17 @@ import { parseGraphPoints, serialText, tableDimensions } from './lib/elementText
 
 export const MM_PER_INCH = 25.4;
 
+// Must match the `Symbology` enum in niimbot-render (`document.rs`).
 export const BARCODE_SYMBOLOGIES: Array<{ id: string; label: string }> = [
   { id: 'code128', label: 'Code 128' },
+  { id: 'gs1128', label: 'GS1-128' },
   { id: 'code39', label: 'Code 39' },
+  { id: 'code93', label: 'Code 93' },
   { id: 'ean13', label: 'EAN-13' },
   { id: 'ean8', label: 'EAN-8' },
   { id: 'upca', label: 'UPC-A' },
+  { id: 'upce', label: 'UPC-E' },
+  { id: 'itf', label: 'ITF' },
   { id: 'itf14', label: 'ITF-14' },
   { id: 'codabar', label: 'Codabar' },
   { id: 'pdf417', label: 'PDF417' },
