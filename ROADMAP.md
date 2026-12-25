@@ -171,6 +171,16 @@ Updated: 2026-12-17
 ### 3. Minor polish
 - (none open)
 
+- Firmware unknowns (offline, `analysis/d11pro_opcodes_heartbeat.md`):
+  undocumented opcodes `0x50`/`0x60`/`0x61` (telemetry stream), `0x80`/`0x81`
+  and `0x8B`/`0x8C` (print-ready check/arm, status 0/1/2/3/8), `0xA4`/`0xB4`
+  (static 220/120) named from the 4.28 image; heartbeat `0xDD`/`0xD9` fields
+  decoded (battery mV, %, level, cover/paper/tag bits); PrintStatus bytes 4–5
+  = `0x101fbbc` remaining-label-length (not an ADC); stack at `0x70000` and
+  init records mapped; GATT blob header/UUID located (record encoding still
+  needs the Yichip format); first function-name pass. Remaining: BLE stack
+  internals, GATT record decode, other printer families, owner hardware items.
+
 ## Cloud policy
 
 - **Excluded**: telemetry, ads/push, account/login, cloud-dependent workflows,

@@ -117,13 +117,19 @@ support: the D11 Pro advertises it (field `0x20` = 1459) and `PrintColor` bit 2.
   hardware `04 01` (4.01), software `04 1c` (4.28), printhead width `00 90`
   (144), accuracy `03` (300 dpi), alignment `02`, RFID support `01`, write-RFID
   `00`.
-* `0xDD` (type 1, 10-byte): last two bytes `01 04` = lid byte `01`
-  (inverted on this family: 1 = closed) and charge level `04` (100 %), matching
-  PrinterInfo `0x0a = 04`.
-* `0xD9` (type 4): `04 4a` at bytes 2–3 is charge level 4 / temperature
-  `0x4a`, then lid=0 (closed), paper=0 (inserted), paper-RFID=1, ribbon=0,
-  ribbon-RFID=0, then zeros. The first two bytes look like a counter/status
-  (`1f ex`), not documented.
+* `0xDD` (type 1, 10-byte) — full field decode in
+  `analysis/d11pro_opcodes_heartbeat.md` §2: bytes 0–1 = battery voltage in mV
+  (u16 BE `[0x207ec+8]`, e.g. `1f e4` = 8164 mV), bytes 2–3 = battery % (ADC
+  ch2 × 330 >> 12), bytes 4–5 = same %, byte 6 = 50, byte 7 = 50 +
+  `[0x20090+0x1e]/100` (live 2400 → 74), byte 8 = inverted
+  `[0x20090+0x1c]` bit2, byte 9 = battery level 0..4 (`[0x207ec+0xa]`).
+  (Earlier note "last two bytes 01 04 = lid byte and charge level" was wrong:
+  byte 8 is the flag above and byte 9 is the level.)
+* `0xD9` (type 4) — decode: bytes 0–1 = battery mV, byte 2 = battery level,
+  byte 3 = 50 + `[0x20090+0x1e]/100`, byte 4 = cover open (error bit 0),
+  byte 5 = lack paper (error bit 1), byte 6 = roll tag present, bytes 7–10 = 0.
+  Live `1f e9 04 4a 00 00 01 00 00 00 00` = 8169 mV, level 4, 74, closed,
+  paper ok, tag present.
 * `0xDF` (type 2) is a zero-filled 12-byte payload on this firmware, although
   the wiki calls type 2 the PrinterInfo heartbeat. On this device the
   PrinterInfo heartbeat is **type 3 → `0xDE`**.
@@ -578,14 +584,21 @@ Notable handlers read so far:
   and `0x010253C0` (checksum over `0x20920+4` len 0x138, persists the 0x13C
   block to flash `0x010FF000`). It is a **settings reset + persist**, not a
   reboot and not a BLE reset.
-* `0x50` `0x01015924`: responds `0x60` with 8 bytes from RAM `0x3CB12`
-  (u16 at +4, +8, +6, +10) and arms a timer via `0x010204A4(200, 1400, 0)`.
+* `0x50` `0x01015924`: responds `0x60` with 4 u16 BE from RAM `0x3CB12`
+  (`+4`, `+8`, `+6`=battery ADC ch1, `+0xa`=battery ADC ch2), sets
+  `[0x207ec+0x1c]=1` and arms timer `0x10204A4(200, 1400, 0)`; the main loop
+  then pushes `0x60` frames until the timer expires and sends `0x61 [01]`.
+  → telemetry stream start/stop (`analysis/d11pro_opcodes_heartbeat.md` §1.1).
+* `0x80` `0x0101B590` → `0x81` 1 byte: print-ready check (0 ready, 1 cover
+  open, 2 lack paper, 3 job busy, 8 other); on ready sets `[0x2080c]=1`,
+  `[0x207ec+4]=0`, `[0x20104]=0`.
+* `0x8B` `0x01023254` → `0x8C` 1 byte: same check, requires data byte 1, on
+  ready sets `[0x2080c]=1`, `[0x207ec+4]=0`, `[0x20104]=1` (data != 1 → `0x00 01`).
+  See `analysis/d11pro_opcodes_heartbeat.md` §1.2.
+* `0xA4` `0x0101C850`: static 2-byte table only: `00 78` (120) for data byte 2,
+  `00 DC` (220) for data byte 1/other.
 * `0x82` `0x0101B584` → `0x01020B4C`: undocumented PowerOff (plays
   `power_off_song`, loops).
-* `0x80`/`0x8B` handlers (`0x0101B590`, `0x01023254`) return 1-byte state
-  codes (0..3, 8) built from RAM flags and helper `0x010218A0`.
-* `0xA4` `0x0101C850`: responds `0xB4` + 2 bytes: `00DC` for request data
-  1/other, `0078` for data 2.
 
 ### 3.9 Compressed RAM init image and unpacker **[static]**
 
@@ -636,19 +649,21 @@ the unpacker.
 
 ## 5. Remaining unknowns
 
-* Exact meaning of the heartbeat `0xDD`/`0xD9` varying bytes 0–1 (`0x1f88`..
-  `0x1f92`) and the `0xDD` bytes 3/5 (0x64/0x65); the PrintStatus bytes 4–5
-  sensor value (0x1517 idle / 0x133f..0x1516 while printing).
 * Whether the printer persists BLE/classic bonds across power cycles.
-* Exact RAM size / `0x00070000` stack region on the YC3122-L, and the compact
-  GATT-table encoding around `0x01033FBF`.
-* True function-level names for the app code (only strings/assert names, the
-  router `0x01015848`, the dispatch table handlers and a few helper names are
-  identified so far).
+* True function-level names for the app code: a first naming pass for the
+  router, main loop, timer, error-word, battery/temperature, console and RFID
+  driver layers is in `analysis/d11pro_opcodes_heartbeat.md` §5; the BLE stack
+  (`0x102A000`+) and the protocol handler internals beyond the ones listed are
+  still unnamed.
 * Per-model differences for D11 (203 dpi) and other families.
 * Gray `0x8D` printing, calibration `0x8E` and `PrintQuantity 0x15` have not
   been exercised on hardware (with a label for 0x8D/0x15; 0x8E feeds paper).
   The desktop app + CLI gray path now exist (`print_label(..., gray)` →
   `print_gray_job`, page color 3) but the actual gray printout is unvalidated.
-* What `0x50`, `0x80`, `0x8B`, `0xA4`, `0x60`, `0x81`, `0x8C`, `0xB4` mean
-  semantically (handlers located, live replies captured, field names unknown).
+* The GATT blob at `0x01033F70`.. is a compact Yichip record stream (header +
+  service UUID at `0x01033FD2` + repeated `0c 32 … 4b …` records); the record
+  encoding needs the Yichip SDK format to decode fully.
+* `0x50`/`0x60`/`0x61` (telemetry push), `0x80`/`0x81` and `0x8B`/`0x8C`
+  (print-ready check/arm), `0xA4`/`0xB4` (static 220/120 parameter), the
+  `0xDD`/`0xD9` heartbeat fields and PrintStatus bytes 4–5 are now named from
+  the firmware — see `analysis/d11pro_opcodes_heartbeat.md`.

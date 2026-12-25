@@ -55,6 +55,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   4.28 dispatch table has no setter).
 - Template gallery: very wide rolls (>= 2.4:1, e.g. 40 x 12 mm) span two
   columns with a taller (96 px) preview box.
+- Firmware deep-dive (`analysis/d11pro_opcodes_heartbeat.md`): undocumented
+  opcodes named from the 4.28 image — `0x50`/`0x60`/`0x61` telemetry stream
+  (battery ADC ch1/ch2, timer-bounded push), `0x80`/`0x81` and `0x8B`/`0x8C`
+  print-ready check/arm (status 0/1/2/3/8, sets `[0x2080c]`/`[0x20104]`),
+  `0xA4`/`0xB4` static 220/120 table; heartbeat `0xDD`/`0xD9` fields decoded
+  (battery mV `[0x207ec+8]`, %, level, cover/paper/tag bits), PrintStatus
+  bytes 4–5 = remaining-label-length from `0x101fbbc` (not an ADC), stack at
+  `0x70000` (vector SP; BSS ends `0x492d0`), GATT blob at `0x1033f70`.. with
+  the service UUID at `0x1033fd2`; first function-name pass (router, main
+  loop, timers, error word, battery, console, RFID driver).
 - R5 RFID lock analysis (`analysis/d11pro_rfid_r5.md`): firmware 4.28 enforces
   the roll RFID tag in the printer — tag read failure or `used > limit` sets
   error bit 19 (`0x14 WriteRfidFail`), `PrintStart`/`SetPageSize`/`PrintQuantity`
