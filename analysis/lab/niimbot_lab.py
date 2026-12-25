@@ -77,9 +77,11 @@ RESPONSES = {
     CMD_CONNECT: {0xC2},
     CMD_PRINT_START: {0x02},
     CMD_PAGE_START: {0x04},
-    CMD_PRINTER_INFO: set(range(0x41, 0x50)),
-    CMD_RFID_INFO: {0x1B},
-    CMD_RFID_INFO2: {0x1D},
+    # 0x00 is the generic "unsupported / unknown" reply (data 01) - e.g. for
+    # PrinterInfo types the D11 Pro does not implement.
+    CMD_PRINTER_INFO: set(range(0x41, 0x50)) | {0x00},
+    CMD_RFID_INFO: {0x1B, 0x00},
+    CMD_RFID_INFO2: {0x1D, 0x00},
     CMD_PRINTER_USAGE: {0x19},
     CMD_SET_DENSITY: {0x31},
     CMD_SET_SPEED: {0x32},
@@ -635,8 +637,11 @@ class Printer:
         await self.client.disconnect()
 
     def _on_notify(self, _char, data: bytearray) -> None:
+        if not data:
+            # Windows WinRT emits an empty notification after the CCCD write.
+            return
         self._buf += bytes(data)
-        while True:
+        while self._buf:
             try:
                 f, self._buf = parse_one(self._buf)
             except ValueError as e:
@@ -791,10 +796,13 @@ async def cmd_scan(args) -> None:
 
 
 async def with_printer(args, fn) -> None:
-    # Windows needs a bonded device before the CCCD write (start_notify) works;
-    # on Android the system bonds automatically. `pair` is a no-op if bonded.
-    kwargs = {"pair": True} if sys.platform == "win32" else {}
-    async with BleakClient(args.address, timeout=20, **kwargs) as client:
+    # Do NOT pair on Windows. Verified on the D11 Pro (fw 4.28, 2026-12-25): a
+    # Windows-side BLE bond makes every later GATT connection fail on its first
+    # operation ("Unreachable", MTU stays 23). The printer accepts unencrypted
+    # GATT while unpaired; remove an existing bond (Settings -> Bluetooth ->
+    # Remove device, or WinRT DeviceInformationPairing.UnpairAsync) and connect
+    # without pairing.
+    async with BleakClient(args.address, timeout=20) as client:
         p = Printer(client, mtu=args.mtu, verbose=not args.quiet)
         await p.open()
         await fn(p)
@@ -823,6 +831,9 @@ async def cmd_info(args) -> None:
         types = range(0x01, 0x10) if args.type == "all" else [args.type]
         for t in types:
             resp = await p.request(CMD_PRINTER_INFO, bytes([t]))
+            if resp.cmd == 0x00:
+                print(f"0x{t:02x} unsupported        (cmd=0x00 data={hexs(resp.data)})")
+                continue
             _print_info_line(t, resp.data)
 
     await with_printer(args, run)
@@ -838,9 +849,12 @@ async def cmd_rfid(args) -> None:
                 print(f"  {k}: {v}")
         if args.tag in ("ribbon", "both"):
             resp = await p.rfid(ribbon=True)
-            print("ribbon tag (0x1d):")
-            for k, v in parse_rfid(resp.data).items():
-                print(f"  {k}: {v}")
+            if resp.cmd == 0x00:
+                print("ribbon tag (0x1d): unsupported (cmd=0x00 data=%s)" % hexs(resp.data))
+            else:
+                print("ribbon tag (0x1d):")
+                for k, v in parse_rfid(resp.data).items():
+                    print(f"  {k}: {v}")
 
     await with_printer(args, run)
 

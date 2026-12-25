@@ -162,6 +162,15 @@ chunks of 200 bytes.
   power cycle before printing again. BLE remains unusable on this Windows
   host/adapter (MediaTek RZ616) with 4.28; classic SPP + native IPP is the
   working path.
+- **BLE root cause found (2026-12-25, live on the D11 Pro / fw 4.28):** the
+  "drops on first GATT operation" symptom is caused by the **Windows BLE
+  bond**, not the printer. Unpaired: MTU 244, read/notify/Connect/Heartbeat
+  work across 6 consecutive sessions. After `BleakClient(pair=True)` created
+  a bond (`BTHUSB` event 8 at 17:06:14), every new connection kept MTU 23
+  and its first GATT op failed with `Unreachable` (0x800704CD), even after a
+  printer power cycle. `WinRT DeviceInformationPairing.unpair_async()`
+  restored it immediately. Do not pair the D11 Pro on Windows; see
+  `analysis/d11pro_verified.md` §2 and `analysis/lab/niimbot_lab.py`.
 
 ## Deeper static findings (2026-12-17)
 

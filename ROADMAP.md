@@ -116,8 +116,11 @@ Updated: 2026-12-17
 
 ## Later (needs hardware)
 
-- Validate BLE discovery/GATT on the D11 Pro (bonding on Windows is unreliable;
-  classic SPP COM11 is the verified transport).
+- Validate BLE discovery/GATT on the D11 Pro: root cause of the old "first
+  GATT op drops" failure is the Windows BLE bond; unpaired BLE works at MTU
+  244 (see `analysis/d11pro_verified.md` §2). Classic SPP/COM4 remains the
+  verified printing transport; the app BLE connect path should not pair on
+  Windows.
 - Confirm additional printer families (D11 203 dpi, D110, B1/B3S/B21, B16,
   B18, ...) with real print jobs and pick their task variants.
 - Optional: read the physical gap between the printed 144-dot ruler bars and

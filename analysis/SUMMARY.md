@@ -15,6 +15,7 @@ Context: authorized interoperability research on the researcher's own printer
 | macOS/Windows 實作計畫 | [cross_platform_plan.md](cross_platform_plan.md) | — |
 | 專案決策 | [decisions.md](decisions.md) | — |
 | BLE 封包實驗 | [lab/README.md](lab/README.md) | [lab/niimbot_lab.py](lab/niimbot_lab.py) |
+| 實機驗證 + 韌體靜態分析 (2026-12-25) | [d11pro_verified.md](d11pro_verified.md) | `lab/probe_spp.py`, `lab/probe_spp_edge.py` |
 
 ## 1. 通訊協議
 
