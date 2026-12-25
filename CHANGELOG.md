@@ -55,6 +55,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   4.28 dispatch table has no setter).
 - Template gallery: very wide rolls (>= 2.4:1, e.g. 40 x 12 mm) span two
   columns with a taller (96 px) preview box.
+- R5 RFID lock analysis (`analysis/d11pro_rfid_r5.md`): firmware 4.28 enforces
+  the roll RFID tag in the printer — tag read failure or `used > limit` sets
+  error bit 19 (`0x14 WriteRfidFail`), `PrintStart`/`SetPageSize`/`PrintQuantity`
+  reply `0xDB In_PrintError` instead of ACK, and the tag payload is TEA-ECB
+  encrypted (16-byte key in RAM `0x207a8`) + CRC32 checked (`0x1024c3c`);
+  `#20001` USB-serial debug flag is the only firmware bypass found. Baseline
+  print with the original roll logged (`local/r5_test.py`); no-tag /
+  reused-tag live tests pending owner.
 
 ### Fixed
 - `niimbot-cli`: grayscale print (`--gray`) now sets the PrintStart page color

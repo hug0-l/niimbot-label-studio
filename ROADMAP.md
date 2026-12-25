@@ -116,6 +116,14 @@ Updated: 2026-12-17
   history `0x52` (3 records, used counter tracked) and key-function `0x09`
   readouts verified, column ruler printed for head-offset measurement; see
   `analysis/d11pro_hw_20261225.md`.
+- R5 RFID lock analysis (D11 Pro 4.28): firmware (not the app) enforces the
+  roll tag — tag read failure or `used > limit` sets error bit 19 → code `0x14`
+  (`WriteRfidFail`), and `PrintStart`/`SetPageSize`/`PrintQuantity` reply
+  `0xDB` instead of ACK; tag payload is TEA-ECB encrypted (key in RAM `0x207a8`)
+  + CRC32-checked; baseline print with the original T14x40 tag logged; the
+  only firmware bypass is the USB-serial debug `#20001` flag
+  (`[0x207ec+0xb]`). Live no-tag / reused-tag tests pending owner
+  (`analysis/d11pro_rfid_r5.md`).
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -149,6 +157,13 @@ Updated: 2026-12-17
   (page color 3, label consumed, PrintStatus complete; log in
   `analysis/d11pro_hw_20261225.md` §2); owner visual confirmation of the 16
   bands is pending.
+- R5 RFID lock live tests (owner, physical): static analysis shows firmware
+  (not the app) blocks printing without a valid tag (TEA + CRC32, error
+  `0x14 WriteRfidFail`); baseline with the original roll done
+  (`analysis/d11pro_rfid_r5.md` §1). Pending: T1 no-RFID / third-party paper,
+  T2 original tag beside third-party paper, T2b wiki "tag then remove" trick,
+  T3 restore — run `python local/r5_test.py <tag>` per step. Optional
+  follow-ups: locate the TEA key init, test the USB-serial `#20001` bypass.
 
 ### 3. Minor polish
 - (none open)

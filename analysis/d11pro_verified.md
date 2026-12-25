@@ -194,6 +194,18 @@ slots `5n + j` (j = 0..4) and stops when `5n + j - 5 == count`; that is why
 page 1 returned 36 bytes (3 records) and a later page 2 returned 5 zeroed
 slots (60 bytes). The end marker value equals the record count (3 here).
 
+### 1.6.2 RFID lock enforcement **[static + baseline live]**
+
+The printer firmware (not the app) enforces the roll RFID tag. A tag read
+failure or `used > limit` sets error bit 19 of the error word at
+`0x207ec + 0x14` → error code `0x14` (`WriteRfidFail`); `PrintStart`
+(`0x10183b4`), `SetPageSize` (`0x1018144`) and `PrintQuantity` (`0x10180e0`)
+then reply `0xDB In_PrintError <code>` instead of ACK. The tag payload is
+TEA-ECB encrypted (16-byte key in RAM at `0x207a8`) and CRC32-checked
+(`0x1024c3c`), so UID/barcode cloning alone is not enough. Full analysis,
+baseline log and the pending no-tag / reused-tag hardware tests:
+`analysis/d11pro_rfid_r5.md`.
+
 ### 1.7 Settings / misc **[live]**
 
 * `0x21 03` → `0x31 01` (density accepted; readback `03`)
