@@ -182,11 +182,27 @@ UUID `88 1d 25 9b a3 1e 10 80`; barcode `08152233`; serial
 * `0x5C` HalfCut, `0x0F` TubeTypeWidth (re-tested with the corrected 3-byte
   payload `02 01 01`), `0x0D` PrintQuality, `0xA2` Wi-Fi config → `0x00 01`
   (unsupported)
-* `0x5A 01` PrintTestPage → `0x6A 01 03` (result byte `03`): **no page was
-  printed** and PrintStatus stayed idle for 16 s afterwards (test page either
-  needs a surrounding job or returns "not allowed" on a non-empty queue; not
-  resolved).
+* `0x5A 01` PrintTestPage → `0x6A` len 1, data byte garbage (`03` first, `02`
+  later). Handler `0x0101DF22` only builds the reply and never touches the
+  data byte (uninitialised stack) and never starts a job — **it is a stub on
+  this firmware** (no page printed, PrintStatus stayed idle 16 s).
+* `0x59 01` GetPaperInfo → `0x69 04 00 24 00 24`. Handler `0x0101DF44` **hard-codes**
+  those four bytes (`00 24 00 24`) — it does not read paper sensors (§3.8).
 * `0x58 03 02 01 01` / `0x02` confirm both sounds are on.
+
+### 1.7.1 Undocumented opcodes found in the firmware dispatch table **[live + static]**
+
+Firmware 4.28 has a 47-entry handler table; five request opcodes in it are not
+in the community wiki. Sent over SPP (read-only ones), with handler reads:
+
+| Request | Live response | Static handler |
+|---|---|---|
+| `0x50 01` | `0x60` 8 B `00 00 00 00 05 02 04 ea` | `0x01015924`: builds 8-byte status from RAM struct `0x3CB12`; calls timer helper |
+| `0x80 01` | `0x81` 1 B `00` | `0x0101B590`: state query (codes 0/1/2/3/8 from RAM flags + helper `0x10218A0`) |
+| `0x82` | **(not sent — power-off)** | `0x0101B584` → `0x1020B4C`: clears I/O, plays `power_off_song`, loops until power off — **undocumented PowerOff** |
+| `0x8B 01` | `0x8C` 1 B `03` | `0x01023254`: same state-query shape as 0x80/0x81 |
+| `0xA4 01` / `0xA4 02` / `0xA4 00` | `0xB4` `00 dc` / `00 78` / `00 dc` | `0x0101C850`: 2-byte value 220 (`0xDC`) for byte 1/other, 120 (`0x78`) for byte 2 |
+
 
 ### 1.8 Frame-level behaviour on the SPP transport **[live]**
 
@@ -460,6 +476,91 @@ confirmed to be present in the 4.28 image.
 * Raw ASCII runs ≥ 4 characters: 1,908 (includes code noise); the SDK
   assert strings and the debug/status strings above are the meaningful ones.
 
+### 3.8 Command dispatch: 47 supported opcodes **[static]**
+
+Boot code `0x0101C8E0` builds a 256-byte `opcode → index` array at RAM
+`0x000203D0` from a handler table (pointer at RAM `0x000203C8` = `0x00020188`,
+count at `0x000203CC` = `0x2F` = 47). Each 12-byte entry is
+`{u16 opcode, u16 pad, u32 handler|1, u32 0}`. `0x0101570C` dispatches a
+received frame through that index.
+
+Supported request opcodes on D11 Pro 4.28 (handler VAs):
+
+```
+01 PrintStart            010183B4   50 ?->0x60 (undoc)      01015924
+03 PageStart             010146F4   52 PrintingHistory      01013A44
+05 PrinterLog            0101C914   54 RfidSuccessTimes     01016250
+07 PrinterConfig2        010250E8   58 SoundSettings        0101CB04
+09 GetKeyFunction        0101F050   59 GetPaperInfo (stub)  0101DF44
+0B AntiFake              0101DE08   5A PrintTestPage(stub)  0101DF22
+13 SetPageSize           01018144   80 ?->0x81 (undoc)      0101B590
+15 PrintQuantity         010180E0   82 PowerOff (undoc)     0101B584
+1A RfidInfo              0101525C   83 PrintBitmapRowIndexed 01012D10
+20 PrintClear            010150C0   84 PrintEmptyRow        010132D4
+21 SetDensity            01018024   85 PrintBitmapRow      01014764
+23 SetLabelType          01018310   86 PrinterCheckLine    010142B0
+27 SetAutoShutdownTime   01017FA8   8A PrintBitmapRowDoubleColor 010149C0
+28 PrinterReset          01017FE8   8B ?->0x8C (undoc)      01023254
+40 PrinterInfo           01014380   8D PrintBitmapRowGray  01015340
+91 FirmwareCrc           01011ACC   8E LabelPositioningCalibration 01017DC8
+92 FirmwareCommit        01011AA8   9B FirmwareChunk        01011B00
+9C FirmwareNoMoreChunks  01011EB8   A3 PrintStatus         0101C6A0
+A4 ?->0xB4 (undoc)       0101C850   A5 PrinterStatusData   0101C888
+A6 Pause                 0101CA00   AF GetPrinterCapabilities 01023338
+C1 Connect               0101405C   C3 PrinterFree         0101C67A
+DA CancelPrint           01012AD4   DC Heartbeat           010150E4
+E3 PageEnd               01014084   F3 PrintEnd            010141FC
+F5 StartFirmwareUpgrade  01013DF0
+```
+
+Documented commands **absent** from the table (hence the `0x00 01` reply):
+`0x0D` PrintQuality, `0x0F` Tube, `0x17` TemplateHistory, `0x19` PrinterUsage,
+`0x1C` RfidInfo2, `0x22` SetPrintSpeed, `0x26` SetLanguage, `0x2C` SetPrintMode,
+`0x2D` SetLabelMaterial, `0x2E` SetVolume, `0x2F` SetAntiSetter, `0x5C` HalfCut,
+`0x70`, `0x87` CompressCommand, `0xA1`/`0xA2` Wi-Fi, `0xA7` CompressImage.
+So **compression (0x87/0xA7) is not implemented on the D11 Pro**, consistent
+with its capability fields.
+
+`analysis/tools/fw_dispatch.py` reproduces the table from the firmware file.
+
+Notable handlers read so far:
+
+* `0x59` `0x0101DF44`: literal stub response `0x69 04 00 24 00 24`.
+* `0x5A` `0x0101DF22`: stub response `0x6A 01 <stale stack byte>` (data byte
+  never written → 03 then 02 across runs).
+* `0x28` `0x01017FE8`: answers `0x38 01`; calls `0x01024B08` (writes a
+  settings/state block at RAM `0x20920` with fixed values 3/3/1/3/1/1/1/2)
+  and `0x010253C0` (checksum over `0x20920+4` len 0x138, persists the 0x13C
+  block to flash `0x010FF000`). It is a **settings reset + persist**, not a
+  reboot and not a BLE reset.
+* `0x50` `0x01015924`: responds `0x60` with 8 bytes from RAM `0x3CB12`
+  (u16 at +4, +8, +6, +10) and arms a timer via `0x010204A4(200, 1400, 0)`.
+* `0x82` `0x0101B584` → `0x01020B4C`: undocumented PowerOff (plays
+  `power_off_song`, loops).
+* `0x80`/`0x8B` handlers (`0x0101B590`, `0x01023254`) return 1-byte state
+  codes (0..3, 8) built from RAM flags and helper `0x010218A0`.
+* `0xA4` `0x0101C850`: responds `0xB4` + 2 bytes: `00DC` for request data
+  1/other, `0078` for data 2.
+
+### 3.9 Compressed RAM init image and unpacker **[static]**
+
+At VA `0x01033F6C` there is an IAR-style init record
+`{src=0x01033F8C, dst=0x00020004, len=0x7C4, fn=0x01011356}`; a second record
+`{0x0103420C, 0x207C8, 0x28B08, 0x0101AA62}` follows the image end (not
+resolved further). `0x01011356` is an LZ-style unpacker:
+
+* flags byte: bits 2..0 = literal count (`0` → next byte), bit 3 = match mode,
+  bits 7..4 = run count (`0` → next byte); copies `n_lit-1` literal bytes;
+* bit 3 clear: emit `n_run` zero bytes;
+* bit 3 set: next byte is a back distance, emit `n_run + 2` bytes from earlier
+  output.
+
+Unpacking yields 1988 bytes at RAM `0x00020004`–`0x000207C7` and consumes the
+compressed stream exactly to the end of the image (`0x0103420C`). It contains
+the handler table pointer/count and the 47×12 table at `0x00020188` (§3.8),
+plus other initialized RAM data. `analysis/tools/fw_dispatch.py` implements
+the unpacker.
+
 ---
 
 ## 4. Discrepancies with the community wiki (found on the real device / image)
@@ -477,15 +578,19 @@ confirmed to be present in the 4.28 image.
    and does not reset its BLE stack.
 5. **BluetoothAddress `0x0d`** is returned in normal order, not reversed as
    the wiki says.
-6. **GetPaperInfo `0x59`** on this unit returns only 4 bytes (`00 24 00 24`),
-   not the 18-byte layout.
+6. **GetPaperInfo `0x59`** returns a hard-coded 4-byte stub (`00 24 00 24`,
+   handler `0x0101DF44`), not the 18-byte layout.
+7. **PrintTestPage `0x5A`** is a stub: `0x6A` len 1 with an uninitialised stack
+   byte (03, then 02), starts nothing.
+8. **Undocumented opcodes in 4.28:** `0x50→0x60`, `0x80→0x81`, `0x82` PowerOff,
+   `0x8B→0x8C`, `0xA4→0xB4`.
+9. **Compression `0x87`/`0xA7` etc.** are absent from the firmware handler
+   table (47 opcodes, §3.8), not just "untested".
 
 ---
 
 ## 5. Remaining unknowns
 
-* Meaning of the 4-byte GetPaperInfo reply (gap px / total px = 36 / 36?).
-* `0x5A` PrintTestPage returns `0x6A 03` but prints nothing on its own.
 * Exact meaning of the heartbeat `0xDD`/`0xD9` varying bytes 0–1 (`0x1f88`..
   `0x1f92`) and the `0xDD` bytes 3/5 (0x64/0x65); the PrintStatus bytes 4–5
   sensor value (0x1517 idle / 0x133f..0x1516 while printing).
@@ -493,8 +598,11 @@ confirmed to be present in the 4.28 image.
 * Full structure of the `0x62` printing-history records.
 * Exact RAM size / `0x00070000` stack region on the YC3122-L, and the compact
   GATT-table encoding around `0x01033FBF`.
-* True function-level names for the app code (only strings/assert names and
-  the router at `0x01015848` are identified so far).
+* True function-level names for the app code (only strings/assert names, the
+  router `0x01015848`, the dispatch table handlers and a few helper names are
+  identified so far).
 * Per-model differences for D11 (203 dpi) and other families.
-* `0x87`/`0xA7` compression, gray `0x8D` printing, calibration `0x8E` and
-  PrintQuantity `0x15`/PrintEnd not exercised on this unit.
+* Gray `0x8D` printing, calibration `0x8E` and `PrintQuantity 0x15` have not
+  been exercised on hardware (with a label for 0x8D/0x15; 0x8E feeds paper).
+* What `0x50`, `0x80`, `0x8B`, `0xA4`, `0x60`, `0x81`, `0x8C`, `0xB4` mean
+  semantically (handlers located, live replies captured, field names unknown).
