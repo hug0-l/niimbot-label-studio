@@ -109,6 +109,13 @@ Updated: 2026-12-17
   vs narrow-roll (90/270: landscape canvas, 90 degree rotation);
   `applyModelDefaults`, `paperPresets`/`presetFitsModel`, `rollCanvasSize` and
   `isRollCanvas` follow it with tests for B21/B3.
+- Hardware verification session on the D11 Pro (2026-12-25, COM4 SPP):
+  16-level gray `0x8D` job executed (page color 3, label consumed, PrintStatus
+  complete; CLI gray page-color fix), 9-byte PrintStart / 13-byte SetPageSize /
+  PrintStatus completion rule re-verified with full status trace, printing
+  history `0x52` (3 records, used counter tracked) and key-function `0x09`
+  readouts verified, column ruler printed for head-offset measurement; see
+  `analysis/d11pro_hw_20261225.md`.
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -135,10 +142,13 @@ Updated: 2026-12-17
   (`docs/native-printing.md`). One label was used for the hardware test.
 
 ### 2. Remaining local features
-- Optional horizontal head-offset calibration for the D11 Pro (the 0.9 mm
-  margin is currently symmetric) - needs a printed ruler measurement on hardware.
-- Hardware-validate the 16-level gray printout on the D11 Pro (the desktop
-  path and CLI `--gray` exist; the `0x8d` job has not been run on hardware).
+- Horizontal head-offset calibration for the D11 Pro: column ruler printed
+  2026-12-25 (`analysis/d11pro_hw_20261225.md` §4); waiting for the owner's
+  measured left/right margins before deciding on a non-symmetric offset.
+- 16-level gray printout: the `0x8d` job was executed on the D11 Pro 2026-12-25
+  (page color 3, label consumed, PrintStatus complete; log in
+  `analysis/d11pro_hw_20261225.md` §2); owner visual confirmation of the 16
+  bands is pending.
 
 ### 3. Minor polish
 - (none open)

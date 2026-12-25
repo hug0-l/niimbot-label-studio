@@ -42,6 +42,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   `applyModelDefaults`, `paperPresets`/`presetFitsModel`, `rollCanvasSize`
   (wide-head pair = width across head, height length, clamped to the printable
   width) and `isRollCanvas`, with tests for B21/B3.
+- Hardware verification session on the D11 Pro (2026-12-25): gray `0x8D` job
+  executed, 9/13-byte print variants and the PrintStatus completion rule
+  re-verified, `0x52` history and `0x09` key-function readouts, column ruler
+  printed for head-offset calibration (`analysis/d11pro_hw_20261225.md`).
 - Printing history UI: the Print tab reads the printer's `0x52` history on
   demand (`0x62` 12-byte records: RFID UUID + capacity/used; `0x63` end).
 - PDF import: an image element can be filled from a PDF page via
@@ -53,6 +57,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   columns with a taller (96 px) preview box.
 
 ### Fixed
+- `niimbot-cli`: grayscale print (`--gray`) now sets the PrintStart page color
+  to 3, so the printer actually selects the 16-level grayscale path.
 - `niimbot_lab`: no BLE pairing on Windows (a Windows bond breaks later GATT
   connections with `Unreachable`); handle the `0x00` unsupported reply; ignore
   the empty notification after the CCCD write.

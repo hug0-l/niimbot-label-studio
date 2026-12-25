@@ -409,8 +409,11 @@ pub async fn print_gray_rendered<T: Transport>(
             .context("setting density")?;
     }
     let width = u16::try_from(gray.width_px).context("label is wider than 65535 dots")?;
+    // 16-level grayscale is selected by the PrintStart page color (3).
+    let mut gray_options = options.print_options();
+    gray_options.page_color = 3;
     session
-        .print_gray_job(&gray.levels, width, &options.print_options())
+        .print_gray_job(&gray.levels, width, &gray_options)
         .await
         .context("grayscale print job")
 }
