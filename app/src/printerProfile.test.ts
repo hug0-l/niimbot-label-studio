@@ -6,6 +6,7 @@ import type { LabelDocument } from './types';
 import {
   DEFAULT_MODEL_ID,
   applyModelDefaults,
+  axisProfile,
   effectiveMaxWidthMm,
   modelDisplayName,
   printableWidthMm,
@@ -148,6 +149,24 @@ describe('printer profile', () => {
     expect(portrait.print_rotation).toBe(90);
     // A document without a usable size falls back to the 40 mm default.
     expect(applyModelDefaults(doc({ width_mm: 0, height_mm: 0 }), d11Pro).width_mm).toBe(40);
+  });
+
+  it('uses a wide-head axis convention for printDirection 0 models', () => {
+    const b21 = DEVICE_BY_ID['27']; // B21, printDirection 0, widthSet end 48
+    expect(axisProfile(b21)).toEqual({ printDirection: 0, wideHead: true, defaultRotation: 0 });
+    expect(axisProfile(d11Pro)).toEqual({ printDirection: 90, wideHead: false, defaultRotation: 90 });
+
+    // Wide-head: printable width on x (48 mm), length kept on y, rotation 0.
+    const wide = applyModelDefaults(doc({ width_mm: 30, height_mm: 150, dpi: 203 }), b21);
+    expect(wide.width_mm).toBe(48);
+    expect(wide.height_mm).toBe(150);
+    expect(wide.dpi).toBe(203);
+    expect(wide.print_rotation).toBe(0);
+
+    // The 48 x 150 canvas fits the 384-dot (48 mm) head at rotation 0.
+    expect(
+      validateDocument(doc({ width_mm: 48, height_mm: 150, print_rotation: 0, dpi: 203 }), b21),
+    ).toEqual([]);
   });
 
   it('checks the print head across the rotated width', () => {

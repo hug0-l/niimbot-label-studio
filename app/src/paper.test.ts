@@ -23,10 +23,12 @@ describe('paper helpers', () => {
     expect(paperPresets(d11Pro)).toEqual(
       PAPER_PRESET_HEIGHTS_MM.map((length_mm) => ({ width_mm: length_mm, height_mm: 12 })),
     );
-    // Width follows widthSet end, not the printhead width.
-    expect(paperPresets(b3).map((preset) => preset.height_mm)).toEqual(
-      PAPER_PRESET_HEIGHTS_MM.map(() => 75),
+    // Wide-head B3 (printDirection 0): printable width on x, length on y.
+    expect(paperPresets(b3)).toEqual(
+      PAPER_PRESET_HEIGHTS_MM.map((length_mm) => ({ width_mm: 75, height_mm: length_mm })),
     );
+    expect(presetFitsModel(b3, { width_mm: 75, height_mm: 200 })).toBe(true);
+    expect(presetFitsModel(b3, { width_mm: 75, height_mm: 250 })).toBe(false);
   });
 
   it('matches preset sizes with a small tolerance', () => {

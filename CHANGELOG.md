@@ -35,6 +35,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   tail); the mock printer gained PrintClear, PrintQuantity, busy PageEnd /
   PrintEnd responses and page-index notifications; session tests cover all
   seven profiles.
+- Profile-driven axis mapping (`axisProfile(spec)`): wide-head models
+  (`printDirection` 0/180, e.g. B21, B3S, B1) put the printable width across
+  the head on x and the label length on y with no print rotation, narrow-roll
+  models keep the landscape canvas + 90 degree turn; applied to
+  `applyModelDefaults`, `paperPresets`/`presetFitsModel`, `rollCanvasSize`
+  (wide-head pair = width across head, height length, clamped to the printable
+  width) and `isRollCanvas`, with tests for B21/B3.
 - Printing history UI: the Print tab reads the printer's `0x52` history on
   demand (`0x62` 12-byte records: RFID UUID + capacity/used; `0x63` end).
 - PDF import: an image element can be filled from a PDF page via

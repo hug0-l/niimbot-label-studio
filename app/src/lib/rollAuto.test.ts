@@ -29,12 +29,19 @@ describe('roll auto-apply helpers', () => {
     // A 25 mm paper roll on a 24 mm printable width (D101) clips to 24 mm.
     const d101 = DEVICE_BY_ID['44'];
     expect(rollCanvasSize(30, 25, d101).height_mm).toBe(24);
-    // Wide-head B21 labels keep their 30 mm width.
+    // Wide-head B21 (printDirection 0): the pair is (across head, length).
+    // A 50 mm roll clamps to the 48 mm printable width; the length is on y.
     expect(rollCanvasSize(50, 30, b21)).toEqual({
-      width_mm: 50,
+      width_mm: 48,
       height_mm: 30,
-      paper_width_mm: 30,
+      paper_width_mm: 50,
     });
+    expect(rollCanvasSize(40, 30, b21)).toEqual({
+      width_mm: 40,
+      height_mm: 30,
+      paper_width_mm: 40,
+    });
+    expect(rollCanvasSize(60, 40, b21).width_mm).toBe(48);
   });
 
   it('never returns a degenerate size for invalid catalog values', () => {
@@ -68,7 +75,10 @@ describe('roll auto-apply helpers', () => {
     // Default starter document and portrait layouts are not roll canvases.
     expect(isRollCanvas({ width_mm: 30, height_mm: 20 }, d11Pro)).toBe(false);
     expect(isRollCanvas({ width_mm: 12, height_mm: 40 }, d11Pro)).toBe(false);
-    // B21 uses its 50 mm printable width.
-    expect(isRollCanvas({ width_mm: 50, height_mm: 30 }, b21)).toBe(true);
+    // Wide-head B21: x is the strip across the head (<= 48 mm printable).
+    expect(isRollCanvas({ width_mm: 48, height_mm: 30 }, b21)).toBe(true);
+    expect(isRollCanvas({ width_mm: 40, height_mm: 30 }, b21)).toBe(true);
+    // 50 mm across the head does not fit the 48 mm printable width.
+    expect(isRollCanvas({ width_mm: 50, height_mm: 30 }, b21)).toBe(false);
   });
 });

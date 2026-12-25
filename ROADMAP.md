@@ -104,6 +104,11 @@ Updated: 2026-12-17
   PrintStatus / PageIndexE0 / PageEndResponse / PrintEndPoll, heartbeat tail);
   mock + session tests cover every profile (D11_V1, D110, B21_V1, B21_L2B,
   H1S, B1, D110M_V4).
+- Profile-driven axis mapping: `axisProfile(spec)` derives wide-head
+  (`printDirection` 0/180: x across the head, y = label length, no rotation)
+  vs narrow-roll (90/270: landscape canvas, 90 degree rotation);
+  `applyModelDefaults`, `paperPresets`/`presetFitsModel`, `rollCanvasSize` and
+  `isRollCanvas` follow it with tests for B21/B3.
 ## Queued
 
 ### 1. Other-printer interoperability
@@ -116,9 +121,11 @@ Updated: 2026-12-17
   PrintQuantity, progress mode, heartbeat tail) with mock tests for every
   profile; hardware tests on each printer family are still pending. The
   default `print_job` remains the D110M_V4 (D11 Pro) sequence.
-- Wide-head / `printDirection = 0` models (B21, B3S, B1, ...) still use the
-  narrow-roll landscape convention for presets, orientation and RFID roll
-  sizing; verify axis mapping and printable-width clamping on hardware.
+- Wide-head / `printDirection = 0` models (B21, B3S, B1, ...) now use the
+  wide-head axis convention in presets, orientation and RFID roll sizing
+  (`axisProfile`, `paperPresets`, `applyModelDefaults`, `rollCanvasSize`,
+  `isRollCanvas`); hardware verification of the axis mapping and
+  printable-width clamping on a real wide-head printer is still pending.
 - `niimbot-ippd` now has a serial backend (`--serial-port COM4` on this
   machine, default `serial` feature), built-in `Windows.Data.Pdf` PDF
   rasterization (no Poppler/MuPDF needed), `--label-height` media default

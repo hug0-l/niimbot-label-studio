@@ -2,6 +2,7 @@ import { CONSUMABLE_NAMES, DEVICE_BY_ID, DEVICES } from './deviceCatalog';
 import type { DeviceSpec } from './deviceCatalog';
 import { quarterTurn, round2 } from './document';
 import { normalizeRotation } from './rotation';
+import type { Rotation } from './rotation';
 import type { LabelDocument } from './types';
 
 /**
@@ -59,6 +60,31 @@ export function printableWidthMm(spec: DeviceSpec): number {
 /** Widest settable label width: the printable width of the model. */
 export function effectiveMaxWidthMm(spec: DeviceSpec): number {
   return printableWidthMm(spec);
+}
+
+/** Axis convention of a printer model (from the catalog `printDirection`). */
+export interface AxisProfile {
+  /** Normalised catalog print direction (0/90/180/270). */
+  printDirection: Rotation;
+  /**
+   * True for wide-head models (`printDirection` 0/180, e.g. B21, B3S, B1):
+   * the canvas x axis runs across the print head and y along the label, with
+   * no print rotation. Narrow-roll models (90/270, e.g. D11 Pro) use the
+   * landscape canvas (length on x, printable strip on y) and a 90 degree turn.
+   */
+  wideHead: boolean;
+  /** Default print rotation for a new label on this model. */
+  defaultRotation: Rotation;
+}
+
+/** Derive the axis convention of a model from its catalog print direction. */
+export function axisProfile(spec: DeviceSpec): AxisProfile {
+  const printDirection = normalizeRotation(spec.printDirection ?? 90);
+  return {
+    printDirection,
+    wideHead: printDirection % 180 === 0,
+    defaultRotation: printDirection,
+  };
 }
 
 /** Settable width range in mm. */
@@ -175,20 +201,36 @@ export function validateDocument(doc: LabelDocument, spec: DeviceSpec): Warning[
 }
 
 /**
- * Apply the model's resolution and put the document in the physical label
- * orientation: the length runs along x and the printable width along y, with
- * a 90-degree print rotation so the raster still fits the print head.
+ * Apply the model's resolution and put the document in the model's physical
+ * label orientation (see [`axisProfile`]):
+ *
+ * * narrow-roll models (printDirection 90/270): length on x, printable strip
+ *   on y, 90 degree print rotation;
+ * * wide-head models (printDirection 0/180): printable width across the head
+ *   on x, length on y, no print rotation.
  *
  * The current length (the longer side) is kept; a document without a usable
  * size falls back to 40 mm.
  */
 export function applyModelDefaults(doc: LabelDocument, spec: DeviceSpec): LabelDocument {
+  const axis = axisProfile(spec);
+  const printable = round2(printableWidthMm(spec));
   const length = Math.max(doc.width_mm, doc.height_mm);
+  const lengthMm = round2(Number.isFinite(length) && length > 0 ? length : 40);
+  if (axis.wideHead) {
+    return {
+      ...doc,
+      dpi: spec.dpi,
+      width_mm: printable,
+      height_mm: lengthMm,
+      print_rotation: axis.defaultRotation,
+    };
+  }
   return {
     ...doc,
     dpi: spec.dpi,
-    width_mm: round2(Number.isFinite(length) && length > 0 ? length : 40),
-    height_mm: round2(printableWidthMm(spec)),
-    print_rotation: normalizeRotation(spec.printDirection ?? 90),
+    width_mm: lengthMm,
+    height_mm: printable,
+    print_rotation: axis.defaultRotation,
   };
 }

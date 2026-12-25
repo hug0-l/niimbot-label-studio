@@ -1,5 +1,5 @@
 import type { DeviceSpec } from './deviceCatalog';
-import { effectiveMaxWidthMm } from './printerProfile';
+import { axisProfile, effectiveMaxWidthMm } from './printerProfile';
 
 /**
  * Paper (label stock) helpers: the paper form setting, the protocol
@@ -79,17 +79,20 @@ export interface PaperPreset {
 }
 
 /**
- * Presets for a model in the physical label orientation: the canvas is
- * landscape (length on x, printable width on y), so the user designs in the
- * same orientation they hold the printed label. Each preset is the widest
- * settable roll (widthSet end) at each common label length.
+ * Presets for a model in its physical label orientation (see `axisProfile`).
+ * Narrow-roll models use a landscape canvas (length on x, printable width on
+ * y); wide-head models put the printable width across the head on x and the
+ * length on y. Each preset is the widest settable roll (widthSet end) at each
+ * common label length.
  */
 export function paperPresets(spec: DeviceSpec): PaperPreset[] {
   const acrossMm = effectiveMaxWidthMm(spec);
-  return PAPER_PRESET_HEIGHTS_MM.map((lengthMm) => ({
-    width_mm: lengthMm,
-    height_mm: acrossMm,
-  }));
+  const wideHead = axisProfile(spec).wideHead;
+  return PAPER_PRESET_HEIGHTS_MM.map((lengthMm) =>
+    wideHead
+      ? { width_mm: acrossMm, height_mm: lengthMm }
+      : { width_mm: lengthMm, height_mm: acrossMm },
+  );
 }
 
 export function matchesPreset(
@@ -102,7 +105,8 @@ export function matchesPreset(
   );
 }
 
-/** Whether the model can print a preset's length. */
+/** Whether the model can print a preset's length (x on narrow-roll, y on wide-head). */
 export function presetFitsModel(spec: DeviceSpec, preset: PaperPreset): boolean {
-  return preset.width_mm <= spec.maxPrintHeightMm;
+  const length = axisProfile(spec).wideHead ? preset.height_mm : preset.width_mm;
+  return length <= spec.maxPrintHeightMm;
 }
