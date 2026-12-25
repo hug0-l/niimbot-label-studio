@@ -166,6 +166,34 @@ UUID `88 1d 25 9b a3 1e 10 80`; barcode `08152233`; serial
 `PC0IB17312001558`; capacity `0x00ba` = **186**; used `0x0033` = **51**
 (135 left); consumable type `01`.
 
+### 1.6.1 PrintingHistory `0x52` → `0x62`/`0x63` record layout **[static + live]**
+
+Handler `0x01013A44`. Request data byte `n` selects a page (0..4 accepted;
+`5*n > 0x14` → end reply). Each `0x62` record is **12 bytes**:
+
+```
++0..7   paper RFID UUID (8 bytes, same as RfidInfo's UUID)
++8..9   u16 BE capacity  (same units as RfidInfo capacity; 186 = 0x00BA)
++10..11 u16 BE used      (same units as RfidInfo used;     51 = 0x0033)
+```
+
+End reply: `0x63`, len 1, data = `min(record_count, 0x14)` (live: `03`).
+
+The live 36-byte `0x62` response is exactly three of these records:
+
+| UUID | capacity | used |
+|---|---|---|
+| `88 1d 20 e8 b7 1e 10 80` | `0x009c` = 156 | `0x0000` = 0 |
+| `88 1d 43 22 4b 20 10 80` | `0x2ede` = 11998 | `0x0f86` = 3974 |
+| `88 1d 25 9b a3 1e 10 80` | `0x00ba` = 186 | `0x0033` = 51 ← current roll |
+
+Firmware details: count at RAM `0x20948`, record array at RAM `0x2094C`
+(12 bytes each), inside the same 0x13C settings block at `0x20920` that is
+persisted to flash `0x010FF000` (see §3.8 `PrinterReset`). Page byte `n` reads
+slots `5n + j` (j = 0..4) and stops when `5n + j - 5 == count`; that is why
+page 1 returned 36 bytes (3 records) and a later page 2 returned 5 zeroed
+slots (60 bytes). The end marker value equals the record count (3 here).
+
 ### 1.7 Settings / misc **[live]**
 
 * `0x21 03` → `0x31 01` (density accepted; readback `03`)
@@ -595,7 +623,6 @@ the unpacker.
   `0x1f92`) and the `0xDD` bytes 3/5 (0x64/0x65); the PrintStatus bytes 4–5
   sensor value (0x1517 idle / 0x133f..0x1516 while printing).
 * Whether the printer persists BLE/classic bonds across power cycles.
-* Full structure of the `0x62` printing-history records.
 * Exact RAM size / `0x00070000` stack region on the YC3122-L, and the compact
   GATT-table encoding around `0x01033FBF`.
 * True function-level names for the app code (only strings/assert names, the
