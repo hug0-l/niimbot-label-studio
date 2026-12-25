@@ -192,6 +192,18 @@ Updated: 2026-12-17
   compressed RAM-init stream (decompressed at RAM `0x20150`-`0x20187`, UUID at
   `0x20167`), BLE stack not in image.
 
+- Protocol handler second-pass naming done
+  (`analysis/d11pro_opcodes_heartbeat.md` §6, `analysis/tools/fw_callgraph.py`):
+  all 47 D11 Pro 4.28 handlers mapped to reply code + semantics, shared helpers
+  named (event_log_push, print_cache_alloc/free, set_print_cache_profile,
+  row_commit, nibble_checksum, value_to_state_code, rtc_set/read_datetime,
+  is_leap_year, battery_percent_compute, calibration_start/reset,
+  send_print_error, switch_jump, get_dev_info, paper_list_index_delta,
+  udivmod). Remaining unnamed: deeper internals of the sound player, OTA chunk
+  buffering, row pixel packing and the `0x47700` capability struct source; BLE
+  stack not in image; other printer families need images. Owner hardware items
+  parked.
+
 ## Cloud policy
 
 - **Excluded**: telemetry, ads/push, account/login, cloud-dependent workflows,

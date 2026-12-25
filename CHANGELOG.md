@@ -65,6 +65,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   `0x70000` (vector SP; BSS ends `0x492d0`), GATT blob at `0x1033f70`.. with
   the service UUID at `0x1033fd2`; first function-name pass (router, main
   loop, timers, error word, battery, console, RFID driver).
+- Protocol handler second-pass naming (D11 Pro 4.28,
+  `analysis/d11pro_opcodes_heartbeat.md` §6, tool
+  `analysis/tools/fw_callgraph.py`): all 47 dispatch-table handlers mapped to
+  reply code, semantics and key RAM fields (PrinterLog, PrinterConfig2/RTC,
+  GetKeyFunction, AntiFake page, PrintClear/Density/LabelType/AutoShutdown,
+  PrinterReset, PrinterInfo, telemetry 0x50, history, RfidSuccessTimes,
+  SoundSettings, stubs, 0x80/0x8B ready checks, PowerOff, row handlers,
+  PrinterCheckLine, double-color/gray rows, calibration, OTA 91/92/9B/9C,
+  PrintStatus, 0xA4/A5/A6/AF, Connect/PrinterFree, CancelPrint 0xD0,
+  Heartbeat, PageEnd/PrintEnd, StartFirmwareUpgrade) and shared helpers named
+  (`event_log_push`, `print_cache_alloc/free`, `set_print_cache_profile`,
+  `row_commit`, `nibble_checksum`, `value_to_state_code`, `rtc_set_datetime`,
+  `rtc_read_datetime`, `is_leap_year`, `battery_percent_compute`,
+  `calibration_start/reset`, `send_print_error`, `switch_jump`, `get_dev_info`,
+  `paper_list_index_delta`, `udivmod`); §6.3 lists the still-unnamed deeper
+  internals (sound player, OTA buffering, row pixel packing, `0x47700` caps
+  source).
 - D11 (203 dpi) 23.11 vs D11 Pro 4.28 firmware diff
   (`analysis/d11_23.11_vs_d11pro_4.28.md`, `analysis/tools/d11_dispatch.py`):
   D11 raw image at `0x01010000` (SP `0x30000`), 39-opcode table at RAM
