@@ -66,6 +66,22 @@ the template/row-setup path at `0x10178a4` (0 = 1-bit `0x85` rows, 1 = the
 (pre-check + arm) that the 47-opcode table exposes next to the classic
 `PrintStart 0x01`.
 
+**LIVE WARNING (2026-12-25, `d11pro_hw_20261225.md` §7):** `0x80 01` is **not
+a passive query**. On the real D11 Pro it returned `0x81 00`, set
+`[0x2080c]=1`, and the main-loop state machine `0x1025490` called `0x1016FE8`
+(session start) — the printer then fed/printed a label. `0x8B 01` right after
+returned `0x8C 03` (busy). `CancelPrint 0xDA`, `PrintEnd 0xF3` and
+`PrinterFree 0xC3` did **not** clear job state `[0x21d0c]` (the only zeroing
+paths are boot `0x10221A4 → 0x1020D48` and power-off `0x1020B4C → 0x102321C`);
+a power cycle returned the printer to idle (`0xA3` state 0, `0x80` → `00`).
+Do not send `0x80`/`0x8B` unless starting a job.
+
+Also live: `0x54` (RfidSuccessTimes) is stable while idle and increments by 1
+for every `0x1A` RfidInfo call (each call triggers one RFID read) — it is not
+a print counter. Live `0x50 01` returned `0x60 00 00 00 00 05 12 04 e6`
+(+4=0, +8=0, +6=ADC ch1 `0x512`, +0xa=ADC ch2 `0x4e6`); no repeated `0x60`
+pushes were captured in the 3–6 s after the reply.
+
 ### 1.3 `0xA4` → `0xB4` — static 2-byte parameter
 
 Handler `0x0101C850` (no RAM reads, no side effects): request data byte `2` →
@@ -289,18 +305,18 @@ response command byte the handler builds (0xDB = `In_PrintError`).
 | `40` | `01014380` | `40+type` | PrinterInfo: `get_dev_info()`, `switch_jump` on type, `strncmp` prefix matching, `sprintf`, `memcpy`, `udivmod`; types 1..0x0F (see §1.2 of `d11pro_verified.md`) |
 | `50` | `01015924` | `60` | telemetry stream start (§1.1) |
 | `52` | `01013A44` | `62`/`63` | PrintingHistory: page `n`, 12-byte records at `0x2094C` (count `0x20948`) |
-| `54` | `01016250` | `64` | RfidSuccessTimes: u16 BE `[0x20920+0x22]`, `[0x20920+0x24]` |
-| `58` | `0101CB04` | `68` | SoundSettings: data 1 → BT sound `[0x20A40+8]`, data 2 → power sound `[0x20A40+9]` (values 0/1) |
+| `54` | `01016250` | `64` | RfidSuccessTimes: u16 BE `[0x20920+0x22]`, `[0x20920+0x24]`; live: +1 per `0x1A` RfidInfo read, stable idle |
+| `58` | `0101CB04` | `68` | SoundSettings: data 1 → BT sound `[0x20A40+8]`, data 2 → power sound `[0x20A40+9]` (values 0/1); live probe 2026-12-25 returned `0x00 01` for `03 01 01 01` variants — request layout not matched live (open) |
 | `59` | `0101DF44` | `69` | GetPaperInfo stub (`00 24 00 24`) |
 | `5A` | `0101DF22` | `6A` | PrintTestPage stub (uninitialised stack byte) |
-| `80` | `0101B590` | `81` | print-ready check/arm (§1.2) |
+| `80` | `0101B590` | `81` | print session **arm** (§1.2; live: sets `[0x2080c]=1`, starts a session → feeds labels; not a query) |
 | `82` | `0101B584` | — | PowerOff: `0x1020B4C` (plays `power_off_song`, loops) |
 | `83` | `01012D10` | — | PrintBitmapRowIndexed: `0x1016034` error path, `0x101DE80` nibble checksum, `0x1023C9C` row_commit, `0x10142B0` check-line, `0x101FB5C`, `0x10230C4` job_state_update |
 | `84` | `010132D4` | — | PrintEmptyRow: same row pipeline without payload |
 | `85` | `01014764` | — | PrintBitmapRow: same pipeline + `0x101DE80` checksum |
 | `86` | `010142B0` | `D3` | PrinterCheckLine: error check (0/7 OK), replies `0xD3` 3 bytes (line/page), else `0xDB` |
 | `8A` | `010149C0` | — | PrintBitmapRowDoubleColor: two row buffers at `[sp+0x3C]`/`[sp+0x40]`, `[0x207EC+0xC]=0x9388` |
-| `8B` | `01023254` | `8C` | print-ready check + arm, data byte 1 (§1.2) |
+| `8B` | `01023254` | `8C` | print session arm, data byte 1 (§1.2; live `0x8C 03` when already armed) |
 | `8D` | `01015340` | — | PrintBitmapRowGray: gray row pipeline (`0x1016034`, `0x101DE80`, `0x1023C9C`, `0x10142B0`, `0x101FB5C`, `0x10230C4`) |
 | `8E` | `01017DC8` | `8F` | LabelPositioningCalibration: guards + data 1; `calibration_start`, `arm_timer`, `battery_percent_compute` |
 | `91` | `01011ACC` | — | FirmwareCrc: stores CRC/size from `[+6]`/`[+8..9]` into `[0x47740+4]`, sets `[0x47740+8]=1` (OTA state) |

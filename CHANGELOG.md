@@ -79,9 +79,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   `row_commit`, `nibble_checksum`, `value_to_state_code`, `rtc_set_datetime`,
   `rtc_read_datetime`, `is_leap_year`, `battery_percent_compute`,
   `calibration_start/reset`, `send_print_error`, `switch_jump`, `get_dev_info`,
-  `paper_list_index_delta`, `udivmod`); §6.3 lists the still-unnamed deeper
-  internals (sound player, OTA buffering, row pixel packing, `0x47700` caps
-  source).
+  `paper_list_index_delta`, `udivmod`). Live-verified over COM4 the same day
+  (0x40 type map, 0x05 PrinterLog, 0x07 RTC get, 0x09, 0x0B AntiFake pages,
+  0x54, 0xA4, 0xA5, 0xAF, 0x86, 0xC3, 0x50 → 0x60) and found that `0x80`/`0x8B`
+  are print-session arm commands (not queries): sending `0x80 01` started a
+  session and fed a label; CancelPrint/PrintEnd did not clear job state
+  `[0x21d0c]`; a power cycle restored idle (used 57 → 58, one label). §6.3
+  lists the still-unnamed deeper internals (sound player, OTA buffering, row
+  pixel packing, `0x47700` caps source).
 - D11 (203 dpi) 23.11 vs D11 Pro 4.28 firmware diff
   (`analysis/d11_23.11_vs_d11pro_4.28.md`, `analysis/tools/d11_dispatch.py`):
   D11 raw image at `0x01010000` (SP `0x30000`), 39-opcode table at RAM

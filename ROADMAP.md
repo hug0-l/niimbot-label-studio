@@ -199,10 +199,15 @@ Updated: 2026-12-17
   row_commit, nibble_checksum, value_to_state_code, rtc_set/read_datetime,
   is_leap_year, battery_percent_compute, calibration_start/reset,
   send_print_error, switch_jump, get_dev_info, paper_list_index_delta,
-  udivmod). Remaining unnamed: deeper internals of the sound player, OTA chunk
-  buffering, row pixel packing and the `0x47700` capability struct source; BLE
-  stack not in image; other printer families need images. Owner hardware items
-  parked.
+  udivmod). Live-verified on COM4: 0x40 type map, 0x05 PrinterLog, 0x07 RTC,
+  0x09, 0x0B AntiFake pages, 0x54, 0xA4, 0xA5, 0xAF, 0x86, 0xC3, 0x50→0x60.
+  Incident: 0x80 is a session-arm command (not a query) — one label fed,
+  CancelPrint/PrintEnd did not clear job state [0x21d0c], power cycle restored
+  idle (used 57→58); documented in `d11pro_hw_20261225.md` §7. Remaining
+  unnamed: deeper internals of the sound player, OTA chunk buffering, row
+  pixel packing and the `0x47700` capability struct source; 0x58 request
+  layout not matched live; BLE stack not in image; other printer families need
+  images. Owner hardware items parked.
 
 ## Cloud policy
 
