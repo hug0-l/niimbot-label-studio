@@ -71,6 +71,16 @@ pub enum Command {
     Times(TimesArgs),
     /// Read or change the sound settings (`0x58` -> `0x68`; D11 Pro 4.28).
     Sound(SoundArgs),
+    /// Pause the current print job (`0xA6 [01]` -> `0xB6`).
+    Pause(SimpleArgs),
+    /// Resume a paused print job (`0xA6 [02]` -> `0xB6`).
+    Resume(SimpleArgs),
+    /// Cancel the current print job (`0xDA` -> `0xD0`).
+    Cancel(SimpleArgs),
+    /// Set the auto-shutdown time (`0x27 [1..4]` -> `0x37`).
+    AutoShutdown(AutoShutdownArgs),
+    /// Reset printer settings (`0x28` -> `0x38`; no reboot on 4.28).
+    PrinterReset(SimpleArgs),
 }
 
 /// Where a command sends its data.
@@ -224,6 +234,22 @@ pub struct SoundArgs {
     /// Turn the sound off.
     #[arg(long)]
     pub off: bool,
+}
+
+/// `niimbot pause` / `resume` / `cancel` / `printer-reset` arguments.
+#[derive(Debug, Args)]
+pub struct SimpleArgs {
+    #[command(flatten)]
+    pub target: TargetArgs,
+}
+
+/// `niimbot autoshutdown` arguments.
+#[derive(Debug, Args)]
+pub struct AutoShutdownArgs {
+    /// Auto-shutdown time, 1..4 (D11 Pro 4.28).
+    pub value: u8,
+    #[command(flatten)]
+    pub target: TargetArgs,
 }
 
 /// `niimbot image` arguments.
@@ -1160,6 +1186,11 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Rfid(args) => rfid_command(args).await,
         Command::Times(args) => times_command(args).await,
         Command::Sound(args) => sound_command(args).await,
+        Command::Pause(args) => pause_command(args, false).await,
+        Command::Resume(args) => pause_command(args, true).await,
+        Command::Cancel(args) => cancel_command(args).await,
+        Command::AutoShutdown(args) => autoshutdown_command(args).await,
+        Command::PrinterReset(args) => printer_reset_command(args).await,
     }
 }
 
@@ -1278,6 +1309,71 @@ async fn sound_command(args: SoundArgs) -> Result<()> {
         set
     )
     .await)
+}
+
+async fn pause_resume_report<T: Transport>(
+    session: &mut PrinterSession<T>,
+    resume: bool,
+) -> Result<()> {
+    if resume {
+        session.resume().await?;
+        println!("resume accepted (0xB6)");
+    } else {
+        session.pause().await?;
+        println!("pause accepted (0xB6)");
+    }
+    Ok(())
+}
+
+async fn pause_command(args: SimpleArgs, resume: bool) -> Result<()> {
+    with_target_session!(&args.target, |session| pause_resume_report(
+        &mut session,
+        resume
+    )
+    .await)
+}
+
+async fn cancel_report<T: Transport>(session: &mut PrinterSession<T>) -> Result<()> {
+    if session.cancel_print().await? {
+        println!("cancel accepted (0xD0 01)");
+    } else {
+        println!("cancel not accepted: printer busy (0xD0 00)");
+    }
+    Ok(())
+}
+
+async fn cancel_command(args: SimpleArgs) -> Result<()> {
+    with_target_session!(&args.target, |session| cancel_report(&mut session).await)
+}
+
+async fn autoshutdown_report<T: Transport>(
+    session: &mut PrinterSession<T>,
+    value: u8,
+) -> Result<()> {
+    session.set_auto_shutdown_time(value).await?;
+    match session.printer_info(0x07).await {
+        Ok(frame) => println!("auto-shutdown time set to {value} (readback {:02x?})", frame.data),
+        Err(_) => println!("auto-shutdown time set to {value}"),
+    }
+    Ok(())
+}
+
+async fn autoshutdown_command(args: AutoShutdownArgs) -> Result<()> {
+    with_target_session!(&args.target, |session| autoshutdown_report(
+        &mut session,
+        args.value
+    )
+    .await)
+}
+
+async fn printer_reset_report<T: Transport>(session: &mut PrinterSession<T>) -> Result<()> {
+    session.printer_reset().await?;
+    println!("printer settings reset (0x38; the printer does not reboot)");
+    Ok(())
+}
+
+async fn printer_reset_command(args: SimpleArgs) -> Result<()> {
+    with_target_session!(&args.target, |session| printer_reset_report(&mut session).await)
 }
 
 async fn status_command(args: StatusArgs) -> Result<()> {

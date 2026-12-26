@@ -6,6 +6,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- D11 Pro CLI/session job-control + settings commands: `niimbot pause` /
+  `resume` (`0xA6 [01]/[02]` → `0xB6 [01]`; busy → `0xDB [05]`), `niimbot
+  cancel` (`0xDA` → `0xD0 [01]` idle / `[00]` busy), `niimbot auto-shutdown
+  <1..4>` (`0x27` → `0x37 [01]/[00]`, readback PrinterInfo `0x07`),
+  `niimbot printer-reset` (`0x28` → `0x38 [01]`, no reboot);
+  `PrinterSession::{pause, resume, cancel_print, set_auto_shutdown_time,
+  printer_reset}`, `opcodes::{SET_AUTO_SHUTDOWN_TIME, PRINTER_RESET, PAUSE,
+  PRINT_ERROR}` (+ `_RESP`), mock handlers (`0x27`/`0x28`/`0xA6`/`0xDA` +
+  PrinterInfo `0x07`), session + CLI tests; the `0xA6` reply code corrected to
+  `0xB6` in `analysis/d11pro_opcodes_heartbeat.md` (was guessed `0xA7`).
 - D11 Pro CLI/session info commands (firmware-verified opcodes):
   `niimbot rfid` (`0x1A`→`0x1B` RfidInfo: uuid/barcode/serial/capacity/used/
   type, lock warning when `used > limit`), `niimbot times` (`0x54`→`0x64`

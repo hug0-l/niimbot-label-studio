@@ -632,3 +632,41 @@ async fn rfid_info_times_and_sound_settings_roundtrip() {
     session.set_sound_setting(2, false).await.unwrap();
     assert!(!session.sound_setting(2).await.unwrap());
 }
+
+#[tokio::test]
+async fn pause_resume_cancel_autoshutdown_and_reset_roundtrip() {
+    let transport = MockTransport::new(MockPrinter::new());
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    assert_eq!(session.connect().await.unwrap(), ConnectResult::ConnectedV3);
+
+    // 0x27 -> 0x37 [01] for 1..4, [00] rejected otherwise.
+    session.set_auto_shutdown_time(2).await.unwrap();
+    assert_eq!(session.transport().printer().auto_shutdown_time, 2);
+    assert!(matches!(
+        session.set_auto_shutdown_time(9).await,
+        Err(SessionError::PrinterRejected {
+            cmd: opcodes::SET_AUTO_SHUTDOWN_TIME,
+            code: 0
+        })
+    ));
+    // Readback via PrinterInfo 0x07 -> 0x47.
+    let frame = session.printer_info(0x07).await.unwrap();
+    assert_eq!(frame.data, vec![2]);
+
+    // 0xA6 pause / resume -> 0xB6 [01].
+    session.pause().await.unwrap();
+    assert!(session.transport().printer().paused);
+    session.resume().await.unwrap();
+    assert!(!session.transport().printer().paused);
+
+    // 0xDA CancelPrint: idle -> 0xD0 [01] (true); job in progress -> [00] (false).
+    assert!(session.cancel_print().await.unwrap());
+    session.request(opcodes::PRINT_START, &[0x01]).await.unwrap();
+    assert!(!session.cancel_print().await.unwrap());
+    session.request(opcodes::PRINT_END, &[0x01]).await.unwrap();
+    assert!(session.cancel_print().await.unwrap());
+
+    // 0x28 PrinterReset -> 0x38 [01]; the mock restores the default 3.
+    session.printer_reset().await.unwrap();
+    assert_eq!(session.transport().printer().auto_shutdown_time, 3);
+}

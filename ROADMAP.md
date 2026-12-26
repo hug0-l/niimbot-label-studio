@@ -151,6 +151,16 @@ Updated: 2026-12-17
   `PrinterSession::{rfid_info, rfid_success_times, sound_setting,
   set_sound_setting}`, mock support (`0x58`/`0x54`/`0x1A`), session + payload
   tests (39-byte live RfidInfo sample).
+- D11 Pro CLI/session job-control + settings commands (2026-12-26):
+  `niimbot pause` / `resume` (`0xA6 [01]/[02]` → `0xB6 [01]`; busy →
+  `0xDB [05]`), `niimbot cancel` (`0xDA` → `0xD0 [01]` idle / `[00]` busy),
+  `niimbot auto-shutdown <1..4>` (`0x27` → `0x37 [01]/[00]`, readback
+  PrinterInfo `0x07` → `0x47`), `niimbot printer-reset` (`0x28` → `0x38 [01]`,
+  no reboot); `PrinterSession::{pause, resume, cancel_print,
+  set_auto_shutdown_time, printer_reset}`, `opcodes::{SET_AUTO_SHUTDOWN_TIME,
+  PRINTER_RESET, PAUSE, PRINT_ERROR}` (+ `_RESP`), mock handlers, session +
+  CLI tests; the `0xA6` reply code corrected to `0xB6` in the opcode table
+  (was guessed `0xA7`).
 ## Queued
 
 ### 1. Other-printer interoperability

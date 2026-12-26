@@ -368,3 +368,22 @@ async fn batch_target_prints_through_the_cli_path() {
         .await
         .expect("batch to mock");
 }
+
+#[tokio::test]
+async fn mock_info_and_control_commands_run() {
+    let cases: Vec<Vec<&str>> = vec![
+        vec!["niimbot", "rfid", "--mock"],
+        vec!["niimbot", "times", "--mock"],
+        vec!["niimbot", "sound", "--mock"],
+        vec!["niimbot", "sound", "--mock", "--name", "bt", "--off"],
+        vec!["niimbot", "pause", "--mock"],
+        vec!["niimbot", "resume", "--mock"],
+        vec!["niimbot", "cancel", "--mock"],
+        vec!["niimbot", "auto-shutdown", "2", "--mock"],
+        vec!["niimbot", "printer-reset", "--mock"],
+    ];
+    for args in cases {
+        let cli = Cli::try_parse_from(&args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+        run(cli).await.unwrap_or_else(|e| panic!("{args:?}: {e}"));
+    }
+}

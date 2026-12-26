@@ -300,8 +300,8 @@ response command byte the handler builds (0xDB = `In_PrintError`).
 | `20` | `010150C0` | `30` | PrintClear: static ack `0x30 [01]` |
 | `21` | `01018024` | `31` | SetDensity: guards `get_job_state()==0`, `timer_active()==0`, `[0x47484+0x24]` vs `+0x20`; range 1..5; stores density |
 | `23` | `01018310` | `33` | SetLabelType: same guards; accepts 1/2; stores label type |
-| `27` | `01017FA8` | `37` | SetAutoShutdownTime: range 1..4 → `[0x20920+7]` |
-| `28` | `01017FE8` | `38` | PrinterReset: `0x1024B08` settings defaults + `0x10253C0` checksum/persist (flash `0x10FF000`) |
+| `27` | `01017FA8` | `37` | SetAutoShutdownTime: data[0] 1..4 → `[0x20920+7]`, reply `0x37 [01]`; out-of-range → `0x37 [00]` (readback PrinterInfo `0x07` → `0x47` [value]) |
+| `28` | `01017FE8` | `38` | PrinterReset: `0x1024B08` settings defaults + `0x10253C0` checksum/persist (flash `0x10FF000`); reply `0x38 [01]`, no reboot |
 | `40` | `01014380` | `40+type` | PrinterInfo: `get_dev_info()`, `switch_jump` on type, `strncmp` prefix matching, `sprintf`, `memcpy`, `udivmod`; types 1..0x0F (see §1.2 of `d11pro_verified.md`) |
 | `50` | `01015924` | `60` | telemetry stream start (§1.1) |
 | `52` | `01013A44` | `62`/`63` | PrintingHistory: page `n`, 12-byte records at `0x2094C` (count `0x20948`) |
@@ -326,7 +326,7 @@ response command byte the handler builds (0xDB = `In_PrintError`).
 | `A3` | `0101C6A0` | `B3` | PrintStatus (§3) |
 | `A4` | `0101C850` | `B4` | static 220/120 parameter (§1.3) |
 | `A5` | `0101C888` | `B5` | PrinterStatusData: static 16-byte status (`0x3030 0x1518 0x00C8 0 0 0 0x0302 0x0B1A 0`) |
-| `A6` | `0101CA00` | `A7` | Pause: data 1 → `pause_job` (`0x102248C`), `[0x207EC+0xC]=0`, `[0x204DC+?]`; data 2 → resume path (`0x10230C4`); `send_print_error(5)` if busy |
+| `A6` | `0101CA00` | `B6` | Pause / resume: data[0] 1 → event `0x0604`, `[0x207EC+0xC]=0`, `pause_job` (`0x102248C`), `[0x204DC+3]=1`; data[0] 2 → event `0x0605`, `[0x207EC+0xC]=0x9388`, resume/`job_state_update` (`0x10230C4`); any other value → no action. Always replies `0xB6 [01]`; when busy (`[0x203BC] != 0`) sends `0xDB [05]` (`send_print_error(5)`) instead. (Earlier "A7" reply guess corrected from the handler.) |
 | `AF` | `01023338` | `BF` | GetPrinterCapabilities: builds 110-byte TLV from `[0x47700]` capability struct + constants; the struct is a 0x30-byte values-only blob filled once at boot by `0x10234F8` (from init `0x10158BC`), no runtime writers. See §7.2 |
 | `C1` | `0101405C` | `C2` | Connect: static `0xC2 [03]` (protocol v3) |
 | `C3` | `0101C67A` | `C4` | PrinterFree: static `0xC4 [01]` |

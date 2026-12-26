@@ -82,6 +82,23 @@ pub const SET_SPEED_RESP: u8 = 0x32;
 pub const SET_LABEL_TYPE: u8 = 0x23;
 /// SetLabelType response.
 pub const SET_LABEL_TYPE_RESP: u8 = 0x33;
+/// Set auto-shutdown time (request value 1..4; D11 Pro 4.28 replies `0x37`
+/// with `01` accepted / `00` rejected).
+pub const SET_AUTO_SHUTDOWN_TIME: u8 = 0x27;
+/// SetAutoShutdownTime response.
+pub const SET_AUTO_SHUTDOWN_TIME_RESP: u8 = 0x37;
+/// PrinterReset (reply `0x38 [01]`; on 4.28 it resets settings and persists
+/// them but does not reboot).
+pub const PRINTER_RESET: u8 = 0x28;
+/// PrinterReset response.
+pub const PRINTER_RESET_RESP: u8 = 0x38;
+/// Pause / resume the running job (request data `01` pause, `02` resume;
+/// D11 Pro 4.28 replies `0xB6 [01]`).
+pub const PAUSE: u8 = 0xA6;
+/// Pause / resume response.
+pub const PAUSE_RESP: u8 = 0xB6;
+/// Unsolicited `In_PrintError` frame (`0xDB [code]`).
+pub const PRINT_ERROR: u8 = 0xDB;
 
 // ---------------------------------------------------------------------------
 // Information and status
@@ -206,6 +223,9 @@ pub fn response_for(cmd: u8) -> Option<u8> {
         SET_DENSITY => Some(SET_DENSITY_RESP),
         SET_SPEED => Some(SET_SPEED_RESP),
         SET_LABEL_TYPE => Some(SET_LABEL_TYPE_RESP),
+        SET_AUTO_SHUTDOWN_TIME => Some(SET_AUTO_SHUTDOWN_TIME_RESP),
+        PRINTER_RESET => Some(PRINTER_RESET_RESP),
+        PAUSE => Some(PAUSE_RESP),
         CONNECT => Some(CONNECT_RESP),
         PAGE_END => Some(PAGE_END_RESP),
         PRINT_END => Some(PRINT_END_RESP),

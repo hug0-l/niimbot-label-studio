@@ -77,6 +77,10 @@ pub struct MockPrinter {
     pub rfid_success_times: (u16, u16),
     /// RfidInfo payload reported by `0x1B` (default: a D11 Pro 4.28 sample).
     pub rfid_info: Vec<u8>,
+    /// Auto-shutdown time reported/accepted by `0x27` (1..4, default 3).
+    pub auto_shutdown_time: u8,
+    /// Whether a Pause (`0xA6 [01]`) is in effect.
+    pub paused: bool,
     buf: Reassembler,
 }
 
@@ -132,6 +136,8 @@ impl MockPrinter {
                 0x00, 0x36, // used 54
                 0x01, // label type
             ],
+            auto_shutdown_time: 3,
+            paused: false,
             buf: Reassembler::new(),
         }
     }
@@ -191,6 +197,7 @@ impl MockPrinter {
                 let payload = match (t, self.model_id, self.software_version) {
                     (0x08, Some(model_id), _) => model_id.to_be_bytes().to_vec(),
                     (0x09, _, Some((major, minor))) => vec![major, minor],
+                    (0x07, _, _) => vec![self.auto_shutdown_time],
                     _ => vec![t, 0x00],
                 };
                 vec![Frame::new(0x40u8.saturating_add(t), payload)]
@@ -238,6 +245,40 @@ impl MockPrinter {
                 d.extend_from_slice(&a.to_be_bytes());
                 d.extend_from_slice(&b.to_be_bytes());
                 vec![Frame::new(opcodes::RFID_SUCCESS_TIMES_RESP, d)]
+            }
+            // D11 Pro 4.28: 0x27 accepts 1..4 and replies 0x37 [01] / [00].
+            opcodes::SET_AUTO_SHUTDOWN_TIME => {
+                let v = data.first().copied().unwrap_or(0);
+                let ok = (1..=4).contains(&v);
+                if ok {
+                    self.auto_shutdown_time = v;
+                }
+                vec![Frame::new(opcodes::SET_AUTO_SHUTDOWN_TIME_RESP, [u8::from(ok)])]
+            }
+            // 0x28 resets the settings and answers 0x38 [01] (no reboot).
+            opcodes::PRINTER_RESET => {
+                self.auto_shutdown_time = 3;
+                self.bt_sound = true;
+                self.power_sound = true;
+                vec![Frame::new(opcodes::PRINTER_RESET_RESP, [0x01])]
+            }
+            // 0xA6: data 01 pause, 02 resume; 0xB6 [01].
+            opcodes::PAUSE => {
+                match data.first().copied().unwrap_or(0) {
+                    1 => self.paused = true,
+                    2 => self.paused = false,
+                    _ => {}
+                }
+                vec![Frame::new(opcodes::PAUSE_RESP, [0x01])]
+            }
+            // 0xDA: busy (job in progress) -> 0xD0 [00]; idle -> reset, 0xD0 [01].
+            opcodes::PRINT_CANCEL => {
+                if self.printing {
+                    vec![Frame::new(opcodes::PRINT_CANCEL_RESP, [0x00])]
+                } else {
+                    self.paused = false;
+                    vec![Frame::new(opcodes::PRINT_CANCEL_RESP, [0x01])]
+                }
             }
             opcodes::SET_LABEL_TYPE => vec![Frame::new(opcodes::SET_LABEL_TYPE_RESP, [0x01])],
             opcodes::SET_DENSITY => vec![Frame::new(opcodes::SET_DENSITY_RESP, [0x01])],

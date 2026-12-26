@@ -681,6 +681,88 @@ impl<T: Transport> PrinterSession<T> {
         Ok(())
     }
 
+    /// Pause the running job (`0xA6 [01]` -> `0xB6 [01]`).
+    ///
+    /// D11 Pro 4.28 handler `0x0101CA00` (static): data `01` runs `pause_job`
+    /// (`0x102248C`), data `02` runs the resume path (`0x10230C4`); success
+    /// answers `0xB6 [01]` (the earlier "0xA7" reply guess in the opcode table
+    /// was corrected from the handler). When the printer is busy (`[0x203BC] !=
+    /// 0`) it sends `0xDB [05]` instead.
+    pub async fn pause(&mut self) -> Result<(), SessionError> {
+        self.pause_resume(0x01).await
+    }
+
+    /// Resume a paused job (`0xA6 [02]` -> `0xB6 [01]`).
+    pub async fn resume(&mut self) -> Result<(), SessionError> {
+        self.pause_resume(0x02).await
+    }
+
+    async fn pause_resume(&mut self, mode: u8) -> Result<(), SessionError> {
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::PAUSE, vec![mode]),
+                &[opcodes::PAUSE_RESP, opcodes::PRINT_ERROR],
+                false,
+            )
+            .await?;
+        if response.cmd == opcodes::PRINT_ERROR {
+            return Err(SessionError::PrinterRejected {
+                cmd: opcodes::PAUSE,
+                code: response.data.first().copied().unwrap_or(0),
+            });
+        }
+        expect_ok(&response, opcodes::PAUSE)
+    }
+
+    /// Cancel the current job (`0xDA` -> `0xD0 [01]` idle / `[00]` busy).
+    ///
+    /// D11 Pro 4.28 handler `0x01012AD4`: when the job is idle
+    /// (`[0x47484+0x24]` is 0 or equals `+0x20`) it resets the job
+    /// (`0x1020E64`), logs `0x0602` and answers `0xD0 [01]`; otherwise
+    /// `0xD0 [00]`. Returns `true` when the printer accepted the cancel.
+    pub async fn cancel_print(&mut self) -> Result<bool, SessionError> {
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::PRINT_CANCEL, vec![0x01]),
+                &[opcodes::PRINT_CANCEL_RESP],
+                false,
+            )
+            .await?;
+        Ok(response.data.first().copied().unwrap_or(0) != 0)
+    }
+
+    /// Set the auto-shutdown time (`0x27 [value]` -> `0x37 [01]` / `[00]`).
+    ///
+    /// D11 Pro 4.28 handler `0x01017FA8` (static): accepts 1..4, stores the
+    /// value at `[0x20920+7]` and replies `0x37 [01]`; out-of-range values
+    /// answer `0x37 [00]`. Readback is `PrinterInfo 0x07` (one byte).
+    pub async fn set_auto_shutdown_time(&mut self, value: u8) -> Result<(), SessionError> {
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::SET_AUTO_SHUTDOWN_TIME, vec![value]),
+                &[opcodes::SET_AUTO_SHUTDOWN_TIME_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::SET_AUTO_SHUTDOWN_TIME)
+    }
+
+    /// Reset the printer settings (`0x28` -> `0x38 [01]`).
+    ///
+    /// D11 Pro 4.28 handler `0x01017FE8` (static): restores the settings
+    /// defaults (`0x1024B08`) and persists them to flash (`0x10253C0`); it
+    /// answers `0x38 [01]` but does not reboot the printer.
+    pub async fn printer_reset(&mut self) -> Result<(), SessionError> {
+        let response = self
+            .request_frame(
+                Frame::new(opcodes::PRINTER_RESET, vec![0x01]),
+                &[opcodes::PRINTER_RESET_RESP],
+                false,
+            )
+            .await?;
+        expect_ok(&response, opcodes::PRINTER_RESET)
+    }
+
     /// Send a heartbeat (`0xDC [01]`) and return the response frame.
     pub async fn heartbeat(&mut self) -> Result<Frame, SessionError> {
         self.request_frame(
