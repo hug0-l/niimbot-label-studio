@@ -69,6 +69,14 @@ pub struct MockPrinter {
     pub gray_rows: BTreeMap<u16, Vec<u8>>,
     /// Human-readable command log.
     pub log: Vec<String>,
+    /// BT sound flag (`0x58` target 1, D11 Pro).
+    pub bt_sound: bool,
+    /// Power sound flag (`0x58` target 2, D11 Pro).
+    pub power_sound: bool,
+    /// RfidSuccessTimes counters reported by `0x64`.
+    pub rfid_success_times: (u16, u16),
+    /// RfidInfo payload reported by `0x1B` (default: a D11 Pro 4.28 sample).
+    pub rfid_info: Vec<u8>,
     buf: Reassembler,
 }
 
@@ -112,6 +120,18 @@ impl MockPrinter {
             rows: BTreeMap::new(),
             gray_rows: BTreeMap::new(),
             log: Vec::new(),
+            bt_sound: true,
+            power_sound: true,
+            rfid_success_times: (0, 0),
+            rfid_info: vec![
+                0x88, 0x1d, 0x25, 0x9b, 0xa3, 0x1e, 0x10, 0x80, // uuid
+                0x08, b'0', b'8', b'1', b'5', b'2', b'2', b'3', b'3', // barcode
+                0x10, b'P', b'C', b'0', b'I', b'B', b'1', b'7', b'3', b'1', b'2', b'0', b'0', b'1',
+                b'5', b'5', b'8', // serial
+                0x00, 0xba, // limit 186
+                0x00, 0x36, // used 54
+                0x01, // label type
+            ],
             buf: Reassembler::new(),
         }
     }
@@ -180,6 +200,44 @@ impl MockPrinter {
                 let mut tlv = vec![0x0A, 0x02];
                 tlv.extend_from_slice(&self.width.to_be_bytes());
                 vec![Frame::new(opcodes::PRINTER_CAPABILITIES_RESP, tlv)]
+            }
+            // D11 Pro 4.28 SoundSettings: `[mode, target, value]`, reply `0x68`
+            // `[mode, target, value]`; anything else answers `0x00 01`.
+            opcodes::SOUND_SETTINGS => {
+                let mode = data.first().copied().unwrap_or(0);
+                let target = data.get(1).copied().unwrap_or(0);
+                let fail = || vec![Frame::new(0x00, [0x01])];
+                let value = match mode {
+                    1 => {
+                        let v = data.get(2).copied().unwrap_or(0);
+                        if v > 1 {
+                            return fail();
+                        }
+                        match target {
+                            1 => self.bt_sound = v != 0,
+                            2 => self.power_sound = v != 0,
+                            _ => return fail(),
+                        }
+                        // A successful set echoes `1` (the firmware never echoes the
+                        // written value; the get reply carries the stored flag).
+                        1
+                    }
+                    2 => match target {
+                        1 => u8::from(self.bt_sound),
+                        2 => u8::from(self.power_sound),
+                        _ => return fail(),
+                    },
+                    _ => return fail(),
+                };
+                vec![Frame::new(opcodes::SOUND_SETTINGS_RESP, [mode, target, value])]
+            }
+            opcodes::RFID_INFO => vec![Frame::new(opcodes::RFID_INFO_RESP, self.rfid_info.clone())],
+            opcodes::RFID_SUCCESS_TIMES => {
+                let (a, b) = self.rfid_success_times;
+                let mut d = Vec::with_capacity(4);
+                d.extend_from_slice(&a.to_be_bytes());
+                d.extend_from_slice(&b.to_be_bytes());
+                vec![Frame::new(opcodes::RFID_SUCCESS_TIMES_RESP, d)]
             }
             opcodes::SET_LABEL_TYPE => vec![Frame::new(opcodes::SET_LABEL_TYPE_RESP, [0x01])],
             opcodes::SET_DENSITY => vec![Frame::new(opcodes::SET_DENSITY_RESP, [0x01])],

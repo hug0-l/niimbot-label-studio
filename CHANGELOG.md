@@ -6,6 +6,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- D11 Pro CLI/session info commands (firmware-verified opcodes):
+  `niimbot rfid` (`0x1A`→`0x1B` RfidInfo: uuid/barcode/serial/capacity/used/
+  type, lock warning when `used > limit`), `niimbot times` (`0x54`→`0x64`
+  RfidSuccessTimes), `niimbot sound` (`0x58`→`0x68` get/set `bt`/`power`,
+  `[mode, target, value]`; set reply `[01, target, 01]`, get reply
+  `[02, target, value]`). `niimbot-protocol::payload::{RfidInfo,
+  parse_rfid_info, parse_rfid_success_times, parse_sound_settings}`,
+  `PrinterSession::{rfid_info, rfid_success_times, sound_setting,
+  set_sound_setting}`, mock handlers for `0x58`/`0x54`/`0x1A`, and tests
+  (39-byte live RfidInfo sample + session roundtrip).
 - ADR reference pass (`analysis/tools/fw_strrefs.py`, `analysis/firmware_cloud_survey.md`
   §9): Thumb `adr` immediates are PC-relative (target = align4(addr+4) + imm),
   which was why earlier string-ref scans returned nothing. P18/P1S command

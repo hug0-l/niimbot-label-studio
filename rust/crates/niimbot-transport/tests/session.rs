@@ -603,3 +603,32 @@ async fn b1_profile_uses_seven_byte_start_and_six_byte_page_size() {
     .collect();
     assert_eq!(log, expected);
 }
+
+#[tokio::test]
+async fn rfid_info_times_and_sound_settings_roundtrip() {
+    let transport = MockTransport::new(MockPrinter::new());
+    let mut session = PrinterSession::with_config(transport, fast_config());
+    assert_eq!(session.connect().await.unwrap(), ConnectResult::ConnectedV3);
+
+    // RfidInfo 0x1A -> 0x1B: D11 Pro 4.28 sample (39 bytes).
+    let info = session.rfid_info().await.unwrap();
+    assert_eq!(info.uuid, [0x88, 0x1d, 0x25, 0x9b, 0xa3, 0x1e, 0x10, 0x80]);
+    assert_eq!(info.barcode, "08152233");
+    assert_eq!(info.serial, "PC0IB17312001558");
+    assert_eq!(info.limit, 186);
+    assert_eq!(info.used, 54);
+    assert_eq!(info.label_type, 1);
+
+    // RfidSuccessTimes 0x54 -> 0x64 (two u16 BE counters).
+    session.transport_mut().printer_mut().rfid_success_times = (0x31, 0x31);
+    let (a, b) = session.rfid_success_times().await.unwrap();
+    assert_eq!((a, b), (0x31, 0x31));
+
+    // SoundSettings 0x58: get/set for BT (target 1) and power (target 2).
+    assert!(session.sound_setting(1).await.unwrap());
+    session.set_sound_setting(1, false).await.unwrap();
+    assert!(!session.sound_setting(1).await.unwrap());
+    assert!(session.sound_setting(2).await.unwrap());
+    session.set_sound_setting(2, false).await.unwrap();
+    assert!(!session.sound_setting(2).await.unwrap());
+}

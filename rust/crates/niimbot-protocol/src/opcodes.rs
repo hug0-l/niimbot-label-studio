@@ -133,6 +133,17 @@ pub const PRINTING_HISTORY_DATA: u8 = 0x62;
 /// Printing history end response (`data[0]` = record count, capped at 20).
 pub const PRINTING_HISTORY_END: u8 = 0x63;
 
+/// RfidSuccessTimes (request `01`; reply `0x64`, two u16 BE counters).
+pub const RFID_SUCCESS_TIMES: u8 = 0x54;
+/// RfidSuccessTimes response.
+pub const RFID_SUCCESS_TIMES_RESP: u8 = 0x64;
+
+/// SoundSettings (D11 Pro 4.28: request `[mode, target, value]`; mode 1 = set,
+/// 2 = get, target 1 = BT sound, 2 = power sound, value 0/1; reply `0x68`).
+pub const SOUND_SETTINGS: u8 = 0x58;
+/// SoundSettings response.
+pub const SOUND_SETTINGS_RESP: u8 = 0x68;
+
 /// Printer free query (request).
 pub const PRINTER_FREE: u8 = 0xC3;
 /// Printer free response.
@@ -204,6 +215,8 @@ pub fn response_for(cmd: u8) -> Option<u8> {
         GET_PRINTER_CAPABILITIES => Some(PRINTER_CAPABILITIES_RESP),
         PRINTER_FREE => Some(PRINTER_FREE_RESP),
         PRINT_CANCEL => Some(PRINT_CANCEL_RESP),
+        RFID_SUCCESS_TIMES => Some(RFID_SUCCESS_TIMES_RESP),
+        SOUND_SETTINGS => Some(SOUND_SETTINGS_RESP),
         FIRMWARE_START => Some(FIRMWARE_START_RESP),
         _ => None,
     }

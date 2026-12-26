@@ -619,6 +619,68 @@ impl<T: Transport> PrinterSession<T> {
         Ok(records)
     }
 
+    /// Read the roll RFID tag (`0x1A [01]` -> `0x1B`, 39 bytes on a D11 Pro).
+    ///
+    /// Layout: `uuid[8] | barcode | serial | limit:u16 BE | used:u16 BE | type`.
+    /// Read-only; the D11 Pro 4.28 firmware blocks printing instead when the
+    /// tag read fails or `used > limit` (error `0x14`, WriteRfidFail).
+    pub async fn rfid_info(&mut self) -> Result<payload::RfidInfo, SessionError> {
+        let response = self.request(opcodes::RFID_INFO, &[0x01]).await?;
+        payload::parse_rfid_info(&response.data).ok_or(SessionError::ShortPayload {
+            cmd: opcodes::RFID_INFO_RESP,
+            expected: 39,
+            got: response.data.len(),
+        })
+    }
+
+    /// Read the RFID success counters (`0x54 [01]` -> `0x64`, two u16 BE).
+    pub async fn rfid_success_times(&mut self) -> Result<(u16, u16), SessionError> {
+        let response = self.request(opcodes::RFID_SUCCESS_TIMES, &[0x01]).await?;
+        payload::parse_rfid_success_times(&response.data).ok_or(SessionError::ShortPayload {
+            cmd: opcodes::RFID_SUCCESS_TIMES_RESP,
+            expected: 4,
+            got: response.data.len(),
+        })
+    }
+
+    /// Read one SoundSettings flag (`0x58 [02, target, 00]` -> `0x68`).
+    ///
+    /// `target` 1 = BT sound, 2 = power sound. Firmware-verified request layout
+    /// (D11 Pro 4.28): `[mode, target, value]` with mode 1 = set, 2 = get; the
+    /// reply is `0x68 [mode, target, value]` (value 0/1).
+    pub async fn sound_setting(&mut self, target: u8) -> Result<bool, SessionError> {
+        let response = self
+            .request(opcodes::SOUND_SETTINGS, &[0x02, target, 0x00])
+            .await?;
+        let (_, _, value) =
+            payload::parse_sound_settings(&response.data).ok_or(SessionError::ShortPayload {
+                cmd: opcodes::SOUND_SETTINGS_RESP,
+                expected: 3,
+                got: response.data.len(),
+            })?;
+        Ok(value != 0)
+    }
+
+    /// Set one SoundSettings flag (`0x58 [01, target, value]` -> `0x68 [01, target, 01]`).
+    pub async fn set_sound_setting(&mut self, target: u8, on: bool) -> Result<(), SessionError> {
+        let response = self
+            .request(opcodes::SOUND_SETTINGS, &[0x01, target, u8::from(on)])
+            .await?;
+        let (_, _, value) =
+            payload::parse_sound_settings(&response.data).ok_or(SessionError::ShortPayload {
+                cmd: opcodes::SOUND_SETTINGS_RESP,
+                expected: 3,
+                got: response.data.len(),
+            })?;
+        if value == 0 {
+            return Err(SessionError::PrinterRejected {
+                cmd: opcodes::SOUND_SETTINGS_RESP,
+                code: value,
+            });
+        }
+        Ok(())
+    }
+
     /// Send a heartbeat (`0xDC [01]`) and return the response frame.
     pub async fn heartbeat(&mut self) -> Result<Frame, SessionError> {
         self.request_frame(

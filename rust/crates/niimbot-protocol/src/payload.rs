@@ -248,6 +248,84 @@ pub fn parse_history_records(data: &[u8]) -> Vec<HistoryRecord> {
         .collect()
 }
 
+/// One RfidInfo (`0x1B`) reply from the D11 Pro 4.28.
+///
+/// Layout verified on hardware (39 bytes):
+/// `uuid[8] | barcode_len:u8, barcode ASCII | serial_len:u8, serial ASCII |
+/// capacity:u16 BE | used:u16 BE | label_type:u8`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RfidInfo {
+    /// Tag UUID (8 bytes, reversed ISO14443A UID).
+    pub uuid: [u8; 8],
+    /// Roll barcode printed on the tag.
+    pub barcode: String,
+    /// Roll serial number.
+    pub serial: String,
+    /// Label capacity of the roll.
+    pub limit: u16,
+    /// Labels used so far.
+    pub used: u16,
+    /// Label type byte (`01` = gap roll on the D11 Pro).
+    pub label_type: u8,
+}
+
+/// Parse an RfidInfo (`0x1B`) payload; `None` when it is truncated or malformed.
+pub fn parse_rfid_info(data: &[u8]) -> Option<RfidInfo> {
+    if data.len() < 10 {
+        return None;
+    }
+    let mut uuid = [0u8; 8];
+    uuid.copy_from_slice(&data[..8]);
+    let mut pos = 8usize;
+    let barcode_len = *data.get(pos)? as usize;
+    pos += 1;
+    if data.len() < pos + barcode_len + 1 {
+        return None;
+    }
+    let barcode = String::from_utf8_lossy(&data[pos..pos + barcode_len]).into_owned();
+    pos += barcode_len;
+    let serial_len = *data.get(pos)? as usize;
+    pos += 1;
+    if data.len() < pos + serial_len + 5 {
+        return None;
+    }
+    let serial = String::from_utf8_lossy(&data[pos..pos + serial_len]).into_owned();
+    pos += serial_len;
+    let limit = u16::from_be_bytes([data[pos], data[pos + 1]]);
+    let used = u16::from_be_bytes([data[pos + 2], data[pos + 3]]);
+    let label_type = data[pos + 4];
+    Some(RfidInfo {
+        uuid,
+        barcode,
+        serial,
+        limit,
+        used,
+        label_type,
+    })
+}
+
+/// Parse an RfidSuccessTimes (`0x64`) payload: two equal u16 BE counters.
+pub fn parse_rfid_success_times(data: &[u8]) -> Option<(u16, u16)> {
+    if data.len() < 4 {
+        return None;
+    }
+    Some((
+        u16::from_be_bytes([data[0], data[1]]),
+        u16::from_be_bytes([data[2], data[3]]),
+    ))
+}
+
+/// SoundSettings (`0x68`) reply data: `[mode, target, value]`.
+///
+/// `mode` 1 = set (value is always `01` on success), 2 = get (value is the
+/// stored flag); `target` 1 = BT sound, 2 = power sound; `value` 0/1.
+pub fn parse_sound_settings(data: &[u8]) -> Option<(u8, u8, u8)> {
+    match data {
+        [mode, target, value, ..] => Some((*mode, *target, *value)),
+        _ => None,
+    }
+}
+
 /// Three black-dot counters for one row of packed pixels (MSB first, 1 = dot).
 pub fn count_segment(pixels: &[u8], mode: CountMode) -> [u8; 3] {
     let total: usize = pixels.iter().map(|b| b.count_ones() as usize).sum();
@@ -620,5 +698,33 @@ mod tests {
         let payload = gray_row_payload(0, 1, &levels);
         assert_eq!(payload[4], 0x02, "rc = one descriptor");
         assert_eq!(&payload[5..7], &[0x21, 0x2c]);
+    }
+
+    #[test]
+    fn rfid_info_parses_the_d11_pro_sample() {
+        // Live D11 Pro 4.28 reply (`0x1A 01` -> `0x1B`, 39 bytes).
+        let data: Vec<u8> = vec![
+            0x88, 0x1d, 0x25, 0x9b, 0xa3, 0x1e, 0x10, 0x80, 0x08, b'0', b'8', b'1', b'5', b'2',
+            b'2', b'3', b'3', 0x10, b'P', b'C', b'0', b'I', b'B', b'1', b'7', b'3', b'1', b'2',
+            b'0', b'0', b'1', b'5', b'5', b'8', 0x00, 0xba, 0x00, 0x36, 0x01,
+        ];
+        assert_eq!(data.len(), 39);
+        let info = parse_rfid_info(&data).unwrap();
+        assert_eq!(info.uuid, [0x88, 0x1d, 0x25, 0x9b, 0xa3, 0x1e, 0x10, 0x80]);
+        assert_eq!(info.barcode, "08152233");
+        assert_eq!(info.serial, "PC0IB17312001558");
+        assert_eq!(info.limit, 186);
+        assert_eq!(info.used, 54);
+        assert_eq!(info.label_type, 1);
+        assert!(parse_rfid_info(&data[..38]).is_none());
+    }
+
+    #[test]
+    fn rfid_success_times_and_sound_settings_parse() {
+        assert_eq!(parse_rfid_success_times(&[0x00, 0x30, 0x00, 0x30]), Some((48, 48)));
+        assert_eq!(parse_rfid_success_times(&[0x00, 0x30]), None);
+        assert_eq!(parse_sound_settings(&[0x02, 0x01, 0x01]), Some((2, 1, 1)));
+        assert_eq!(parse_sound_settings(&[0x01, 0x02, 0x01]), Some((1, 2, 1)));
+        assert_eq!(parse_sound_settings(&[0x02]), None);
     }
 }

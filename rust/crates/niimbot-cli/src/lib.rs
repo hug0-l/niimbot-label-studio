@@ -65,6 +65,12 @@ pub enum Command {
     Image(ImageArgs),
     /// Validate (default) or flash a 0x18 firmware image over --port/--address/--mock.
     Firmware(FirmwareArgs),
+    /// Read the roll RFID tag (`0x1A` -> `0x1B`; D11 Pro 4.28 layout).
+    Rfid(RfidArgs),
+    /// Read the RFID success counters (`0x54` -> `0x64`).
+    Times(TimesArgs),
+    /// Read or change the sound settings (`0x58` -> `0x68`; D11 Pro 4.28).
+    Sound(SoundArgs),
 }
 
 /// Where a command sends its data.
@@ -185,6 +191,39 @@ pub struct FirmwareArgs {
     /// Bypass the model/version guard (dangerous: a wrong image bricks the printer).
     #[arg(long)]
     pub force: bool,
+}
+
+/// `niimbot rfid` arguments.
+#[derive(Debug, Args)]
+pub struct RfidArgs {
+    #[command(flatten)]
+    pub target: TargetArgs,
+    /// Print the tag info as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `niimbot times` arguments.
+#[derive(Debug, Args)]
+pub struct TimesArgs {
+    #[command(flatten)]
+    pub target: TargetArgs,
+}
+
+/// `niimbot sound` arguments.
+#[derive(Debug, Args)]
+pub struct SoundArgs {
+    #[command(flatten)]
+    pub target: TargetArgs,
+    /// Which sound: `bt` or `power` (omit to read/apply both).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Turn the sound on.
+    #[arg(long, conflicts_with = "off")]
+    pub on: bool,
+    /// Turn the sound off.
+    #[arg(long)]
+    pub off: bool,
 }
 
 /// `niimbot image` arguments.
@@ -1118,7 +1157,127 @@ pub async fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Firmware(args) => firmware_command(args).await,
+        Command::Rfid(args) => rfid_command(args).await,
+        Command::Times(args) => times_command(args).await,
+        Command::Sound(args) => sound_command(args).await,
     }
+}
+
+/// Run an async body with a connected session for whichever target was chosen.
+macro_rules! with_target_session {
+    ($target:expr, |$session:ident| $body:expr) => {{
+        match ($target.address.as_deref(), $target.port.as_deref()) {
+            (Some(_), Some(_)) => bail!("choose either --address or --port, not both"),
+            (Some(address), None) => {
+                #[cfg(feature = "ble")]
+                {
+                    let (mut $session, _status) = ble_session(address).await?;
+                    $body
+                }
+                #[cfg(not(feature = "ble"))]
+                {
+                    let _ = address;
+                    bail!("this build has no BLE support; rebuild with --features ble or pass --mock")
+                }
+            }
+            (None, Some(port)) => {
+                #[cfg(feature = "serial")]
+                {
+                    let (mut $session, _status) = serial_session(port).await?;
+                    $body
+                }
+                #[cfg(not(feature = "serial"))]
+                {
+                    let _ = port;
+                    bail!("this build has no serial support; rebuild with --features serial or pass --mock")
+                }
+            }
+            (None, None) => {
+                let (mut $session, _status) = mock_session().await?;
+                $body
+            }
+        }
+    }};
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn rfid_report<T: Transport>(session: &mut PrinterSession<T>, json: bool) -> Result<()> {
+    let info = session.rfid_info().await?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "uuid": hex_bytes(&info.uuid),
+                "barcode": info.barcode,
+                "serial": info.serial,
+                "limit": info.limit,
+                "used": info.used,
+                "label_type": info.label_type,
+            }))?
+        );
+    } else {
+        println!("rfid: uuid {}  barcode {}", hex_bytes(&info.uuid), info.barcode);
+        println!("  serial {}", info.serial);
+        println!("  capacity {}  used {}  type {}", info.limit, info.used, info.label_type);
+        if info.used > info.limit {
+            println!("  warning: used > capacity (D11 Pro firmware blocks printing: error 0x14)");
+        }
+    }
+    Ok(())
+}
+
+async fn rfid_command(args: RfidArgs) -> Result<()> {
+    with_target_session!(&args.target, |session| rfid_report(&mut session, args.json).await)
+}
+
+async fn times_report<T: Transport>(session: &mut PrinterSession<T>) -> Result<()> {
+    let (a, b) = session.rfid_success_times().await?;
+    println!("rfid success times: {a} / {b}");
+    Ok(())
+}
+
+async fn times_command(args: TimesArgs) -> Result<()> {
+    with_target_session!(&args.target, |session| times_report(&mut session).await)
+}
+
+async fn sound_report<T: Transport>(
+    session: &mut PrinterSession<T>,
+    name: Option<&str>,
+    set: Option<bool>,
+) -> Result<()> {
+    let targets: &[(u8, &str)] = match name {
+        None => &[(1, "bt"), (2, "power")],
+        Some("bt") => &[(1, "bt")],
+        Some("power") => &[(2, "power")],
+        Some(other) => bail!("unknown sound {other:?} (use bt or power)"),
+    };
+    for &(target, label) in targets {
+        if let Some(on) = set {
+            session.set_sound_setting(target, on).await?;
+        }
+        let value = session.sound_setting(target).await?;
+        println!("sound {label}: {}", if value { "on" } else { "off" });
+    }
+    Ok(())
+}
+
+async fn sound_command(args: SoundArgs) -> Result<()> {
+    let set = if args.on {
+        Some(true)
+    } else if args.off {
+        Some(false)
+    } else {
+        None
+    };
+    with_target_session!(&args.target, |session| sound_report(
+        &mut session,
+        args.name.as_deref(),
+        set
+    )
+    .await)
 }
 
 async fn status_command(args: StatusArgs) -> Result<()> {

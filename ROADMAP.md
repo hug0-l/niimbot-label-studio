@@ -140,6 +140,17 @@ Updated: 2026-12-17
   89 A7`; **TEA key is identical in every YC image's RAM-init and PWD_AUTH
   0x12345678 appears in all 13 YC + 13 other-family images** → the R5 tag
   recipe is family-wide.
+- D11 Pro CLI/session info commands from the firmware-verified opcodes
+  (2026-12-26): `niimbot rfid` (`0x1A`→`0x1B` RfidInfo: uuid/barcode/serial/
+  capacity/used/type, warns when `used > limit` → firmware error `0x14`),
+  `niimbot times` (`0x54`→`0x64` RfidSuccessTimes), `niimbot sound`
+  (`0x58`→`0x68` get/set `bt`/`power`; `[mode, target, value]`, set reply
+  `[01, target, 01]`, get reply `[02, target, value]`); added
+  `niimbot-protocol::payload::{RfidInfo, parse_rfid_info,
+  parse_rfid_success_times, parse_sound_settings}`,
+  `PrinterSession::{rfid_info, rfid_success_times, sound_setting,
+  set_sound_setting}`, mock support (`0x58`/`0x54`/`0x1A`), session + payload
+  tests (39-byte live RfidInfo sample).
 ## Queued
 
 ### 1. Other-printer interoperability
