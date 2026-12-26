@@ -82,6 +82,16 @@ Variants:
 * `niimbot firmware --file <image.bin>` validates and prints a transfer plan
   (dry-run); add `--flash --port COM11` (or `--address` / `--mock`) to write it.
   `--force` bypasses the model/version guard.
+* `niimbot firmware patch [--preset unlock]` is the Rust port of
+  `analysis/tools/fw_patch.py`: builds + verifies the patched D11 Pro 4.28
+  image (payload/header CRC32 recomputed, diff limited to the patch sites);
+  dry-run by default, `--flash` asks for confirmation (`--yes` skips).
+* `niimbot unlock --port COM4 --console-port COM5` sends the USB-CDC console
+  `#20001 V04.01,D11_Pro-<serial>*` line (sets the `[0x207ec+0xb]` RFID
+  bypass flag, cleared at PrintEnd); `print`/`image`/`batch` take
+  `--console-port` to send it before every job.
+* `niimbot rfid-tag{show,decrypt,encrypt,reset,make}` is the Rust port of
+  `analysis/tools/rfid_tag_tool.py` (NTAG213 payload, TEA-ECB + CRC32).
 
 ## Test coverage
 

@@ -6,6 +6,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- R5 RFID findings as Rust CLI tools (offline; `analysis/d11pro_rfid_r5.md`
+  §4.1): (1) USB-CDC debug console driver — `niimbot-protocol::console`
+  (live reply checksums `*NN#` = XOR after `#`, `#20001` line builder with the
+  `V04.` + 20-char + last-10 `[A-Z0-9]` rules, reply/identity parsers,
+  `LineBuffer`), `niimbot-transport::console::{ConsoleLink, UsbConsole}`
+  (115200 8N1, DTR/RTS, CRLF), `niimbot unlock [--port COM4] --console-port
+  COM5 [--name …] [--hw-version 04.01] [--dry-run]` (`#20001
+  V04.01,D11_Pro-<serial>*` → `#20001:1*38#`; warns when the name lacks the
+  model prefix) and `--console-port COM5` on `print`/`image`/`batch` to send
+  the line before every job (cleared at PrintEnd); (2) `niimbot firmware
+  patch [--preset unlock] [--patch …] [--only] [--bump-version] [--list]
+  [--flash --port COM4|--mock [--force] [--yes]]` — Rust port of
+  `analysis/tools/fw_patch.py` (`niimbot-protocol::firmware_patch`, same 5
+  patches/presets, payload+header CRC32 recomputed and verified, dry-run by
+  default, `--flash` asks to type `flash`; output byte-identical to the
+  Python-built `D11_Pro_4.28_rfid_unlock*.bin` images); (3) `niimbot rfid-tag
+  {show,decrypt,encrypt,reset,make}` (`niimbot-protocol::rfid_tag`, port of
+  `rfid_tag_tool.py`: TEA-ECB with the `0x207a8` key, CRC32 pair, `reset
+  --new-uuid`, `make`/`clone`, `--out` for 120 raw bytes; matches the Python
+  ciphertext vectors); `niimbot rfid` now shows `used N / limit M (remaining)`
+  plus at/over-limit warnings (`remaining`/`warnings` in JSON). Mock printer
+  answers `PrinterInfo 0x0b` serial and `0x0c` hardware version
+  (`with_console_identity`); tests cover console line/reply parsing, a fake
+  `ConsoleLink` over the mock session, firmware patch build/verify, the
+  `--flash` confirmation (binary test) and the rfid-tag vectors.
 - D11 Pro USB-CDC debug console verified live (COM5, USB VID:PID 3513:0001,
   2026-12-26, printer ON: COM4 SPP alive at the same time): `#10001*` →
   `#10001:V04.01,D11_Pro-IB27010469,1*39#`, `#10003*` → `#10003:4.28*18#`,

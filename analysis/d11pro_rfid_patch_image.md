@@ -4,9 +4,11 @@ Date: 2026-12-26. Status: **built and statically verified offline; not flashed,
 not hardware-tested.** Flashing is owner-gated (`ROADMAP.md` "Prepared, awaiting
 owner approval to flash").
 
-Builder: `analysis/tools/fw_patch.py` (pure Python + optional Capstone).
-Outputs (git-ignored): `local/firmware/D11_Pro_4.28_rfid_unlock.bin` (default
-`unlock` preset) and the variants listed in §5.
+Builder: `analysis/tools/fw_patch.py` (pure Python + optional Capstone) or its
+Rust CLI port `niimbot firmware patch` (`rust/crates/niimbot-cli`, byte-identical
+output; dry-run by default, `--flash` asks for confirmation). Outputs
+(git-ignored): `local/firmware/D11_Pro_4.28_rfid_unlock.bin` (default `unlock`
+preset) and the variants listed in §5.
 
 ## 1. What the patches do
 
@@ -110,6 +112,20 @@ python analysis\tools\fw_patch.py verify --image local\firmware\D11_Pro_4.28_rfi
 # other variants
 python analysis\tools\fw_patch.py build --preset unlock_all --out local\firmware\D11_Pro_4.28_rfid_unlock_all.bin
 python analysis\tools\fw_patch.py build --preset unlock --bump-version --out local\firmware\D11_Pro_4.28_rfid_unlock_v429.bin
+```
+
+Rust CLI equivalent (same byte-for-byte result; dry run writes only the local
+file, `--flash` asks for confirmation or takes `--yes`):
+
+```powershell
+cd rust
+cargo run -p niimbot-cli -- firmware patch --list
+cargo run -p niimbot-cli -- firmware patch --preset unlock
+#   -> ..\local\firmware\D11_Pro_4.28_rfid_unlock.bin (byte-identical to fw_patch.py:
+#      payload F1E5423E, header BCA87DF1, whole EC5B65A1)
+cargo run -p niimbot-cli -- firmware patch --preset unlock --bump-version
+cargo run -p niimbot-cli -- firmware patch --preset unlock --flash --port COM4 --force   # type 'flash'
+cargo run -p niimbot-cli -- firmware patch --preset unlock --flash --mock --yes
 ```
 
 `build` refuses to run if the source bytes at a patch VA differ from the

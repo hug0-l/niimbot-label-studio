@@ -25,6 +25,12 @@ pub struct MockPrinter {
     pub model_id: Option<u16>,
     /// Software version reported for PrinterInfo key 0x09 as `(major, minor)`.
     pub software_version: Option<(u8, u8)>,
+    /// Serial number reported for PrinterInfo key 0x0b (ASCII, e.g. the D11
+    /// Pro `IB27010469`); `None` answers `[0x0b, 0x00]`.
+    pub serial: Option<String>,
+    /// Hardware version reported for PrinterInfo key 0x0c as `(major, minor)`
+    /// (D11 Pro: `(4, 1)` -> `04 01`); `None` answers `[0x0c, 0x00]`.
+    pub hardware_version: Option<(u8, u8)>,
     /// Version received in StartFirmwareUpgrade (`major`, `minor`).
     pub firmware_version: Option<(u8, u8)>,
     /// Whole-image CRC32 supplied by FirmwareCrc (`0x91`).
@@ -104,6 +110,8 @@ impl MockPrinter {
             max_send_size,
             model_id: None,
             software_version: None,
+            serial: None,
+            hardware_version: None,
             firmware_version: None,
             firmware_crc: None,
             firmware_chunks: BTreeMap::new(),
@@ -147,6 +155,21 @@ impl MockPrinter {
     pub fn with_identity(mut self, model_id: u16, major: u8, minor: u8) -> Self {
         self.model_id = Some(model_id);
         self.software_version = Some((major, minor));
+        self
+    }
+
+    /// Give the virtual printer the identity the USB-CDC console unlock path
+    /// needs: model id (`PrinterInfo 0x08`), serial (`0x0b`) and hardware
+    /// version (`0x0c`).
+    pub fn with_console_identity(
+        mut self,
+        model_id: u16,
+        serial: &str,
+        hardware_version: (u8, u8),
+    ) -> Self {
+        self.model_id = Some(model_id);
+        self.serial = Some(serial.to_string());
+        self.hardware_version = Some(hardware_version);
         self
     }
 
@@ -198,7 +221,11 @@ impl MockPrinter {
                     (0x08, Some(model_id), _) => model_id.to_be_bytes().to_vec(),
                     (0x09, _, Some((major, minor))) => vec![major, minor],
                     (0x07, _, _) => vec![self.auto_shutdown_time],
-                    _ => vec![t, 0x00],
+                    _ => match (t, &self.serial, self.hardware_version) {
+                        (0x0b, Some(serial), _) => serial.as_bytes().to_vec(),
+                        (0x0c, _, Some((major, minor))) => vec![major, minor],
+                        _ => vec![t, 0x00],
+                    },
                 };
                 vec![Frame::new(0x40u8.saturating_add(t), payload)]
             }

@@ -26,6 +26,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod console;
 pub mod mock;
 pub mod session;
 pub mod transport;
@@ -47,3 +48,8 @@ pub use ble::{BleError, BtleConfig, BtleTransport, DiscoveredPrinter};
 
 #[cfg(feature = "serial")]
 pub use serial::{list_serial_ports, SerialConfig, SerialError, SerialTransport};
+
+pub use console::{ConsoleError, ConsoleLink, CONSOLE_BAUD_RATE, CONSOLE_COMMAND_TIMEOUT};
+
+#[cfg(feature = "serial")]
+pub use console::UsbConsole;

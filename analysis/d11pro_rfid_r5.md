@@ -374,8 +374,11 @@ response is captured.
    3 bit-19 suppressions + `no_tag_writeback` `0x1024f76` `01 AD → 19 E0`,
    container CRCs recomputed, diff limited to the 4 patch sites + 2 CRC
    fields, CLI `firmware` dry-run + `--flash --mock` accepted): see
-   `analysis/d11pro_rfid_patch_image.md`. Not flashed yet; requires owner
-   go-ahead and a label for verification.
+   `analysis/d11pro_rfid_patch_image.md`. Same builder is now a CLI subcommand:
+   `niimbot firmware patch --preset unlock [--bump-version] [--flash …]`
+   (Rust port, byte-identical output; dry-run default, `--flash` asks for
+   confirmation) — §4.1. Not flashed yet; requires owner go-ahead and a label
+   for verification.
 4. **USB-serial debug console `#20001`** **[live 2026-12-26, §2.7]**:
    `#20001 V04.01,D11_Pro-IB27010469*` sets `[0x207ec+0xb] = 1` (bypasses the
    error-word check only; cleared on PrintEnd; other PrintStart guards still
@@ -383,11 +386,50 @@ response is captured.
    printer ON, not over Bluetooth); the argument is written to the persisted
    name field, so keep the `D11_Pro-` prefix. The console also has
    `test rfidMode <1|2|3>` (silent set, §2.5) and `test rfid1` (works) /
-   `test rfid2` (`unsupported!`).
+   `test rfid2` (`unsupported!`). Software port: `niimbot unlock` and
+   `niimbot print/image/batch --console-port COM5` — §4.1.
 5. **Client-side bypass is pointless**: the block happens in the printer before
    any print job starts; the official app additionally runs its own RFID /
    `PrintStrategy` checks (see `analysis/cross_platform_plan.md` R5), so a
    patched app still cannot print without a valid tag.
+
+### 4.1 Software ports in `niimbot-cli` (offline, no flash)
+
+All three R5 findings are now available as `niimbot` subcommands (Rust, no
+Python needed; tests in `rust/crates/niimbot-cli/tests/cli.rs`):
+
+* **USB-CDC console driver** (`niimbot-protocol::console`,
+  `niimbot-transport::console::UsbConsole`, `niimbot unlock`):
+  * 115200 8N1, DTR/RTS on, CRLF lines, 3 s reply timeout, `*NN#` reply
+    checksum verified (XOR of the body after `#`).
+  * `niimbot unlock --port COM4 --console-port COM5` reads model / serial /
+    hardware version (`PrinterInfo 0x08/0x0b/0x0c`), builds
+    `#20001 V04.01,D11_Pro-IB27010469*` (`console::unlock_line`) and expects
+    `#20001:1*38#`. `--name … [--hw-version 04.01]` skips the SPP read;
+    `--dry-run` prints the line only. A name without the `D11_Pro-` prefix
+    is accepted by the firmware but renames the printer → the CLI warns.
+  * `print` / `image` / `batch` take `--console-port COM5`: the line is sent
+    before **every** job (the flag is cleared at PrintEnd).
+  * Unit tests cover the live reply strings/checksums, the `*`/name rules
+    (`V04.` literal, ≤ 20 chars, 10-char `[A-Z0-9]` tail), the framing
+    buffer, and a fake `ConsoleLink` end-to-end with the mock printer.
+* **Firmware patch** (`niimbot-protocol::firmware_patch`,
+  `niimbot firmware patch`): Rust port of `fw_patch.py` — same 5 patches,
+    5 presets, `--patch/--only/--bump-version`; recomputes payload + header
+    CRC32 and verifies container CRCs + diff scope. Dry-run by default;
+    `--flash` requires typing `flash` (or `--yes`). Output is byte-identical
+    to the Python-built `D11_Pro_4.28_rfid_unlock*.bin` images (verified:
+    payload `F1E5423E` / header `BCA87DF1` / whole `EC5B65A1`; `_all`
+    `EE0DBC62`; `_v429` header `04141A94`).
+* **NTAG213 tag payload** (`niimbot-protocol::rfid_tag`, `niimbot rfid-tag`):
+  Rust port of `rfid_tag_tool.py` — TEA-ECB with the `0x207A8` key, CRC32
+    pair, layout accessors, `reset --new-uuid`, `make` (alias `clone`), 120
+    bytes out (`--out` for an NFC writer). Cross-checked against the Python
+    vector (`make 58 186 1 PC0IB17312001558 08152233 "88 1d 25 9b a3 1e 10 80"`
+    → identical ciphertext; `reset --new-uuid` → identical ciphertext).
+* **`niimbot rfid`** now prints `used <n> / limit <m>  (remaining <r>)` and
+  warns at/over the limit (`0xDB 14 WriteRfidFail`); JSON adds `remaining`
+  and `warnings`.
 
 ## 5. Wiki reference
 
@@ -425,7 +467,8 @@ The counter exists in two places:
 1. Read NTAG213 pages 5–34 (120 bytes) with a phone NFC app or USB reader
    (PWD_AUTH password `0x12345678`, PACK `0x5555`; the printer sends
    `PWD_AUTH` before every read, so the pages are likely read-protected).
-2. `python analysis/tools/rfid_tag_tool.py reset <240-hex> 0 --new-uuid` →
+2. `python analysis/tools/rfid_tag_tool.py reset <240-hex> 0 --new-uuid` (or
+   `niimbot rfid-tag reset <240-hex> --used 0 --new-uuid`, same output) →
    decrypts (TEA key), sets `used = 0`, flips the last payload UUID byte
    (`0x0F`) so the printer's history-record lookup misses and a fresh record
    is created with `used = 0`, recomputes both CRC32s, re-encrypts and prints
@@ -467,6 +510,7 @@ it. Flash via the existing `0xF5`/`0x90..0x9E` path (`niimbot firmware --flash
 go-ahead; verify with a label.
 
 **Builder (2026-12-26, offline, not flashed):** `analysis/tools/fw_patch.py`
+(or the Rust CLI port `niimbot firmware patch`, §4.1 — byte-identical output)
 produces a patched 4.28 container with recomputed payload/header CRC32 and
 verification (`list` / `build` / `verify`). The default `unlock` preset applies
 the three bit-19 suppressions (`no_bit19_verify` `0x0101F22C` `11 43 → 00 00`,

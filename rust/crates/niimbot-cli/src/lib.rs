@@ -17,13 +17,14 @@ pub use niimbot_protocol::firmware::{
     check_compatibility as check_firmware_compat, model_compatible as firmware_model_compatible,
     plan_image as plan_firmware, FirmwarePlan,
 };
+use niimbot_protocol::{console, firmware_patch, payload::RfidInfo, rfid_tag};
 use niimbot_render::{
     quantize_luminance, render, render_gray, render_gray_with_dpi, render_with_dpi, row_stride,
     Document, GrayRendered, Rendered,
 };
 use niimbot_transport::{
-    MockTransport, PrintOptions, PrinterSession, PrinterStatus, Transport,
-    FIRMWARE_CHUNK_SIZE,
+    ConsoleLink, MockTransport, PrintOptions, PrinterSession, PrinterStatus, Transport,
+    CONSOLE_COMMAND_TIMEOUT, FIRMWARE_CHUNK_SIZE,
 };
 
 #[cfg(feature = "ble")]
@@ -65,8 +66,12 @@ pub enum Command {
     Image(ImageArgs),
     /// Validate (default) or flash a 0x18 firmware image over --port/--address/--mock.
     Firmware(FirmwareArgs),
+    /// Set the USB-CDC console `#20001` RFID bypass flag (D11 Pro; per job).
+    Unlock(UnlockArgs),
     /// Read the roll RFID tag (`0x1A` -> `0x1B`; D11 Pro 4.28 layout).
     Rfid(RfidArgs),
+    /// NTAG213 roll-tag payload tool (TEA + CRC32): show/encrypt/reset/make.
+    RfidTag(RfidTagArgs),
     /// Read the RFID success counters (`0x54` -> `0x64`).
     Times(TimesArgs),
     /// Read or change the sound settings (`0x58` -> `0x68`; D11 Pro 4.28).
@@ -137,6 +142,10 @@ pub struct PrintArgs {
     /// Print the 16-level grayscale path instead of the 1-bit bitmap.
     #[arg(long)]
     pub gray: bool,
+    /// USB-CDC console port (e.g. COM5): send the `#20001` RFID unlock line
+    /// before the job (`[0x207ec+0xb]` is cleared at PrintEnd, so per job).
+    #[arg(long)]
+    pub console_port: Option<String>,
 }
 
 /// `niimbot batch` arguments.
@@ -166,6 +175,10 @@ pub struct BatchArgs {
     /// Override the document resolution.
     #[arg(long)]
     pub dpi: Option<u32>,
+    /// USB-CDC console port (e.g. COM5): send the `#20001` RFID unlock line
+    /// before each job (`[0x207ec+0xb]` is cleared at PrintEnd, so per job).
+    #[arg(long)]
+    pub console_port: Option<String>,
 }
 
 /// `niimbot scan` arguments.
@@ -186,12 +199,14 @@ pub struct StatusArgs {
     pub json: bool,
 }
 
-/// `niimbot firmware` arguments.
+/// `niimbot firmware` arguments: flat validate/flash form (`--file … --flash`)
+/// or the `patch` subcommand.
 #[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 pub struct FirmwareArgs {
     /// Firmware image (`0x18` signature, plain little-endian header).
     #[arg(short, long)]
-    pub file: PathBuf,
+    pub file: Option<PathBuf>,
     #[command(flatten)]
     pub target: TargetArgs,
     /// Actually write the image to the printer. Without this flag the command
@@ -201,6 +216,175 @@ pub struct FirmwareArgs {
     /// Bypass the model/version guard (dangerous: a wrong image bricks the printer).
     #[arg(long)]
     pub force: bool,
+    #[command(subcommand)]
+    pub command: Option<FirmwareCommand>,
+}
+
+/// `niimbot firmware <subcommand>`.
+#[derive(Debug, Subcommand)]
+pub enum FirmwareCommand {
+    /// Build a patched image from the R5 patch table (dry-run by default;
+    /// `--flash` writes it to the printer after confirmation).
+    Patch(FirmwarePatchArgs),
+}
+
+/// `niimbot firmware patch` arguments.
+#[derive(Debug, Args)]
+pub struct FirmwarePatchArgs {
+    /// Source firmware image (plain `0x18` container, D11 Pro 4.28).
+    /// Default: `local/firmware/D11_Pro_4.28.bin` (or `../local/firmware/...`
+    /// when run from the `rust/` directory).
+    #[arg(long = "in")]
+    pub input: Option<PathBuf>,
+    /// Output path (default: `<input>_rfid_<preset>[_vNNN].bin` next to the input).
+    #[arg(short, long)]
+    pub out: Option<PathBuf>,
+    /// Patch preset: unlock (default), unlock_all, limit_only, nowrite, errorword.
+    #[arg(long, default_value = firmware_patch::DEFAULT_PRESET)]
+    pub preset: String,
+    /// Extra patch name (repeatable): no_bit19_verify, no_bit19_account,
+    /// no_bit19_sync, no_tag_writeback, ignore_errorword.
+    #[arg(long = "patch", value_name = "NAME")]
+    pub patches: Vec<String>,
+    /// Use only the --patch entries and ignore the preset.
+    #[arg(long)]
+    pub only: bool,
+    /// Write version +1 (e.g. 4.29) in case the printer refuses an equal-version flash.
+    #[arg(long)]
+    pub bump_version: bool,
+    /// List the patches and presets, then exit.
+    #[arg(long)]
+    pub list: bool,
+    /// Flash the patched image to the printer after building (asks for confirmation).
+    #[arg(long)]
+    pub flash: bool,
+    /// Skip the interactive flash confirmation (non-interactive use).
+    #[arg(long)]
+    pub yes: bool,
+    /// Bypass the model/version guard when flashing.
+    #[arg(long)]
+    pub force: bool,
+    #[command(flatten)]
+    pub target: TargetArgs,
+}
+
+/// `niimbot unlock` arguments (USB-CDC console `#20001` RFID bypass flag).
+#[derive(Debug, Args)]
+pub struct UnlockArgs {
+    /// USB-CDC debug console port (e.g. COM5, USB VID:PID 3513:0001).
+    #[arg(long)]
+    pub console_port: Option<String>,
+    /// Device name for `#20001 V04.01,<name>*` (default: `<model prefix><serial>`
+    /// read from the printer over the SPP target).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Hardware version for the `V04.01` prefix (default: `PrinterInfo 0x0c`,
+    /// or `04.01` when --name is given without --port).
+    #[arg(long, value_parser = parse_hw_version_arg)]
+    pub hw_version: Option<(u8, u8)>,
+    /// Print the console line only; do not open the console port.
+    #[arg(long)]
+    pub dry_run: bool,
+    /// Reply timeout in milliseconds.
+    #[arg(long, default_value_t = 3000)]
+    pub timeout_ms: u64,
+    #[command(flatten)]
+    pub target: TargetArgs,
+}
+
+/// `niimbot rfid-tag` arguments (NTAG213 roll-tag payload tool).
+#[derive(Debug, Args)]
+pub struct RfidTagArgs {
+    #[command(subcommand)]
+    pub command: RfidTagCommand,
+}
+
+/// `niimbot rfid-tag <subcommand>`.
+#[derive(Debug, Subcommand)]
+pub enum RfidTagCommand {
+    /// Decrypt a 240-hex payload (pages 5..34) and print its fields.
+    Show(RfidTagHexArgs),
+    /// Decrypt a 240-hex payload to the plaintext 120 bytes.
+    Decrypt(RfidTagHexArgs),
+    /// Encrypt a 120-byte plaintext payload (240 hex) to pages 5..34.
+    Encrypt(RfidTagHexArgs),
+    /// Decrypt, set `used` (default 0), optionally flip the UUID marker
+    /// (--new-uuid), fix CRCs and re-encrypt — 120 bytes ready to write.
+    Reset(RfidTagResetArgs),
+    /// Build a fresh payload from fields (new/cloned roll tag, valid CRC32s).
+    #[command(visible_alias = "clone")]
+    Make(RfidTagMakeArgs),
+}
+
+/// `niimbot rfid-tag show|decrypt|encrypt` arguments.
+#[derive(Debug, Args)]
+pub struct RfidTagHexArgs {
+    /// 240 hex characters (120 bytes): NTAG213 pages 5..34.
+    pub hex: String,
+    /// Also write the 120 raw bytes to this file.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+}
+
+/// `niimbot rfid-tag reset` arguments.
+#[derive(Debug, Args)]
+pub struct RfidTagResetArgs {
+    /// 240 hex characters (120 bytes) read from the tag (encrypted).
+    pub hex: String,
+    /// New `used` counter value.
+    #[arg(long, default_value_t = 0)]
+    pub used: u16,
+    /// Flip the last payload UUID byte (0x0f) so the printer's history record
+    /// lookup misses and a fresh `used = 0` record is created.
+    #[arg(long)]
+    pub new_uuid: bool,
+    /// Also write the new encrypted 120 raw bytes to this file.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+}
+
+/// `niimbot rfid-tag make` arguments.
+#[derive(Debug, Args)]
+pub struct RfidTagMakeArgs {
+    /// `used` counter (default 0).
+    #[arg(long, default_value_t = 0)]
+    pub used: u16,
+    /// Capacity limit (default 186).
+    #[arg(long, default_value_t = 186)]
+    pub limit: u16,
+    /// Paper type byte (default 1).
+    #[arg(long = "type", default_value_t = 1)]
+    pub paper_type: u8,
+    /// Serial number (up to 15 chars).
+    #[arg(long)]
+    pub serial: String,
+    /// Barcode (up to 12 chars).
+    #[arg(long)]
+    pub barcode: String,
+    /// Payload UUID bytes as hex (e.g. `88 1d 25 9b a3 1e 10 80`).
+    #[arg(long)]
+    pub uuid: String,
+    /// Paper name (default `T14x40`).
+    #[arg(long, default_value = "T14x40")]
+    pub paper_name: String,
+    /// Print density byte (default 3).
+    #[arg(long, default_value_t = 3)]
+    pub density: u8,
+    /// Width in mm (default 14).
+    #[arg(long, default_value_t = 14)]
+    pub width: u8,
+    /// Height in mm (default 40).
+    #[arg(long, default_value_t = 40)]
+    pub height: u8,
+    /// Print limit byte (default 0).
+    #[arg(long, default_value_t = 0)]
+    pub print_limit: u8,
+    /// Gap in mm (default 2).
+    #[arg(long, default_value_t = 2)]
+    pub gap: u8,
+    /// Also write the encrypted 120 raw bytes to this file.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
 }
 
 /// `niimbot rfid` arguments.
@@ -272,6 +456,10 @@ pub struct ImageArgs {
     /// Print the 16-level grayscale path instead of the 1-bit bitmap.
     #[arg(long)]
     pub gray: bool,
+    /// USB-CDC console port (e.g. COM5): send the `#20001` RFID unlock line
+    /// before the job (`[0x207ec+0xb]` is cleared at PrintEnd, so per job).
+    #[arg(long)]
+    pub console_port: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1000,10 +1188,16 @@ async fn run_firmware_connected<T: Transport>(
 }
 
 async fn firmware_command(args: FirmwareArgs) -> Result<()> {
-    let data = std::fs::read(&args.file)
-        .with_context(|| format!("reading firmware image {}", args.file.display()))?;
+    if let Some(FirmwareCommand::Patch(patch_args)) = args.command {
+        return firmware_patch_command(patch_args).await;
+    }
+    let Some(file) = args.file.as_deref() else {
+        bail!("--file <IMAGE> is required (or use `niimbot firmware patch ...`)");
+    };
+    let data = std::fs::read(file)
+        .with_context(|| format!("reading firmware image {}", file.display()))?;
     let plan = plan_firmware(&data)?;
-    println!("firmware: {}", args.file.display());
+    println!("firmware: {}", file.display());
     println!(
         "header: signature 0x18, version {}.{:02} (raw {} / 0x{:04x}), model {} (0x{:04x})",
         plan.major,
@@ -1145,10 +1339,22 @@ pub async fn run(cli: Cli) -> Result<()> {
             };
             if args.gray {
                 let gray = render_gray_template(&doc, args.dpi)?;
-                print_gray_to_target(&args.target, &gray, &options).await
+                print_gray_to_target_with_console(
+                    &args.target,
+                    args.console_port.as_deref(),
+                    &gray,
+                    &options,
+                )
+                .await
             } else {
                 let rendered = render_template(&doc, args.dpi)?;
-                print_to_target(&args.target, &rendered, &options).await
+                print_to_target_with_console(
+                    &args.target,
+                    args.console_port.as_deref(),
+                    &rendered,
+                    &options,
+                )
+                .await
             }
         }
         Command::Batch(args) => {
@@ -1164,7 +1370,13 @@ pub async fn run(cli: Cli) -> Result<()> {
                 speed: args.speed,
             };
             println!("{} labels from {}", items.len(), args.csv.display());
-            batch_to_target(&args.target, &items, &options).await
+            batch_to_target_with_console(
+                &args.target,
+                args.console_port.as_deref(),
+                &items,
+                &options,
+            )
+            .await
         }
         Command::Scan(args) => scan_command(args).await,
         Command::Status(args) => status_command(args).await,
@@ -1176,14 +1388,28 @@ pub async fn run(cli: Cli) -> Result<()> {
             };
             if args.gray {
                 let gray = image_to_gray(&args.input)?;
-                print_gray_to_target(&args.target, &gray, &options).await
+                print_gray_to_target_with_console(
+                    &args.target,
+                    args.console_port.as_deref(),
+                    &gray,
+                    &options,
+                )
+                .await
             } else {
                 let rendered = image_to_rendered(&args.input)?;
-                print_to_target(&args.target, &rendered, &options).await
+                print_to_target_with_console(
+                    &args.target,
+                    args.console_port.as_deref(),
+                    &rendered,
+                    &options,
+                )
+                .await
             }
         }
         Command::Firmware(args) => firmware_command(args).await,
+        Command::Unlock(args) => unlock_command(args).await,
         Command::Rfid(args) => rfid_command(args).await,
+        Command::RfidTag(args) => rfid_tag_command(args),
         Command::Times(args) => times_command(args).await,
         Command::Sound(args) => sound_command(args).await,
         Command::Pause(args) => pause_command(args, false).await,
@@ -1235,8 +1461,36 @@ fn hex_bytes(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn hex_spaced(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Warnings for a roll RFID tag (empty when the roll is fresh).
+pub fn rfid_warnings(info: &RfidInfo) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if info.used > info.limit {
+        warnings.push(format!(
+            "used {} > limit {}: the D11 Pro firmware blocks printing (0xDB 14 WriteRfidFail); \
+             options: `niimbot unlock --console-port COM5` before each job, a patched image, or a tag reset",
+            info.used, info.limit
+        ));
+    } else if info.used == info.limit {
+        warnings.push(format!(
+            "used {} == limit {}: the next print reaches the limit and is blocked (0xDB 14 WriteRfidFail)",
+            info.used, info.limit
+        ));
+    }
+    warnings
+}
+
 async fn rfid_report<T: Transport>(session: &mut PrinterSession<T>, json: bool) -> Result<()> {
     let info = session.rfid_info().await?;
+    let remaining = info.limit.saturating_sub(info.used);
+    let warnings = rfid_warnings(&info);
     if json {
         println!(
             "{}",
@@ -1246,15 +1500,601 @@ async fn rfid_report<T: Transport>(session: &mut PrinterSession<T>, json: bool) 
                 "serial": info.serial,
                 "limit": info.limit,
                 "used": info.used,
+                "remaining": remaining,
                 "label_type": info.label_type,
+                "warnings": warnings,
             }))?
         );
     } else {
         println!("rfid: uuid {}  barcode {}", hex_bytes(&info.uuid), info.barcode);
         println!("  serial {}", info.serial);
-        println!("  capacity {}  used {}  type {}", info.limit, info.used, info.label_type);
-        if info.used > info.limit {
-            println!("  warning: used > capacity (D11 Pro firmware blocks printing: error 0x14)");
+        println!(
+            "  used {} / limit {}  (remaining {})  type {}",
+            info.used, info.limit, remaining, info.label_type
+        );
+        for warning in &warnings {
+            println!("  warning: {warning}");
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// USB-CDC console `#20001` unlock
+// ---------------------------------------------------------------------------
+
+/// Parse a `--hw-version` value (`04.01`, `4.1`, `4.01`).
+fn parse_hw_version_arg(value: &str) -> Result<(u8, u8), String> {
+    let (major, minor) = value
+        .split_once('.')
+        .ok_or_else(|| format!("expected MAJOR.MINOR (e.g. 04.01), got {value:?}"))?;
+    let major: u8 = major
+        .parse()
+        .map_err(|_| format!("bad hardware major version {major:?}"))?;
+    let minor: u8 = minor
+        .parse()
+        .map_err(|_| format!("bad hardware minor version {minor:?}"))?;
+    Ok((major, minor))
+}
+
+/// Read the `#20001` identity from the printer: `<model prefix><serial>` and
+/// the hardware version (`PrinterInfo 0x08`, `0x0b`, `0x0c`).
+pub async fn console_identity_from_session<T: Transport>(
+    session: &mut PrinterSession<T>,
+) -> Result<(String, (u8, u8))> {
+    let model_frame = session
+        .printer_info(0x08)
+        .await
+        .context("PrinterInfo 0x08 (model id)")?;
+    let model = parse_printer_model_id(&model_frame.data)
+        .with_context(|| format!("unexpected model id reply {:02x?}", model_frame.data))?;
+    let serial_frame = session
+        .printer_info(0x0b)
+        .await
+        .context("PrinterInfo 0x0b (serial number)")?;
+    let serial = String::from_utf8_lossy(&serial_frame.data)
+        .trim_matches(|c: char| c == '\0' || c.is_whitespace())
+        .to_string();
+    let hw_frame = session
+        .printer_info(0x0c)
+        .await
+        .context("PrinterInfo 0x0c (hardware version)")?;
+    let hw = niimbot_protocol::firmware::parse_hardware_version_response(&hw_frame.data)
+        .with_context(|| format!("unexpected hardware version reply {:02x?}", hw_frame.data))?;
+    let name = console::console_name(model, &serial)?;
+    Ok((name, hw))
+}
+
+/// Result of sending the `#20001` unlock line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnlockOutcome {
+    /// Line sent (without CRLF), e.g. `#20001 V04.01,D11_Pro-IB27010469*`.
+    pub line: String,
+    /// Reply line received, e.g. `#20001:1*38#`.
+    pub reply: String,
+    /// `true` for `#20001:1` (flag set), `false` for `#20001:0` (rejected).
+    pub accepted: bool,
+}
+
+/// Send one `#20001` line through a console link and parse the reply.
+pub fn send_unlock_line(
+    console: &mut dyn ConsoleLink,
+    line: &str,
+    timeout: std::time::Duration,
+) -> Result<UnlockOutcome> {
+    let link = console.describe();
+    let reply = console
+        .send_command(line, timeout)
+        .map_err(anyhow::Error::from)
+        .with_context(|| format!("sending {line:?} to {link}"))?;
+    let accepted = console::parse_unlock_reply(&reply).with_context(|| {
+        format!(
+            "unexpected reply from {link}: {reply:?} (expected #20001:1*NN# or #20001:0*NN#)"
+        )
+    })?;
+    Ok(UnlockOutcome {
+        line: line.to_string(),
+        reply,
+        accepted,
+    })
+}
+
+/// Open the USB-CDC console port (`UsbConsole`), send `line` and return the
+/// parsed reply.
+pub fn unlock_on_port(
+    port: &str,
+    line: &str,
+    timeout: std::time::Duration,
+) -> Result<UnlockOutcome> {
+    #[cfg(feature = "serial")]
+    {
+        let mut console = niimbot_transport::UsbConsole::open(port).map_err(anyhow::Error::from)?;
+        send_unlock_line(&mut console, line, timeout)
+    }
+    #[cfg(not(feature = "serial"))]
+    {
+        let _ = (port, line, timeout);
+        bail!("this build has no serial support; rebuild with --features serial")
+    }
+}
+
+/// Send the `#20001` unlock line using the identity read from `session`
+/// (`PrinterInfo 0x08/0x0b/0x0c`) over any [`ConsoleLink`] (offline-testable
+/// with a fake link), then verify the `#20001:1` reply.
+pub async fn unlock_with_session_on<T: Transport>(
+    session: &mut PrinterSession<T>,
+    console: &mut dyn ConsoleLink,
+    timeout: std::time::Duration,
+) -> Result<UnlockOutcome> {
+    let (name, hw) = console_identity_from_session(session)
+        .await
+        .context("reading the printer identity for #20001 (needs a D11 Pro over SPP)")?;
+    let line = console::unlock_line(hw, &name)?;
+    let outcome = send_unlock_line(console, &line, timeout)?;
+    if !outcome.accepted {
+        bail!(
+            "the console rejected {line:?} with {:?} (#20001:0); the flag stays unchanged. \
+             The device name needs the model prefix (D11_Pro-) and 10 trailing [A-Z0-9] chars, \
+             the hardware version must be V04.xx.",
+            outcome.reply
+        );
+    }
+    Ok(outcome)
+}
+
+/// Open the USB-CDC console port and send the `#20001` unlock line with the
+/// identity read from `session`.
+pub async fn unlock_with_session<T: Transport>(
+    session: &mut PrinterSession<T>,
+    console_port: &str,
+    timeout: std::time::Duration,
+) -> Result<UnlockOutcome> {
+    #[cfg(feature = "serial")]
+    {
+        let mut console =
+            niimbot_transport::UsbConsole::open(console_port).map_err(anyhow::Error::from)?;
+        unlock_with_session_on(session, &mut console, timeout).await
+    }
+    #[cfg(not(feature = "serial"))]
+    {
+        let _ = (session, console_port, timeout);
+        bail!("this build has no serial support; rebuild with --features serial")
+    }
+}
+
+async fn unlock_command(args: UnlockArgs) -> Result<()> {
+    let (name, queried_hw) = match args.name.clone() {
+        Some(name) => (name, None),
+        None => {
+            if args.target.address.is_none() && args.target.port.is_none() {
+                bail!(
+                    "unlock: pass --name D11_Pro-<serial> (and optionally --hw-version 04.01) or a printer \
+                     target (--port COM4 / --address ...) so the model prefix and serial can be read"
+                );
+            }
+            let (name, hw) = with_target_session!(&args.target, |session| {
+                console_identity_from_session(&mut session).await
+            })?;
+            (name, Some(hw))
+        }
+    };
+    let hw = args
+        .hw_version
+        .or(queried_hw)
+        .unwrap_or(console::DEFAULT_HW_VERSION);
+    let line = console::unlock_line(hw, &name)?;
+    if console::name_model_prefix(&name).is_none() {
+        println!(
+            "warning: device name {name:?} has no model prefix (D11_H-, Fust_H-, D11S_H-, D11_Pro-); \
+             #20001 will overwrite the persisted device name with it and the model-code lookup misses"
+        );
+    }
+    println!("console line: {line}");
+    if args.dry_run {
+        println!("dry run: nothing sent.");
+        return Ok(());
+    }
+    let Some(port) = args.console_port.as_deref() else {
+        bail!("--console-port is required (e.g. --console-port COM5); add --dry-run to only print the line");
+    };
+    let timeout = std::time::Duration::from_millis(args.timeout_ms);
+    let outcome = unlock_on_port(port, &line, timeout)?;
+    println!("{port}: -> {line}");
+    println!("{port}: <- {}", outcome.reply);
+    if !outcome.accepted {
+        bail!(
+            "the console rejected the unlock line ({:?}); check the device name prefix / tail and the \
+             hardware version (V04.xx)",
+            outcome.reply
+        );
+    }
+    println!(
+        "unlock flag set ([0x207ec+0xb] = 1): PrintStart/SetPageSize/PrintQuantity skip the RFID \
+         error-word check (0xDB 14) for the next job."
+    );
+    println!(
+        "note: the flag is cleared at PrintEnd and on power-off — send the line before every job \
+         (or pass --console-port to print/image/batch)."
+    );
+    Ok(())
+}
+
+/// Print one label, optionally sending the `#20001` console unlock line first
+/// (`--console-port`, re-sent before every job because PrintEnd clears it).
+pub async fn print_to_target_with_console(
+    target: &TargetArgs,
+    console_port: Option<&str>,
+    rendered: &Rendered,
+    options: &JobOptions,
+) -> Result<()> {
+    match console_port {
+        None => print_to_target(target, rendered, options).await,
+        Some(port) => {
+            with_target_session!(target, |session| {
+                let outcome = unlock_with_session(&mut session, port, CONSOLE_COMMAND_TIMEOUT).await?;
+                println!("console {port}: -> {}", outcome.line);
+                println!("console {port}: <- {}", outcome.reply);
+                print_rendered(&mut session, rendered, options).await
+            })
+        }
+    }
+}
+
+/// Print one grayscale label, optionally unlocking via the USB-CDC console first.
+pub async fn print_gray_to_target_with_console(
+    target: &TargetArgs,
+    console_port: Option<&str>,
+    gray: &GrayRendered,
+    options: &JobOptions,
+) -> Result<()> {
+    match console_port {
+        None => print_gray_to_target(target, gray, options).await,
+        Some(port) => {
+            with_target_session!(target, |session| {
+                let outcome = unlock_with_session(&mut session, port, CONSOLE_COMMAND_TIMEOUT).await?;
+                println!("console {port}: -> {}", outcome.line);
+                println!("console {port}: <- {}", outcome.reply);
+                print_gray_rendered(&mut session, gray, options).await
+            })
+        }
+    }
+}
+
+/// Print a batch, unlocking via the USB-CDC console before each label.
+pub async fn batch_to_target_with_console(
+    target: &TargetArgs,
+    console_port: Option<&str>,
+    items: &[BatchItem],
+    options: &JobOptions,
+) -> Result<()> {
+    match console_port {
+        None => batch_to_target(target, items, options).await,
+        Some(port) => {
+            with_target_session!(target, |session| {
+                for (index, item) in items.iter().enumerate() {
+                    let outcome =
+                        unlock_with_session(&mut session, port, CONSOLE_COMMAND_TIMEOUT).await?;
+                    println!(
+                        "[{}/{}] console {port}: -> {} <- {}",
+                        index + 1,
+                        items.len(),
+                        outcome.line,
+                        outcome.reply
+                    );
+                    println!(
+                        "[{}/{}] {} ({}x{} dots)",
+                        index + 1,
+                        items.len(),
+                        item.name,
+                        item.rendered.width_px,
+                        item.rendered.height_px
+                    );
+                    print_rendered(&mut session, &item.rendered, options)
+                        .await
+                        .with_context(|| format!("label {} ({})", index + 1, item.name))?;
+                }
+                Ok(())
+            })
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Firmware patch subcommand (`niimbot firmware patch`)
+// ---------------------------------------------------------------------------
+
+/// Default output path for `firmware patch`: `<stem>_rfid_<preset>[_vNNN].bin`
+/// next to the input (`D11_Pro_4.28_rfid_unlock.bin`, matching the manifest in
+/// `analysis/d11pro_rfid_patch_image.md`).
+pub fn default_patch_output(
+    input: &Path,
+    preset: &str,
+    bump_version: bool,
+    result_version_raw: u16,
+) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("firmware");
+    let mut name = format!("{stem}_rfid_{preset}");
+    if bump_version {
+        let (major, minor) = niimbot_protocol::firmware::decode_version(result_version_raw);
+        name.push_str(&format!("_v{major}{minor:02}"));
+    }
+    name.push_str(".bin");
+    input.with_file_name(name)
+}
+
+fn print_firmware_patch_list() {
+    println!("patches:");
+    for patch in firmware_patch::PATCHES {
+        println!(
+            "  {:18} VA {:#010x} file {:#06x}  {} -> {}",
+            patch.name,
+            patch.va,
+            patch.file_offset(),
+            hex_spaced(patch.orig),
+            hex_spaced(patch.new)
+        );
+        println!("  {:18} {}", "", patch.description);
+    }
+    println!("presets:");
+    for (name, patches) in firmware_patch::PRESETS {
+        println!("  {:12} {}", name, patches.join(" + "));
+    }
+}
+
+/// Ask for explicit confirmation before writing a patched image to a printer
+/// (typing `flash` at the prompt, or `--yes`).
+fn confirm_flash(yes: bool) -> Result<()> {
+    if yes {
+        println!("--yes given: skipping the flash confirmation.");
+        return Ok(());
+    }
+    use std::io::Write as _;
+    eprint!("This will write the patched image to the printer. Type 'flash' to continue: ");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .context("reading the flash confirmation from stdin")?;
+    if answer.trim() != "flash" {
+        bail!("aborted: flash not confirmed (type 'flash' at the prompt, or pass --yes)");
+    }
+    Ok(())
+}
+
+/// Default D11 Pro 4.28 source image for `firmware patch`: relative to the
+/// repository root or to the `rust/` directory.
+fn default_firmware_input() -> Option<PathBuf> {
+    [
+        "local/firmware/D11_Pro_4.28.bin",
+        "../local/firmware/D11_Pro_4.28.bin",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|path| path.is_file())
+}
+
+async fn firmware_patch_command(args: FirmwarePatchArgs) -> Result<()> {
+    if args.list {
+        print_firmware_patch_list();
+        return Ok(());
+    }
+    let names = firmware_patch::select_patches(Some(&args.preset), &args.patches, args.only)?;
+    let input = match args.input.clone().or_else(default_firmware_input) {
+        Some(path) => path,
+        None => bail!(
+            "no firmware image found: pass --in <D11_Pro_4.28.bin> \
+             (defaults tried: local/firmware/D11_Pro_4.28.bin, ../local/firmware/D11_Pro_4.28.bin)"
+        ),
+    };
+    let src = std::fs::read(&input)
+        .with_context(|| format!("reading firmware image {}", input.display()))?;
+    let patched = firmware_patch::build_patched(&src, &names, args.bump_version)?;
+    let plan = plan_firmware(&patched.bytes).context("validating the patched image")?;
+    let preset_label = if args.only { "custom" } else { args.preset.as_str() };
+    let out = args.out.clone().unwrap_or_else(|| {
+        default_patch_output(&input, preset_label, args.bump_version, plan.version_raw)
+    });
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+    }
+    std::fs::write(&out, &patched.bytes)
+        .with_context(|| format!("writing {}", out.display()))?;
+    println!(
+        "wrote {} ({} bytes); patches: {}",
+        out.display(),
+        patched.bytes.len(),
+        names.join(", ")
+    );
+    println!(
+        "source whole-file CRC32 {:08X} -> {:08X}",
+        niimbot_protocol::crc32(&src),
+        plan.whole_crc32
+    );
+    let report =
+        firmware_patch::verify_patched(&src, &patched.bytes, &patched.applied, args.bump_version);
+    print!("{report}");
+    if !report.ok {
+        bail!("the patched image failed verification (see FAIL lines above)");
+    }
+    println!(
+        "patched image: version {}.{:02} (raw {}), model {} (0x{:04x}), {} payload bytes, {} chunk(s) x <= {} bytes",
+        plan.major, plan.minor, plan.version_raw, plan.model_id, plan.model_id,
+        plan.payload_len, plan.chunks, FIRMWARE_CHUNK_SIZE
+    );
+    if !args.flash {
+        println!(
+            "dry run: nothing sent to a printer. Re-run with --flash --port COM4 [--force] \
+             (asks for confirmation) to write it."
+        );
+        return Ok(());
+    }
+    confirm_flash(args.yes)?;
+    if args.target.mock {
+        let printer = MockPrinter::new().with_identity(531, 4, 27);
+        let transport = MockTransport::new(printer);
+        let mut session = PrinterSession::new(transport);
+        let status = connect_and_status(&mut session).await?;
+        run_firmware_connected(&mut session, &status, &plan, &patched.bytes, args.force).await
+    } else if let Some(address) = args.target.address.as_deref() {
+        let (mut session, status) = ble_session_for_firmware(address).await?;
+        run_firmware_connected(&mut session, &status, &plan, &patched.bytes, args.force).await
+    } else if let Some(port) = args.target.port.as_deref() {
+        let (mut session, status) = serial_session_for_firmware(port).await?;
+        run_firmware_connected(&mut session, &status, &plan, &patched.bytes, args.force).await
+    } else {
+        bail!("--flash needs a target: --port COM4, --address <BLE address>, or --mock")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RFID tag payload tool (`niimbot rfid-tag`)
+// ---------------------------------------------------------------------------
+
+fn parse_hex_bytes(text: &str) -> Result<Vec<u8>> {
+    let clean: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if !clean.len().is_multiple_of(2) {
+        bail!("odd number of hex digits ({})", clean.len());
+    }
+    let bytes = clean.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for i in (0..bytes.len()).step_by(2) {
+        let pair = std::str::from_utf8(&bytes[i..i + 2]).context("hex input is not ASCII")?;
+        out.push(u8::from_str_radix(pair, 16).with_context(|| format!("bad hex byte {pair:?}"))?);
+    }
+    Ok(out)
+}
+
+fn parse_tag_hex(hex: &str) -> Result<[u8; rfid_tag::PAYLOAD_LEN]> {
+    let bytes = parse_hex_bytes(hex)?;
+    let len = bytes.len();
+    bytes.try_into().map_err(|_| {
+        anyhow::anyhow!(
+            "need 120 bytes (240 hex chars) of NTAG213 pages 5..34, got {len} bytes"
+        )
+    })
+}
+
+fn print_tag_payload(payload: &rfid_tag::TagPayload) {
+    println!(
+        "used={} limit={} type={} density={}",
+        payload.used(),
+        payload.limit(),
+        payload.paper_type(),
+        payload.density()
+    );
+    println!("uuid={}", hex_spaced(&payload.uuid()));
+    println!(
+        "serial='{}' barcode='{}'",
+        payload.serial(),
+        payload.barcode()
+    );
+    println!(
+        "paper='{}' width={} height={} print_limit={} gap={}",
+        payload.paper_name(),
+        payload.width_mm(),
+        payload.height_mm(),
+        payload.print_limit(),
+        payload.gap_mm()
+    );
+    println!(
+        "crc1_ok={} crc2_ok={} crc1=0x{:08x} crc2=0x{:08x}",
+        payload.crc1_ok(),
+        payload.crc2_ok(),
+        payload.crc1(),
+        payload.crc2()
+    );
+    println!("raw: {}", hex_bytes(payload.as_bytes()));
+}
+
+fn write_raw_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+    }
+    std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
+    println!("wrote {} ({} bytes)", path.display(), bytes.len());
+    Ok(())
+}
+
+fn rfid_tag_command(args: RfidTagArgs) -> Result<()> {
+    match args.command {
+        RfidTagCommand::Show(a) => {
+            let cipher = parse_tag_hex(&a.hex)?;
+            let payload = rfid_tag::TagPayload::from_encrypted(&cipher);
+            print_tag_payload(&payload);
+            if let Some(out) = &a.out {
+                write_raw_bytes(out, payload.as_bytes())?;
+            }
+        }
+        RfidTagCommand::Decrypt(a) => {
+            let cipher = parse_tag_hex(&a.hex)?;
+            let payload = rfid_tag::TagPayload::from_encrypted(&cipher);
+            println!("{}", hex_bytes(payload.as_bytes()));
+            print_tag_payload(&payload);
+            if let Some(out) = &a.out {
+                write_raw_bytes(out, payload.as_bytes())?;
+            }
+        }
+        RfidTagCommand::Encrypt(a) => {
+            let plain = parse_tag_hex(&a.hex)?;
+            let payload = rfid_tag::TagPayload::from_bytes(plain);
+            let encrypted = payload.encrypted();
+            println!("{}", hex_bytes(&encrypted));
+            if let Some(out) = &a.out {
+                write_raw_bytes(out, &encrypted)?;
+            }
+        }
+        RfidTagCommand::Reset(a) => {
+            let cipher = parse_tag_hex(&a.hex)?;
+            let mut payload = rfid_tag::TagPayload::from_encrypted(&cipher);
+            println!("old used={}", payload.used());
+            payload.set_used(a.used);
+            if a.new_uuid {
+                payload.flip_uuid_marker();
+                println!(
+                    "uuid flipped -> {} (new printer history record)",
+                    hex_spaced(&payload.uuid())
+                );
+            }
+            payload.fix_crc();
+            print_tag_payload(&payload);
+            let encrypted = payload.encrypted();
+            println!("new encrypted pages 5..34: {}", hex_bytes(&encrypted));
+            if let Some(out) = &a.out {
+                write_raw_bytes(out, &encrypted)?;
+            }
+        }
+        RfidTagCommand::Make(a) => {
+            let uuid = parse_hex_bytes(&a.uuid)?;
+            let template = rfid_tag::TagTemplate {
+                used: a.used,
+                limit: a.limit,
+                paper_type: a.paper_type,
+                serial: a.serial,
+                barcode: a.barcode,
+                uuid,
+                density: a.density,
+                paper_name: a.paper_name,
+                width_mm: a.width,
+                height_mm: a.height,
+                print_limit: a.print_limit,
+                gap_mm: a.gap,
+            };
+            let payload = template.build();
+            print_tag_payload(&payload);
+            let encrypted = payload.encrypted();
+            println!("encrypted: {}", hex_bytes(&encrypted));
+            if let Some(out) = &a.out {
+                write_raw_bytes(out, &encrypted)?;
+            }
         }
     }
     Ok(())

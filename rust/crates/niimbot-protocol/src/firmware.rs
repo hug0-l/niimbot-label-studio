@@ -220,6 +220,16 @@ pub fn parse_software_version_response(data: &[u8]) -> Option<(u8, u8)> {
     }
 }
 
+/// Parse a `PrinterInfo 0x0c` hardware-version response on the D11 Pro
+/// (`[major, minor]`, e.g. `04 01` -> 4.1; the `#20001` console line prints
+/// it as `V04.01`).
+pub fn parse_hardware_version_response(data: &[u8]) -> Option<(u8, u8)> {
+    match data {
+        [major, minor, ..] => Some((*major, *minor)),
+        _ => None,
+    }
+}
+
 /// Whether the printer model id can accept an image with `image_model`.
 ///
 /// D11_H (528) and D11_Pro (531) share the same 4.28 official image whose

@@ -387,3 +387,322 @@ async fn mock_info_and_control_commands_run() {
         run(cli).await.unwrap_or_else(|e| panic!("{args:?}: {e}"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// R5 software path: USB-CDC console unlock, firmware patch, RFID tag payload
+// ---------------------------------------------------------------------------
+
+use niimbot_transport::console::{ConsoleError, ConsoleLink, CONSOLE_COMMAND_TIMEOUT};
+
+/// Fake console link recording the lines it is asked to send.
+struct FakeConsole {
+    reply: String,
+    sent: Vec<String>,
+}
+
+impl FakeConsole {
+    fn new(reply: &str) -> Self {
+        Self {
+            reply: reply.to_string(),
+            sent: Vec::new(),
+        }
+    }
+}
+
+impl ConsoleLink for FakeConsole {
+    fn send_command(
+        &mut self,
+        line: &str,
+        _timeout: std::time::Duration,
+    ) -> Result<String, ConsoleError> {
+        self.sent.push(line.to_string());
+        Ok(self.reply.clone())
+    }
+
+    fn describe(&self) -> String {
+        "fake console".to_string()
+    }
+}
+
+/// Live ciphertext vector from the Python tool:
+/// `rfid_tag_tool.py make 58 186 1 PC0IB17312001558 08152233 "88 1d 25 9b a3 1e 10 80"`.
+const TAG_CIPHER_HEX: &str = "bba6bc698f71881c4bf4a06f7d9953580f138fc6a584569b0b8d65b54abbe4afeabebae8bb22ebc90a5e73cf078f5e9feabebae8bb22ebc9eabebae8bb22ebc9e28efbd6e5c7630c4d7cfdb68a543737eabebae8bb22ebc937b3ef45ce9926bceabebae8bb22ebc9eabebae8bb22ebc9f59a3ee72ed10bf1";
+const TAG_CIPHER_RESET_HEX: &str = "742fc763e017dbf9f7091cc8b14955b80f138fc6a584569b0b8d65b54abbe4afeabebae8bb22ebc90a5e73cf078f5e9feabebae8bb22ebc9eabebae8bb22ebc9e28efbd6e5c7630c4d7cfdb68a543737eabebae8bb22ebc937b3ef45ce9926bceabebae8bb22ebc9eabebae8bb22ebc95ef525db54dc3d01";
+
+#[tokio::test]
+async fn unlock_with_session_builds_the_live_line_and_parses_the_reply() {
+    let printer = niimbot_mock::MockPrinter::new().with_console_identity(531, "IB27010469", (4, 1));
+    let mut session = PrinterSession::new(MockTransport::new(printer));
+    connect_and_status(&mut session).await.expect("connect");
+    let mut console = FakeConsole::new("#20001:1*38#");
+    let outcome =
+        niimbot_cli::unlock_with_session_on(&mut session, &mut console, CONSOLE_COMMAND_TIMEOUT)
+            .await
+            .expect("unlock");
+    assert_eq!(outcome.line, "#20001 V04.01,D11_Pro-IB27010469*");
+    assert_eq!(console.sent, vec![outcome.line.clone()]);
+    assert_eq!(outcome.reply, "#20001:1*38#");
+    assert!(outcome.accepted);
+}
+
+#[tokio::test]
+async fn unlock_reply_zero_is_reported_as_rejected() {
+    let printer = niimbot_mock::MockPrinter::new().with_console_identity(531, "IB27010469", (4, 1));
+    let mut session = PrinterSession::new(MockTransport::new(printer));
+    connect_and_status(&mut session).await.expect("connect");
+    let mut console = FakeConsole::new("#20001:0*39#");
+    let err = niimbot_cli::unlock_with_session_on(&mut session, &mut console, CONSOLE_COMMAND_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("#20001:0"), "{err}");
+}
+
+#[test]
+fn send_unlock_line_rejects_bad_checksum_and_other_replies() {
+    let line = "#20001 V04.01,D11_Pro-IB27010469*";
+    let timeout = std::time::Duration::from_millis(10);
+    let mut bad_sum = FakeConsole::new("#20001:1*00#");
+    assert!(niimbot_cli::send_unlock_line(&mut bad_sum, line, timeout).is_err());
+    let mut not_a_reply = FakeConsole::new("rfid read success");
+    assert!(niimbot_cli::send_unlock_line(&mut not_a_reply, line, timeout).is_err());
+    let mut ok = FakeConsole::new("#20001:1*38#");
+    let outcome = niimbot_cli::send_unlock_line(&mut ok, line, timeout).expect("parsed");
+    assert!(outcome.accepted);
+}
+
+#[tokio::test]
+async fn cli_unlock_dry_run_and_print_console_port_parse() {
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "unlock",
+        "--name",
+        "D11_Pro-IB27010469",
+        "--dry-run",
+    ])
+    .expect("parse unlock");
+    run(cli).await.expect("run unlock dry run");
+
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "unlock",
+        "--name",
+        "D11_Pro-IB27010469",
+        "--hw-version",
+        "04.01",
+        "--dry-run",
+    ])
+    .expect("parse unlock with hw version");
+    run(cli).await.expect("run unlock dry run 2");
+
+    // --console-port is accepted by the print commands.
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "print",
+        "--template",
+        "x.json",
+        "--console-port",
+        "COM5",
+    ])
+    .expect("parse print --console-port");
+    match cli.command {
+        niimbot_cli::Command::Print(args) => assert_eq!(args.console_port.as_deref(), Some("COM5")),
+        other => panic!("expected Print, got {other:?}"),
+    }
+}
+
+#[test]
+fn rfid_warnings_cover_at_limit_and_over_limit() {
+    let mut info = niimbot_protocol::payload::RfidInfo {
+        uuid: [0u8; 8],
+        barcode: String::new(),
+        serial: String::new(),
+        limit: 186,
+        used: 58,
+        label_type: 1,
+    };
+    assert!(niimbot_cli::rfid_warnings(&info).is_empty());
+    info.used = 185;
+    assert!(niimbot_cli::rfid_warnings(&info).is_empty());
+    info.used = 186;
+    let warnings = niimbot_cli::rfid_warnings(&info);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("used 186 == limit 186"));
+    info.used = 200;
+    let warnings = niimbot_cli::rfid_warnings(&info);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("used 200 > limit 186"));
+    assert!(warnings[0].contains("0xDB 14"));
+}
+
+/// Synthetic `0x18` image holding the expected patch originals at every patch
+/// offset (size/CRC32 fields valid) so `firmware patch` can run offline.
+fn patchable_firmware() -> Vec<u8> {
+    use niimbot_protocol::crc32;
+    use niimbot_protocol::firmware_patch::PATCHES;
+    let payload_len = 0x1_8000usize;
+    let mut data = vec![0u8; 0x1C + payload_len];
+    data[0] = 0x18;
+    data[1..4].copy_from_slice(&[0x12, 0x34, 0x56]);
+    data[4..8].copy_from_slice(&(payload_len as u32).to_le_bytes());
+    data[0x14..0x16].copy_from_slice(&0x01ACu16.to_le_bytes());
+    data[0x16..0x18].copy_from_slice(&0x0210u16.to_le_bytes());
+    for patch in PATCHES {
+        let off = patch.file_offset();
+        data[off..off + patch.orig.len()].copy_from_slice(patch.orig);
+    }
+    let payload_crc = crc32(&data[0x1C..]);
+    data[8..12].copy_from_slice(&payload_crc.to_le_bytes());
+    let mut header = data[..0x18].to_vec();
+    header[1..4].fill(0);
+    let header_crc = crc32(&header);
+    data[0x18..0x1C].copy_from_slice(&header_crc.to_le_bytes());
+    data
+}
+
+#[tokio::test]
+async fn cli_firmware_patch_builds_and_verifies_offline() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let input = dir.path().join("fw.bin");
+    let out = dir.path().join("patched.bin");
+    std::fs::write(&input, patchable_firmware()).expect("write image");
+
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "firmware",
+        "patch",
+        "--in",
+        input.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--preset",
+        "unlock",
+    ])
+    .expect("parse firmware patch");
+    run(cli).await.expect("firmware patch dry run");
+
+    let bytes = std::fs::read(&out).expect("read patched");
+    assert!(niimbot_protocol::firmware_patch::validate(&bytes).is_empty());
+    assert_eq!(&bytes[0xF248..0xF24A], &[0x00, 0x00]);
+    assert_eq!(&bytes[0x14F92..0x14F94], &[0x19, 0xE0]);
+    assert_eq!(&bytes[0x17574..0x17576], &[0x09, 0xE0]);
+    assert_eq!(&bytes[0x17658..0x1765A], &[0x09, 0xE0]);
+
+    // --bump-version writes 4.29 (0x01AD) + a matching header CRC.
+    let out_bumped = dir.path().join("patched_v429.bin");
+    let cli = Cli::try_parse_from([
+        "niimbot",
+        "firmware",
+        "patch",
+        "--in",
+        input.to_str().unwrap(),
+        "--out",
+        out_bumped.to_str().unwrap(),
+        "--bump-version",
+    ])
+    .expect("parse bumped");
+    run(cli).await.expect("firmware patch bumped");
+    let bytes = std::fs::read(&out_bumped).expect("read bumped");
+    assert!(niimbot_protocol::firmware_patch::validate(&bytes).is_empty());
+    assert_eq!(u16::from_le_bytes(bytes[0x14..0x16].try_into().unwrap()), 0x01AD);
+}
+
+#[test]
+fn cli_binary_firmware_patch_flash_requires_confirmation() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let input = dir.path().join("fw.bin");
+    let out = dir.path().join("patched.bin");
+    std::fs::write(&input, patchable_firmware()).expect("write image");
+    let bin = env!("CARGO_BIN_EXE_niimbot");
+
+    // No stdin / no --yes: the flash is refused after the dry-run output.
+    let output = std::process::Command::new(bin)
+        .args([
+            "firmware",
+            "patch",
+            "--in",
+            input.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--flash",
+            "--mock",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run niimbot");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("flash not confirmed"), "{stderr}");
+
+    // --yes skips the prompt and flashes to the mock printer.
+    let output = std::process::Command::new(bin)
+        .args([
+            "firmware",
+            "patch",
+            "--in",
+            input.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--flash",
+            "--mock",
+            "--yes",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run niimbot");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("firmware commit accepted"), "{stdout}");
+}
+
+#[test]
+fn cli_binary_rfid_tag_matches_the_python_vector() {
+    let bin = env!("CARGO_BIN_EXE_niimbot");
+
+    let output = std::process::Command::new(bin)
+        .args([
+            "rfid-tag",
+            "make",
+            "--used",
+            "58",
+            "--limit",
+            "186",
+            "--type",
+            "1",
+            "--serial",
+            "PC0IB17312001558",
+            "--barcode",
+            "08152233",
+            "--uuid",
+            "88 1d 25 9b a3 1e 10 80",
+        ])
+        .output()
+        .expect("run niimbot");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(&format!("encrypted: {TAG_CIPHER_HEX}")), "{stdout}");
+
+    let output = std::process::Command::new(bin)
+        .args(["rfid-tag", "show", TAG_CIPHER_HEX])
+        .output()
+        .expect("run niimbot");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("used=58 limit=186 type=1 density=3"), "{stdout}");
+    assert!(stdout.contains("crc1_ok=true crc2_ok=true"), "{stdout}");
+
+    let output = std::process::Command::new(bin)
+        .args(["rfid-tag", "reset", TAG_CIPHER_HEX, "--new-uuid"])
+        .output()
+        .expect("run niimbot");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("new encrypted pages 5..34: {TAG_CIPHER_RESET_HEX}")),
+        "{stdout}"
+    );
+    assert!(stdout.contains("uuid flipped -> 88 1d 25 9b a3 1e 10 81"), "{stdout}");
+}

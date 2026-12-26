@@ -22,12 +22,15 @@
 
 #![forbid(unsafe_code)]
 
+pub mod console;
 pub mod frame;
 pub mod opcodes;
 pub mod firmware;
+pub mod firmware_patch;
 pub mod payload;
 pub mod print_task;
 pub mod reassembler;
+pub mod rfid_tag;
 
 pub use print_task::{
     profile_for_hardware_code, profile_for_model, profile_for_model_name, GraySupport,

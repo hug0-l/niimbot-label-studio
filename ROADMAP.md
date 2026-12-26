@@ -133,6 +133,25 @@ Updated: 2026-12-17
   written to the persisted name field). Flag cleared at PrintEnd/power-off;
   T1 no-tag print still pending owner (tag still readable). Log
   `local/hw_20261225/com5_console.txt`; `analysis/d11pro_rfid_r5.md` §2.7.
+- R5 findings as Rust CLI tools (2026-12-26, offline; `analysis/d11pro_rfid_r5.md`
+  §4.1): (1) USB-CDC console driver (`niimbot-protocol::console`,
+  `niimbot-transport::console::UsbConsole`) + `niimbot unlock [--port COM4]
+  --console-port COM5` (builds `#20001 V04.01,D11_Pro-<serial>*`, parses
+  `#20001:1*NN#`, verifies the XOR reply checksum; `--name`, `--hw-version`,
+  `--dry-run`) and `--console-port COM5` on `print`/`image`/`batch` to
+  re-send the line before every job; (2) `niimbot firmware patch [--preset
+  unlock] [--patch …] [--bump-version] [--flash]` = Rust port of
+  `fw_patch.py` (same 5 patches/presets, payload+header CRC32 recomputed and
+  verified, byte-identical to the Python images, dry-run default, `--flash`
+  asks to type `flash` or takes `--yes`); (3) `niimbot rfid-tag
+  {show,decrypt,encrypt,reset,make}` = Rust port of `rfid_tag_tool.py`
+  (`reset --new-uuid`, `make`/`clone`, 120-byte payload, `--out`), matches
+  the Python vectors; `niimbot rfid` prints `used / limit (remaining)` and
+  at/over-limit warnings (`remaining`/`warnings` in JSON). Mock printer
+  answers `PrinterInfo 0x0b` serial + `0x0c` hardware version; tests cover
+  the console line/reply rules, a fake `ConsoleLink` with the mock session,
+  firmware patch build/verify, the flash confirmation and the rfid-tag
+  vectors.
 - Cloud firmware pull for all models + multi-model static survey (2026-12-26):
   `analysis/lab/pull_all_firmware.py` (fw.niim.blue version listing →
   machineCascadeDetail with `a.(bb-1)` candidates → download + classify;
@@ -254,13 +273,18 @@ Updated: 2026-12-17
   T1 still needs the roll tag physically removed/unreadable.
 - R5 counter reset / unlock: no protocol opcode resets the tag `used` counter
   (it is in the TEA-encrypted payload + the flash-persisted per-UUID history
-  record that keeps `max`). Two offline-ready options: NFC rewrite with
-  `analysis/tools/rfid_tag_tool.py reset <pages5..34 hex> 0 --new-uuid` (needs
-  an NFC writer/phone); or the patched firmware image built by
-  `analysis/tools/fw_patch.py` (`unlock` preset: 3 bit-19 suppressions +
-  `no_tag_writeback`, CRCs recomputed and verified, CLI dry-run + `--flash
-  --mock` accepted — see "Prepared, awaiting owner approval to flash"). Owner
-  decision pending: flash it (needs COM4 + one label to verify) or not.
+  record that keeps `max`). Offline-ready options (each also available as a
+  Rust CLI subcommand, §4.1 of `analysis/d11pro_rfid_r5.md`): (a) NFC rewrite
+  with `niimbot rfid-tag reset <pages5..34 hex> --used 0 --new-uuid` (=
+  `analysis/tools/rfid_tag_tool.py reset … 0 --new-uuid`; needs an NFC
+  writer/phone); (b) the patched firmware image built by `niimbot firmware
+  patch --preset unlock` (= `analysis/tools/fw_patch.py`; 3 bit-19
+  suppressions + `no_tag_writeback`, CRCs recomputed and verified, CLI dry-run
+  + `--flash --mock` accepted — see "Prepared, awaiting owner approval to
+  flash"); (c) per-job USB-CDC console flag `niimbot unlock --port COM4
+  --console-port COM5` (or `--console-port COM5` on a print command; cleared
+  at PrintEnd). Owner decision pending: flash it (needs COM4 + one label to
+  verify) or not.
 
 ### 3. Minor polish
 - (none open)
