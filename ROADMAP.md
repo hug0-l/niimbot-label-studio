@@ -148,9 +148,14 @@ Updated: 2026-12-17
   model DPI and adapts to the current roll size.
 - Multi-model firmware survey done (`analysis/firmware_cloud_survey.md`):
   YC-family dispatch tables (B31, D110_M, K2, D11_H, D11, D110, D101, B18, H1,
-  N1, B1) + TEA key / PWD_AUTH family-wide. Next offline step: name the new
-  opcodes (`0D 1C 2E 30 70 87 89 A7`), the non-YC dispatch tables (only B203
-  has a static one) and the B1 Pro / P18-P1S payload formats.
+  N1, B1) + TEA key / PWD_AUTH family-wide. New YC opcodes named
+  (`firmware_cloud_survey.md` §5): `0D` PrintQuality (B31, K2), `1C` RfidInfo2
+  (B18, N1), `2E` SetVolume (H1/H1S), `70` 0x70→0x71 volume/tag query (H1/H1S),
+  `87`/`A7` compression (K2), `89` K2 0x88 status snapshot / B31 ack stub,
+  `30` board/version string "BR8051" (B31, B1); plus three frame-struct
+  variants (data +5 / +6 / pointer +8 / u32-len +8). Next offline step: the
+  non-YC dispatch tables (only B203 has a static one), B1 Pro payload (opaque)
+  and the P18/P1S ASCII-protocol image format.
 - Still D11 Pro-specific at the protocol layer: the print-task profile table
   exists (`niimbot-protocol::print_task`) and `PrinterSession::print_job_with_profile`
   / `print_gray_job_with_profile` now follow it (PrintClear, PageStart,

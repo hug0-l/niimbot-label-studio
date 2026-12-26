@@ -6,6 +6,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- New YC-family opcodes named (`analysis/firmware_cloud_survey.md` §5):
+  `0D` PrintQuality (B31 2.27, K2 1.16), `1C` RfidInfo2 (B18 3.54, N1 5.11),
+  `2E` SetVolume (H1/H1S 3.13, reply 0x3E), `70` 0x70→0x71 query (H1/H1S),
+  `87` CompressCommand / `A7` CompressImage (K2 1.16, seq + `0x1020A98`),
+  `89` (K2: reply `0x88` 13-byte counter snapshot; B31: ack stub), `30`
+  (B31/B1: "BR8051" board string / `%c%02d`). Also found three frame-struct
+  variants across the YC family: request data at `+5` (D11 23.11, D101,
+  D110, D110_M, B18, H1/H1S, N1), `+6` with u16 reply len (D11 Pro 4.28),
+  `+6` with u8 reply len (B31), pointer at `+8` (K2), u32 len / data at `+8`
+  (B1 6.28).
+
 - Cloud firmware pull for all models + multi-model static survey (2026-12-26):
   `analysis/lab/pull_all_firmware.py` (fw.niim.blue version listing,
   machineCascadeDetail `a.(bb-1)` candidates, download + classification;

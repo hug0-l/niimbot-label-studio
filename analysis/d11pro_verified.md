@@ -575,7 +575,9 @@ Documented commands **absent** from the table (hence the `0x00 01` reply):
 `0x2D` SetLabelMaterial, `0x2E` SetVolume, `0x2F` SetAntiSetter, `0x5C` HalfCut,
 `0x70`, `0x87` CompressCommand, `0xA1`/`0xA2` Wi-Fi, `0xA7` CompressImage.
 So **compression (0x87/0xA7) is not implemented on the D11 Pro**, consistent
-with its capability fields.
+with its capability fields. Where the other models implement these:
+`analysis/firmware_cloud_survey.md` §5 (`0x0D` B31/K2, `0x1C` B18/N1, `0x2E`
++ `0x70` H1/H1S, `0x87`/`0xA7` K2, `0x89` K2/B31, `0x30` B31/B1).
 
 `analysis/tools/fw_dispatch.py` reproduces the table from the firmware file.
 

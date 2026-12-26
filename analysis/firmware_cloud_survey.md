@@ -187,3 +187,72 @@ python analysis\tools\fw_survey.py --json local\firmware\survey.json
 `fw_survey.py` uses `analysis/lab/pull_all_firmware.py:classify_image` for the
 container classification and `analysis/tools/d11_dispatch.py:unpack` for the
 LZ RAM-init stream. All 37 images are in `local/firmware/` (git-ignored).
+
+## 5. New YC-family opcodes named (2026-12-26, static)
+
+Each handler below was disassembled from the image's dispatch-table entry
+(payload base `0x01010000`), the reply/request bytes read from the code, and
+cross-checked with the app-side names in `analysis/protocol.md` §5.4
+(`0x1C` RfidInfo2, `0x70` Write tag) and `d11pro_verified.md` §3.8
+(`0x0D` PrintQuality, `0x2E` SetVolume, `0x87` CompressCommand, `0xA7`
+CompressImage).
+
+| op | model(s) | handler VA | app name | handler behaviour (static) |
+|---|---|---|---|---|
+| `0D` | B31 2.27 | `0x0101F278` | PrintQuality | reply `0D` len 2 data `[02, <v>]`, `v = [0x20B24+6]` |
+| `0D` | K2 1.16 | `0x0101F44C` | PrintQuality | same, `v = [0x23FD0+6]` |
+| `1C` | B18 3.54 | `0x0101479C` | RfidInfo2 (0x1C→0x1D) | reply cmd `0x1D`; if tag-present `[0x2785C+8] != 0` copies UUID (8 B, `+0x14`), serial/string (`+0x34`, strlen), barcode (`+0x1C`) — same field shape as D11 Pro `0x1A` RfidInfo |
+| `1C` | N1 5.11 | `0x0101A2C4` | RfidInfo2 | same shape, tag cache `0x29ABC` |
+| `2E` | H1 3.13 / H1S 3.13 | `0x0101C6A2` | SetVolume | request `data[0]` 0..3 → `0x10118A6(v)` (`(v*5) or 0xE0` → `0x101183A`) + store `[0x20824+4] = v`; reply `3E` len 1 data `[01]` (ok) / `[00]` (value > 3) |
+| `30` | B31 2.27 | `0x01024FB8` | (undocumented) | reply cmd `0x30`; `data[0]==2` → reply data = `02 06` + string `"BR8051"` (`0x102508C`); `data[0]==3` → `sprintf("%c%02d", [0x208F8+0x19], f(0x10270F0))`; else reply `[01 00]` |
+| `30` | B1 6.28 | `0x01020ADC` | (undocumented) | same shape (own `"BR8051"` string + `%c%02d`) |
+| `70` | H1 3.13 / H1S 3.13 | `0x0101C864` | Write tag (0x70→0x71) | reply cmd = `data[0]+0x70`; `data[0]==1` → reply `71` len 1 data `[<[0x20824+4]>]` (the same byte SetVolume `0x2E` writes); else `0x00 01` |
+| `87` | K2 1.16 | `0x0101300C` | CompressCommand | args `(r0,r1,r2=out)`: u16 BE seq from `data[0..1]` must equal `[0x238AC+0x30]+1` (or 0 when counter 0); `0x1020A98(data+2, len-2, 0x238AC+0x2C, 0)`; ok → `[0x2046C]=1`, `[0x238AC+0x30]=seq`, state `[0x2387E]=0`; error → `[0x2046C]=0`, state 2; returns 1 |
+| `89` | K2 1.16 | `0x01012E0C` | (undocumented) | reply **`0x88`** len 13 status snapshot: u16 BE `[0x238AC+0x30]`, byte `[0x238AC+0x32]`, u16 `[0x23D7C+8]`, bytes `[0x23D7C+2..3]`, u16 from `0x101F474()`, u8 from `0x101F530()`, state 0..2 from `0x1022B68()`, `00 00` |
+| `89` | B31 2.27 | `0x01012E18` | (undocumented) | stub `movs r0,#1; bx lr` (2 bytes just before the `0x83` PrintBitmapRowIndexed handler at `0x01012E1C`) — always acks |
+| `A7` | K2 1.16 | `0x0101309C` | CompressImage | same shape as `0x87` (seq check + `0x1020A98`, state `[0x2046C]`) |
+
+Notes:
+
+* The two K2 compression handlers (`0x87`/`0xA7`) are **not** a plain
+  "decompress into a buffer": they check a sequence number against
+  `[0x238AC+0x30]+1` and feed `0x1020A98` — the same pattern as a chunked
+  receive path. The `0x89` handler replies `0x88` with a 13-byte counter
+  snapshot (including the same `[0x238AC+0x30]` u16 and the state 0..2 from
+  `0x1022B68()`), so the K2 trio `0x87/0x89/0xA7` is a
+  compressed/windowed image-transfer group.
+* `0x30` is undocumented in the app notes: it returns a board/version string
+  (`"BR8051"` for sub-command 2 and a `"%c%02d"` formatted value for
+  sub-command 3) on B31 2.27 and B1 6.28 (the two newest YC builds).
+* `0x70` on H1/H1S is the `0x70→0x71` pair the app docs call "Write tag", but
+  the H1 handler only reads the volume byte `[0x20824+4]` back for
+  `data[0]==1`; there is no tag write in this handler.
+* `0x0D` reply data is `[02, <value>]` (len 2) on B31/K2; `0x30` replies are
+  `[02, 06] + "BR8051"` or a `%c%02d` string.
+
+### 5.1 Frame-struct variants found while reading these handlers
+
+The request/reply *struct* layout (not the wire frame, which is always
+`55 55 cmd len data bcc AA AA`) differs across the YC family:
+
+| image(s) | request `data[0]` at | reply len / data | evidence |
+|---|---|---|---|
+| D11_H / D11 Pro 4.28 | `[frame+6]` | len u16 at `+4..5`, data at `+6` | `0x40` handler `0x101438E`; `send_frame` `0x1015794` (`ldrh [r5,#4]`, copy from `r5+6`) |
+| B31 2.27 | `[frame+6]` | len u8 at `+4`, data at `+5` | `0x40` `0x1014D36`, `0x21` `0x101824C`; `send_frame` `0x10159E0` |
+| K2 1.16 | `ldr r0,[frame+8]; ldrb r0,[r0]` (pointer) | len u8 at `+4`, data at `+5` | `0x40` `0x1015286`; `send_frame` `0x1016800` |
+| B1 6.28 | `[frame+8]` | len u32 at `+4..7` (`str`), data at `+8` | `0x40` `0x101ECF6`; `0x30` reply `str r5,[sp,#4]` |
+| D11 23.11, D101 9.09, D110 13.15, D110_M 4.31, B18 3.54, H1/H1S 3.13, N1 5.11 | `[frame+5]` | len u8 at `+4`, data at `+5` | `0x40` handlers `0x101BE8A`, `0x101B8B0`, `0x101B944`, `0x1014512`, `0x1013F18`, `0x101C76A`, `0x1019E70`; B18 `0x1C` / H1 `0x2E` replies write data at `sp+5` |
+
+So the D11 Pro 4.28 `len u16 @+4..5 / data @+6` reply struct is **not**
+universal: the same-generation models (D11 23.11, D110, D101, D110_M, B18,
+H1/H1S, N1) use a 1-byte length and data at `+5`, B31 2.27 keeps the D11 Pro
+request offset but the 1-byte reply length, K2 moves the request data behind
+a pointer at `+8`, and B1 6.28 uses a 32-bit length with data at `+8`.
+
+## 6. Remaining offline items
+
+* Non-YC dispatch tables: only B203 6.10 has a static 37-entry table; the
+  other `0x08000000` / `0x00000000` images (A63/B32/Z401, B16, B21*, B3S,
+  Hi-NB-D11) have not been scanned for other handler-table shapes yet.
+* B1 Pro 2.18 payload (entropy 7.997, opaque) and P18/P1S 2.15 (ASCII
+  protocol image) formats are still undecoded.
