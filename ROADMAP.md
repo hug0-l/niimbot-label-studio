@@ -153,9 +153,20 @@ Updated: 2026-12-17
   (B18, N1), `2E` SetVolume (H1/H1S), `70` 0x70→0x71 volume/tag query (H1/H1S),
   `87`/`A7` compression (K2), `89` K2 0x88 status snapshot / B31 ack stub,
   `30` board/version string "BR8051" (B31, B1); plus three frame-struct
-  variants (data +5 / +6 / pointer +8 / u32-len +8). Next offline step: the
-  non-YC dispatch tables (only B203 has a static one), B1 Pro payload (opaque)
-  and the P18/P1S ASCII-protocol image format.
+  variants (data +5 / +6 / pointer +8 / u32-len +8). Non-YC follow-up done
+  (`firmware_cloud_survey.md` §7, `analysis/tools/fw_table_scan.py`): no
+  D11-style handler table in the non-YC flash (the B203 12-byte look-alike at
+  `0x0801F79C` points into strings, not code → retracted); the `0x08000000`
+  images dispatch through `tbb/tbh` switches (16–28 each, up to 48 cases);
+  B16 / Hi-NB-D11 have none. B1 Pro payload = chunk container (u32 total
+  `0x759A0`, u32 chunk `0x8000`, 15 chunks `{comp_len, uncomp_len}` summing to
+  `0x759A0`, walk ends exactly at payload end) — chunk bytes still
+  high-entropy (not zlib/zstd/lzma/YC-LZ/LZ4), content opaque. P18/P1S 2.15
+  (identical) = different family with ASCII command protocol (`INQUIRY`,
+  `VERSION`, `OK,RFID<...><%d><%d>`, `test ...` console) + `0x0801xxxx`
+  pointer table at `0x14`. Next offline step: map the non-YC `tbb/tbh`
+  switches / jc_protocol command dispatcher to opcodes, and the P18/P1S
+  command handlers.
 - Still D11 Pro-specific at the protocol layer: the print-task profile table
   exists (`niimbot-protocol::print_task`) and `PrinterSession::print_job_with_profile`
   / `print_gray_job_with_profile` now follow it (PrintClear, PageStart,

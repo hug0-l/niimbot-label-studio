@@ -6,6 +6,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- Non-YC image follow-up (`analysis/firmware_cloud_survey.md` §7,
+  `analysis/tools/fw_table_scan.py`): scanned the non-YC images for
+  `{op, handler}` tables (none; the B203 `0x0801F79C` 12-byte look-alike is
+  retracted — its targets point into strings/data) and counted `tbb/tbh`
+  switches (16–28 per `0x08000000` image, up to 48 cases; none in B16 /
+  Hi-NB-D11). B1 Pro 2.18 payload structure decoded: `{u32 total=0x759A0,
+  u32 chunk=0x8000}` + 15 chunks `{comp_len, uncomp_len}` (walk ends at the
+  payload end, sum = 0x759A0); chunk bytes still high-entropy (unknown
+  codec/encryption). P18/P1S 2.15 (identical): 20-byte header, `0x0801xxxx`
+  pointer table at `0x14`, ASCII command protocol (`INQUIRY`, `VERSION`,
+  `OK,RFID<...>`, `test ...` console).
+
 - New YC-family opcodes named (`analysis/firmware_cloud_survey.md` §5):
   `0D` PrintQuality (B31 2.27, K2 1.16), `1C` RfidInfo2 (B18 3.54, N1 5.11),
   `2E` SetVolume (H1/H1S 3.13, reply 0x3E), `70` 0x70→0x71 query (H1/H1S),

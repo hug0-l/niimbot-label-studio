@@ -75,11 +75,15 @@ New findings vs the D11 Pro-only view:
 | other | P18 2.15, P1S 2.15 (identical) | starts `12 02 00 01 0a c0 05 bc …`; contains an ASCII protocol (`INQUIRY`, `VERSION`, `OK,RFID<%02x…><%s><%s><%s><%d><%d>`, `test rfid1`/`test rfid2`, `rfid read success`) |
 
 The `0x08000000`-based images do not use the YC SDK strings (`yc_*.c`,
-`YC3122`) and have no static/RAM dispatch table in the `u32 opcode / u32
-handler|1 / u32 0` shape — except **B203 6.10**, which has a static 37-entry
-table at VA `0x0801F79C` (same layout/opcode set as D110 13.15: `50 f5 c1
+`YC3122`). No static handler table in the `u32 opcode / u32 handler|1 / u32 0`
+shape was found in their flash. The one 12-byte look-alike in B203 6.10
+(`0x0801F79C`, 37 entries, opcode sequence identical to D110 13.15: `50 f5 c1
 40 01 03 13 15 dc 1a 86 e3 f3 83 84 85 21 23 26 8e da 20 54 52 27 28 91
-9b 9c 92 a3 a4 a5 c3 a6 80 82`) and the `jc_protocol` SDK strings
+9b 9c 92 a3 a4 a5 c3 a6 80 82`) has second-column values that point into
+strings/data, not code (e.g. `0x080098C5` → `tus is 0x%x`, inside
+`printer_status is 0x%x`), and no code reference to the table was found — so
+it is **not** a handler table (the earlier "static 37-entry table" note is
+retracted, see §7.1). B203 does carry the `jc_protocol` SDK strings
 (`..\jc_protocol\protocol_upgrade_cmd_handle.c`, `..\user_driver\rfid_pro.c`).
 
 ## 2. The YC family (13 entries = 12 distinct images + the D11_Pro copy): RAM-init, dispatch tables, RFID
@@ -251,8 +255,123 @@ a pointer at `+8`, and B1 6.28 uses a 32-bit length with data at `+8`.
 
 ## 6. Remaining offline items
 
-* Non-YC dispatch tables: only B203 6.10 has a static 37-entry table; the
-  other `0x08000000` / `0x00000000` images (A63/B32/Z401, B16, B21*, B3S,
-  Hi-NB-D11) have not been scanned for other handler-table shapes yet.
-* B1 Pro 2.18 payload (entropy 7.997, opaque) and P18/P1S 2.15 (ASCII
-  protocol image) formats are still undecoded.
+* Non-YC (switch-based) images: what each `tbb/tbh` switch does and the exact
+  opcode dispatcher of the `jc_protocol` SDK images (B203, A63/B32/Z401,
+  B21*, B3S) are not mapped to specific commands yet.
+* B1 Pro 2.18: the chunk container is parsed (§7.2) but the chunk payload is
+  still high-entropy (compressed/encrypted with an unknown codec; the
+  decompressor is not in the container).
+* P18/P1S 2.15: the image layout and the ASCII command set are listed (§7.3);
+  the command → handler mapping is not traced yet.
+* B16 5.13 / Hi-NB-D11 12.18 (vector table @ `0x00000000`, no `tbb/tbh`
+  switches): not analysed beyond the layout.
+
+## 7. Non-YC images: table scan, B1 Pro container, P18/P1S (2026-12-26)
+
+### 7.1 Handler-table scan (`analysis/tools/fw_table_scan.py`)
+
+The non-YC images were scanned for `{u32 opcode, u32 handler|1, u32 0}`
+(12-byte) and `{u32 opcode, u32 handler|1}` (8-byte) runs of >= 8 entries,
+plus `tbb/tbh` switch tables (case count from the preceding `cmp rX, #imm`):
+
+| image(s) | base | 12B tables | 8B tables | tbb/tbh | largest switches (cases) |
+|---|---|---|---|---|---|
+| A63, B32, Z401 7.07 (identical) | `0x08000000` | 0 | 0 | 23 | 42, 25, 16, 16, 16, 14, 14, 12 |
+| B203 6.10 | `0x08000000` | 1 (not a handler table) | 0 | 23 | 42, 20, 16, 14, 14, 12, 11, 11 |
+| B3S 35.19 | `0x08000000` | 0 | 0 | 24 | 42, 22, 20, 16, 15, 14, 12, 11 |
+| B21-C2B, B21S-C2B 40.39 (identical) | `0x08000000` | 0 | 0 | 28 | 48, 24, 18, 17, 16, 14, 13, 13 |
+| B21-L2B 3.03 | `0x08000000` | 0 | 0 | 16 | 23, 19, 13, 12, 11, 11, 11, 10 |
+| B21 1.31 | `0x08000000` | 0 | 0 | 16 | 20, 19, 19, 13, 12, 11, 11, 10 |
+| B16 5.13 | `0x00000000` | 0 | 0 | 0 | — |
+| Hi-NB-D11 12.18 | `0x00000000` | 0 | 0 | 0 | — |
+
+Findings:
+
+* The **B203 6.10 "37-entry table" at `0x0801F79C`** (12-byte entries, opcode
+  column identical to D110 13.15's table) is **not** a dispatch table: its
+  second-column values (`0x080098C5`, `0x0800775D`, `0x080079E9`, …) point
+  into strings/data, and no code reference to the table address was found
+  (no literal, no ADR). It is something else (its opcode-shaped first column
+  only repeats the D110 opcode list — possibly a per-command metadata table).
+* The `0x08000000` images use **`tbb/tbh` switch dispatch** (16–28 switches
+  per image, up to 48 cases; e.g. B21-C2B 0x0800A75A 0x30-way, the 42-way
+  `tbh` at 0x08001A1E in B203/A63/B3S indexed by a RAM byte `[r6+1]`, and
+  11-state frame-parser `tbb`s at 0x08016186/0x0801599E in B203).
+* B16 5.13 and Hi-NB-D11 12.18 (base `0x00000000`, small RTOS images) have no
+  `tbb/tbh` switches at all — a different code base (Hi-NB-D11 strings:
+  `board_task`, `Print_task`, `protocol_decode_task`).
+
+### 7.2 B1 Pro 2.18 payload = chunked container (structure decoded, content opaque)
+
+`B1 Pro_2.18.bin` is a valid `0x18` container (payload 329,676 B = `0x507CC`,
+header CRCs ok) whose payload has entropy 7.997. Its structure is:
+
+```
+payload (file 0x1C):
+  +0x00  u32 total_uncompressed = 0x000759A0 (481,696)   = sum of all uncomp_len
+  +0x04  u32 chunk_size         = 0x00008000 (32,768)
+  +0x08  chunk 0, then chunk 1, ... 15 chunks in total, each at offset P:
+         u32 comp_len      (P+0)   next chunk is at P + comp_len + 4
+         u32 uncomp_len    (P+4)   0x8000 for chunks 1..14, 0x59A0 for the last
+         data              (P+8)   comp_len - 4 bytes (the last 4 of the span
+                                   are a 4-byte suffix, e.g. `c1 c6 ff 0f`)
+```
+
+Walk (verified: ends exactly at the payload end `0x507CC`, `sum(uncomp_len)
+== 0x759A0`):
+
+| # | off | comp_len | uncomp_len |
+|---|---|---|---|
+| 1 | `0x8` | `0x5EB8` | `0x8000` |
+| 2 | `0x5EC4` | `0x5E4C` | `0x8000` |
+| 3 | `0xBD14` | `0x5F0C` | `0x8000` |
+| 4 | `0x11C24` | `0x60A4` | `0x8000` |
+| 5 | `0x17CCC` | `0x5AD8` | `0x8000` |
+| 6 | `0x1D7A8` | `0x5D24` | `0x8000` |
+| 7 | `0x234D0` | `0x5C64` | `0x8000` |
+| 8 | `0x29138` | `0x5F18` | `0x8000` |
+| 9 | `0x2F054` | `0x59AC` | `0x8000` |
+| 10 | `0x34A04` | `0x5CC4` | `0x8000` |
+| 11 | `0x3A6CC` | `0x6180` | `0x8000` |
+| 12 | `0x40850` | `0x5DB8` | `0x8000` |
+| 13 | `0x4660C` | `0x33EC` | `0x8000` |
+| 14 | `0x499FC` | `0x36A8` | `0x8000` |
+| 15 | `0x4D0A8` | `0x3720` | `0x59A0` |
+
+(next chunk offset = offset + comp_len + 4; sum of comp_len = `0x50788`.)
+
+The chunk bytes are still uniform (entropy 7.997): not zlib/gzip, raw DEFLATE,
+LZMA, zstd or the YC RAM-init LZ; an LZ4 block would need a 2-byte offset
+within the first 13 literal bytes and does not fit either — so the payload is
+likely **compressed + encrypted** (or an unknown codec). The decompressor
+lives in the bootloader, not in this container → content remains opaque
+offline.
+
+### 7.3 P18 2.15 / P1S 2.15 (identical) — different family, ASCII command protocol
+
+* 237,894 B (`0x3A146`), no `0x18` header, no Cortex-M vector table at 0.
+* First 20 bytes: `12 02 00 01 0a c0 05 bc ac de 00 02 96 74 3c 0e 08 53 28 36`
+  (`0x01000212 0xBC05C00A 0x0200DEAC 0x0E3C7496 0x36285308`), then at `0x14` a
+  table of `0x0801xxxx` pointers (`0x08010149, 0x08010151, 0x08010153, …`
+  with repeated `0x08010163` slots and gaps) — superficially a vector/handler
+  table, but the pointed region (`0x08010148`) is not Thumb code (data).
+  Readable Thumb code exists from about `0x08000200` (base `0x08000000`).
+* Contains an **ASCII command protocol** (not the binary `55 55` frame):
+  ` INQUIRY` (0x37CD), ` VERSION` (0x37E5), ` OK,VERSION<V%d.%02d><V%d.%02d>`
+  (0x37F1), `ERROR,VALUE?` (0x381A), ` OK,STATUS` (0x5185), `ERROR,STATUS`,
+  ` OK,VALUE<%d>` (0xAF79), ` ERROR,VALUE<%d>` (0xAED1), `ERROR,%s`,
+  ` OK,GENERAL`/`ERROR,GENERAL`, ` OK,INSTANT`/`ERROR,INSTANT`,
+  ` ERROR,PRINT`, ` ERROR,UPDATE`, ` OK,RFID`/`ERROR,RFID`,
+  `RFID<%02x%02x%02x%02x%02x%02x%02x%02x><%s><%s><%s><%d><%d>YY` (0x1AE62,
+  the same 8-byte UUID + barcode + serial + capacity + used fields as the
+  binary RfidInfo) and `RFID<0000000000000000>YY` (0x1AEA2),
+  `OK,INQUIRY<0` (0x10A9C), `@OK,INQUIRY<` (0x1AEF5).
+* Debug console commands (like the YC jig console): `test flash`, `test sram`,
+  `test motor pre/back/printer/carbon turn ... speed %dus`, `test get sensor`,
+  `test rfid1`/`test rfid2`, `rfid read success`/`rfid read failed`.
+* The `0x12345678` PWD_AUTH movs pattern is present (from the survey).
+
+So P18/P1S is a different device family: an ASCII/text command protocol
+`<CMD>` → `OK,<CMD><...>` / `ERROR,<CMD>` over the same kind of serial link,
+with an RFID text readout and a `test` console. The command → handler mapping
+was not traced yet.
