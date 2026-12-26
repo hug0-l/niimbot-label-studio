@@ -6,6 +6,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- ADR reference pass (`analysis/tools/fw_strrefs.py`, `analysis/firmware_cloud_survey.md`
+  §9): Thumb `adr` immediates are PC-relative (target = align4(addr+4) + imm),
+  which was why earlier string-ref scans returned nothing. P18/P1S command
+  strings now mapped to code sites: `INQUIRY` 0x080033DA, `VERSION`
+  0x0800345E (+ reply format 0x0800347E), `VALUE` 0x08003530, `ERROR,VALUE?`
+  0x08003594, `OK,RFID`/`ERROR,RFID` 0x08005988/0x080059CC, second block
+  0x0801Axxx (PRINT/RFID/INQUIRY/DATE). B203: `..\yc_1021w\yc_1021w.c` →
+  yc_1021w SDK; send-frame guard at 0x080087xx (`cmd locked!!`,
+  `temp buff is full`). Hardware re-enabled by owner: read-only COM4
+  `spp_lab.py status` answered (0xC2 03 / 0xB5).
+
 - Non-YC switch inventory + P18/P1S reference scan (`analysis/tools/fw_switch_map.py`,
   `analysis/firmware_cloud_survey.md` §8): all `tbb/tbh` switches decoded per
   image (A63/B32/Z401, B203, B3S, B21-C2B/B21S-C2B, B21-L2B, B21; 16–28 each,

@@ -455,3 +455,68 @@ A scan of every local image for a *chained* `{u32 len, u32 0x8000}` layout
 (YC RAM-init `{src,dst,len,fn}` records; non-YC switch images) carries a
 decompressor or a matching chunk container, so there is no codec candidate to
 borrow — the B1 Pro chunk payload stays opaque offline.
+
+## 9. ADR reference pass: P18 command handlers, B203 `yc_1021w` (2026-12-26)
+
+### 9.1 Root cause of the "no references" result and the fix
+
+Thumb `adr` immediates are **PC-relative**: capstone reports the raw immediate,
+so the target must be computed as `((addr + 4) & ~3) + imm` (and, for the
+P18 image, `(addr + 4) + imm` when PC is not 4-aligned matched the literals).
+Earlier scans compared the raw immediate against absolute addresses and found
+nothing. Verified on a known case: `0x080159E8 adr r0, #0x310` →
+`0x08015CFC` = `..\jc_protocol\protocol_common.c`.
+
+New tool: `analysis/tools/fw_strrefs.py` — resolves both `adr` and
+`ldr rX,[pc,#imm]` literal references to strings (`--str NAME` or `--all`).
+
+### 9.2 P18/P1S command → code sites
+
+P18 base is `0x08000000` (no vector table at 0; first bytes `12 02 00 01 …`).
+Helpers: `memcpy` `0x0800016C`, `strlen` `0x080001EA`, `memcmp` `0x080001F8`,
+`sprintf` path `0x080028EE`, frame/response send `0x080027CE`.
+
+| string (file off) | ADR site(s) | what the code does |
+|---|---|---|
+| `INQUIRY\r\n` (0x37CE) | `0x080033DA` (n=9) | `memcmp(buf, …)` → INQUIRY branch `0x080033E6…0x08003450` |
+| `VERSION` (0x37E6) | `0x0800345E` (n=7) | builds `OK,VERSION<V%d.%02d><V%d.%02d>` (`0x0800347E` → format at 0x37F2) via `0x080028EE`, appends `YY`/`YN` + `\r\n` |
+| `VALUE` (0x3812) | `0x08003530` (n=5) | VALUE command compare |
+| `ERROR,VALUE?\r\n` (0x381A) | `0x08003594` | VALUE error reply |
+| `OK,RFID\r\n` (0x5CE9) | `0x08005988` | RFID reply block around `0x080059xx` |
+| `ERROR,RFID\r\n` (0x5CF6) | `0x080059CC` | RFID error reply |
+| `PRINT<%d><%d><%d>YY` (0x1AE42) | `0x0801AADA` | second handler block at `0x0801Axxx` |
+| `…ID<0000000000000000>YY` (0x1AEA4) | `0x0801AB70` | all-zero RFID placeholder reply |
+| `…QUIRY\r\n` (0x1AEC8) | `0x0801AB94` | INQUIRY text (second block) |
+| `…DATE\r\n` (0x1AEE8) | `0x0801ABC4` | DATE reply |
+| `…,INQUIRY<` (0x1AEF8) | `0x0801AC14` | INQUIRY reply suffix |
+
+Caveat: for some sites the computed ADR target lands 1–3 bytes inside the
+literal (e.g. `0x08005988` → 0x5CEC = `,RFID\r\n`; `0x080059CC` → 0x5CF8 =
+`ROR,RFID\r\n`; `0x08003530` → 0x3814 = `LUE`), while at sites where PC was
+not 4-aligned the non-aligned base matched exactly (`INQUIRY\r\n`, `VERSION`,
+`PRINT<…>`). The string ↔ code-site mapping is unambiguous by proximity, but
+the exact ADR base convention of this image still needs one confirmation.
+
+### 9.3 B203 (`yc_1021w` SDK + jc_protocol layer)
+
+ADR hits in B203:
+
+* `0x080087CC` → 0x08008864 `%d,%s,line:%04d,  cmd locked!!` and
+  `0x080087D4` → 0x08008888 `cmd locked!!` — in the send-frame routine around
+  `0x080087xx` (it also logs `temp buff is full` at 0x08008850 and
+  `..\yc_1021w\yc_1021w.c`). That routine: checks a cmd-lock flag and the
+  temp-buffer fullness, logs and returns 0 on failure; the success path builds
+  a frame (`[sp]=r5`, `[sp+1]=[r4+1]`, `[sp+2]=[r4+2]`, payload = `[r4+4]`
+  length `[r4+2]` via `0x0800016C` memcpy) and calls `0x0800CB20`.
+* `..\yc_1021w\yc_1021w.c` is the only `yc_*` path string in the
+  `0x08000000` images (B203 only) — the other switch images (A63/B32/Z401,
+  B3S, B21*) have no `yc_*.c`/`..\` path strings, so B203 is the one that
+  carries the Yichip `yc_1021w` SDK on top of jc_protocol.
+
+### 9.4 Status after this pass
+
+* P18/P1S: command/response string → code-site map now known (table above);
+  INQUIRY and VERSION bodies read (memcmp → sprintf → send); the RFID/VALUE/
+  PRINT/UPDATE bodies and the full command dispatch are not fully decoded.
+* B203: SDK identified (`yc_1021w`), send-frame guard located; the binary
+  opcode dispatch is still not isolated (no opcode-indexed table/switch).

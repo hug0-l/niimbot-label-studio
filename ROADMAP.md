@@ -173,7 +173,16 @@ Updated: 2026-12-17
   `cmp #0xAA` checks. Non-YC opcode→handler map still unresolved (no
   opcode-indexed table/switch). P18/P1S: no literal/ADR/movw reference to the
   command strings found (§8.3). B16 / Hi-NB-D11: no switches, RTOS task
-  strings only. B1 Pro chunk chain occurs only in B1 Pro (§8.5).
+  strings only. B1 Pro chunk chain occurs only in B1 Pro (§8.5). Follow-up
+  ADR pass (§9, `analysis/tools/fw_strrefs.py`): Thumb `adr` operands are
+  PC-relative (earlier "no reference" was a scan bug) — P18 command/response
+  strings now mapped to code sites (INQUIRY `0x080033DA`, VERSION `0x0800345E`,
+  VALUE `0x08003530`, RFID `0x08005988`/`0x080059CC`, second block
+  `0x0801Axxx`); B203 carries `yc_1021w` SDK, send-frame guard at
+  `0x080087xx` (`cmd locked!!`, `temp buff is full`). Hardware is available
+  again (owner): read-only `spp_lab.py --port COM4 status` answered (0xC2 03,
+  0xB5 16 bytes). Next: finish P18 RFID/VALUE bodies, isolate B203 opcode
+  dispatch.
 - Still D11 Pro-specific at the protocol layer: the print-task profile table
   exists (`niimbot-protocol::print_task`) and `PrinterSession::print_job_with_profile`
   / `print_gray_job_with_profile` now follow it (PrintClear, PageStart,
