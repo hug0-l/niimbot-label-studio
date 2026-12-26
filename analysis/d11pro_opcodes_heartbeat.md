@@ -114,9 +114,47 @@ Command byte `data[0]` (`[r7+6]`):
 `[0x200DC+8]=0` (u16), `[0x200DC+6]=0`. `calibration_reset` `0x1027458`:
 `[0x200DC]=0`, `[0x200DC+4]=1`, `[0x200DC+2]=0`, `[0x200DC+3]=0`,
 `memset(0x3CC36, 0x54)`. The 1/2/5 mode byte is stored at settings `+6`
-(the byte the tag-ok path also writes the paper type into); the calibration
-state machine itself (the 0x54-byte buffer at `0x3CC36` and the head-offset
-math) is not traced further here.
+(the byte the tag-ok path also writes the paper type into).
+
+#### 1.4.1 Calibration state machine and where the result goes
+
+* **Main-loop caller** `0x1018D3x` (around `0x1018D56`): when the step returns
+  a non-zero result it is stored at `[0x200DC+8]` and then, depending on the
+  mode byte `[0x20920+6]` and on `0x101E0F0()` (= `[0x2079E+3]`, the
+  "known roll" flag set by the tag-ok path `0x101F158`: `1` when the tag
+  serial matches the table at `0x1033E54`, which ends with `"END"`):
+
+  | mode `[0x20920+6]` | `0x101E0F0() == 1` | else |
+  |---|---|---|
+  | `1` | `[0x20920+0x26] = result` | `[0x20920+0x18] = result` |
+  | `5` | `[0x20920+0x0A] = result` | `[0x20920+0x1C] = result` |
+  | `2` | (no store on this path) | — |
+
+  After a non-zero result the caller runs `calibration_reset` (`0x1027458`).
+
+* **Accessor** `0x101DC10` (get calibrated value): mode 1 → `+0x26` when
+  `0x101E0F0()==1` else `+0x18`; mode 2 → `+0x1A`; mode 5 → `+0x0A` when
+  `0x101E0F0()==1` else `+0x1C`; otherwise `0`.
+
+* **Step** `0x101D8D8` (called from the main loop):
+  * first call (`[0x200DC+3] == 0`): `memset(0x3CC36, 0x54)`, `[0x200DC+2]=0`,
+    `[0x200DC+3]=1`, `[0x200DC+4]=1`;
+  * exits when error-word bit 1 is set (`lsls #0x1e; bmi`) or `[0x200DC+3]==0`;
+  * samples the optical ADC channels (`0x3CB12+0xA` and, when
+    `0x101E0F0()==1`, the mean of `+0xA` and `+0x6`) into the u16 table
+    `0x3CC36[ [0x200DC+2] ]` (index byte at `[0x200DC+2]`);
+  * the `[0x200DC+4] == 1` branch uses sample windows of 10 (`% 10`) and
+    `0x28` (40) entries, comparing adjacent values with the absolute
+    difference helper `0x101DC4C` (thresholds `0xC8` = 200, `0x3C` = 60,
+    `0x64` = 100) and the average helper `0x101D882` (bubble-sorts the n u16
+    samples and returns the middle value);
+  * the result (`u16`) is returned in `r0` and stored at `[0x200DC+8]`; the
+    `0x4E2` (1250) threshold appears on the `0x101E0F0()==1` path.
+
+This is the label-gap/label-position measurement that feeds the settings
+fields above; the exact meaning of the per-mode fields (`+0x18/+0x26/+0x1A/
++0x0A/+0x1C`) and how the host uses them is not decoded further here (the
+host-side head offset is a separate column-ruler calibration).
 
 ## 2. Heartbeat `0xDC` handler `0x010150E4` — exact `0xDD` / `0xD9` layout
 
@@ -310,6 +348,10 @@ response command byte the handler builds (0xDB = `In_PrintError`).
 | `0x0101DE80` | `nibble_checksum(buf, len)` | nibble table `0x102A4AE` |
 | `0x01023090` | `value_to_state_code(v)` | 0x28..0x32→3, 0x33..0x3C→4, 0x3D..0x46→5, 0x47..0x50→6, 0x51..0x5A→7, else 8 |
 | `0x01027440` / `0x01027458` | `calibration_start()` / `calibration_reset()` | `[0x200DC]` + 0x54-byte buffer `0x3CC36` |
+| `0x0101D8D8` | `calibration_step()` | optical ADC sampling into `0x3CC36`, returns u16 result; §1.4.1 |
+| `0x0101DC10` | `get_calibrated_value()` | per-mode settings field (`+0x18/+0x26`, `+0x1A`, `+0x0A/+0x1C`); §1.4.1 |
+| `0x0101E0F0` | `known_roll_flag()` | `[0x2079E+3]` (tag serial matches the table `0x1033E54`); §1.4.1 |
+| `0x0101D882` / `0x0101DC4C` | `median_of_samples()` / `abs_diff()` | sort + middle value; `|a-b|` u16 |
 | `0x01025B8C` | `battery_percent_compute()` | ADC ch2 → `[0x20818+0x34]` |
 | `0x01015B74` / `0x01015988` / `0x01013E9C` | `rtc_set_datetime(y,m,d,h)` / `rtc_read_datetime()` / `is_leap_year(y)` | PrinterConfig2 item 8/2; days table `0x102A3C6` |
 | `0x010204A4` / `0x010204E4` / `0x0101FDF4` | `arm_timer()` / timer ISR state machine / `timer_active()` | §1.1 |
