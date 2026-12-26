@@ -6,6 +6,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- Cloud firmware pull for all models + multi-model static survey (2026-12-26):
+  `analysis/lab/pull_all_firmware.py` (fw.niim.blue version listing,
+  machineCascadeDetail `a.(bb-1)` candidates, download + classification;
+  download/validate only) pulled 37 models + 4 missing (A20, B21S, Fust, S6),
+  docs `analysis/firmware_cloud_pull.md`; `analysis/tools/fw_survey.py` +
+  `analysis/firmware_cloud_survey.md`: 16 `0x18` containers (extra-section
+  fields `0x0C`/`0x10` = length + CRC32 for B2 Pro/B3S_P/B4), raw
+  vector-table/thunk-start layouts, YC-family RAM-init dispatch tables for
+  11 models (new opcodes `0D 1C 2E 30 70 87 89 A7`), and the TEA key +
+  PWD_AUTH 0x12345678 found across the YC family (and PWD in 13 more images).
+
 - R5 RFID-lock patched D11 Pro 4.28 image (offline build, **not flashed**):
   `analysis/tools/fw_patch.py` (`list` / `build` / `verify`) applies byte
   patches, recomputes the container payload + header CRC32 and verifies the

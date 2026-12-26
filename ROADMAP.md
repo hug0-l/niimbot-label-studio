@@ -124,12 +124,33 @@ Updated: 2026-12-17
   only firmware bypass is the USB-serial debug `#20001` flag
   (`[0x207ec+0xb]`). Live no-tag / reused-tag tests pending owner
   (`analysis/d11pro_rfid_r5.md`).
+- Cloud firmware pull for all models + multi-model static survey (2026-12-26):
+  `analysis/lab/pull_all_firmware.py` (fw.niim.blue version listing →
+  machineCascadeDetail with `a.(bb-1)` candidates → download + classify;
+  download/validate only, never flashes); 37 models pulled + 4 missing (A20,
+  B21S, Fust, S6), manifest `local/firmware/cloud_manifest.json`
+  (`analysis/firmware_cloud_pull.md`). Survey (`analysis/tools/fw_survey.py`,
+  `analysis/firmware_cloud_survey.md`): 16 `0x18` containers (new: `0x0C`/
+  `0x10` = extra-section length + CRC32, used by B2 Pro/B3S_P/B4 for an
+  identical 56 KB BLE-stack image; B1 Pro payload opaque; model field is a
+  per-family id), 9 raw vector-table @ `0x08000000`, 2 @ `0x00000000`, 8 raw
+  thunk-start @ `0x01010000`, 2 other (P18/P1S ASCII protocol). All 13 YC
+  images unpack (same LZ) to RAM-init with a dispatch table (37–47 entries;
+  B31/K2/B1/D11/D110/D101/B18/H1/N1/D110_M) — new opcodes `0D 1C 2E 30 70 87
+  89 A7`; **TEA key is identical in every YC image's RAM-init and PWD_AUTH
+  0x12345678 appears in all 13 YC + 13 other-family images** → the R5 tag
+  recipe is family-wide.
 ## Queued
 
 ### 1. Other-printer interoperability
 - The editor/template/paper/RFID layers follow the model catalog, and model
   switching now updates DPI and print rotation; template loading uses the
   model DPI and adapts to the current roll size.
+- Multi-model firmware survey done (`analysis/firmware_cloud_survey.md`):
+  YC-family dispatch tables (B31, D110_M, K2, D11_H, D11, D110, D101, B18, H1,
+  N1, B1) + TEA key / PWD_AUTH family-wide. Next offline step: name the new
+  opcodes (`0D 1C 2E 30 70 87 89 A7`), the non-YC dispatch tables (only B203
+  has a static one) and the B1 Pro / P18-P1S payload formats.
 - Still D11 Pro-specific at the protocol layer: the print-task profile table
   exists (`niimbot-protocol::print_task`) and `PrinterSession::print_job_with_profile`
   / `print_gray_job_with_profile` now follow it (PrintClear, PageStart,
