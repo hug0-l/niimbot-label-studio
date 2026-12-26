@@ -164,9 +164,16 @@ Updated: 2026-12-17
   high-entropy (not zlib/zstd/lzma/YC-LZ/LZ4), content opaque. P18/P1S 2.15
   (identical) = different family with ASCII command protocol (`INQUIRY`,
   `VERSION`, `OK,RFID<...><%d><%d>`, `test ...` console) + `0x0801xxxx`
-  pointer table at `0x14`. Next offline step: map the non-YC `tbb/tbh`
-  switches / jc_protocol command dispatcher to opcodes, and the P18/P1S
-  command handlers.
+  pointer table at `0x14`. Switch inventory done (`firmware_cloud_survey.md`
+  §8, `analysis/tools/fw_switch_map.py`): all `tbb/tbh` decoded — the big
+  ones are NOT the opcode map (42-case `tbh` switches on a RAM state byte,
+  48-case `tbb` follows an ASCII-digit parse = console dispatcher, all-distinct
+  switches switch on RAM state); B203 `55 55` frame parser is a byte state
+  machine (`[r4+0x109]` states 0..0x0A, tbb `0x08016186`) with `cmp #0x55` /
+  `cmp #0xAA` checks. Non-YC opcode→handler map still unresolved (no
+  opcode-indexed table/switch). P18/P1S: no literal/ADR/movw reference to the
+  command strings found (§8.3). B16 / Hi-NB-D11: no switches, RTOS task
+  strings only. B1 Pro chunk chain occurs only in B1 Pro (§8.5).
 - Still D11 Pro-specific at the protocol layer: the print-task profile table
   exists (`niimbot-protocol::print_task`) and `PrinterSession::print_job_with_profile`
   / `print_gray_job_with_profile` now follow it (PrintClear, PageStart,

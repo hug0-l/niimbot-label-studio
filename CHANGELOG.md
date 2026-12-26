@@ -6,6 +6,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- Non-YC switch inventory + P18/P1S reference scan (`analysis/tools/fw_switch_map.py`,
+  `analysis/firmware_cloud_survey.md` §8): all `tbb/tbh` switches decoded per
+  image (A63/B32/Z401, B203, B3S, B21-C2B/B21S-C2B, B21-L2B, B21; 16–28 each,
+  up to 48 cases) — the largest switches are RAM-state selectors (42-case tbh
+  on a RAM byte) or text/console dispatchers (48-case tbb after an ASCII-digit
+  parse), not the binary opcode map; B203 `55 55` frame parser is a 11-state
+  byte state machine (`[r4+0x109]`, tbb `0x08016186`, `cmp #0x55`/`#0xAA`).
+  No opcode→handler table/switch found for the non-YC images (unresolved);
+  P18/P1S command strings have no literal/ADR/movw references (unresolved);
+  B16 / Hi-NB-D11 have no switches (Hi-NB-D11 RTOS task strings); the B1 Pro
+  `{len, 0x8000}` chunk chain exists only in B1 Pro (14 steps).
+
 - Non-YC image follow-up (`analysis/firmware_cloud_survey.md` §7,
   `analysis/tools/fw_table_scan.py`): scanned the non-YC images for
   `{op, handler}` tables (none; the B203 `0x0801F79C` 12-byte look-alike is

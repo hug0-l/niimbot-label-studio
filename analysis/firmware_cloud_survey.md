@@ -255,16 +255,18 @@ a pointer at `+8`, and B1 6.28 uses a 32-bit length with data at `+8`.
 
 ## 6. Remaining offline items
 
-* Non-YC (switch-based) images: what each `tbb/tbh` switch does and the exact
-  opcode dispatcher of the `jc_protocol` SDK images (B203, A63/B32/Z401,
-  B21*, B3S) are not mapped to specific commands yet.
+* Non-YC (switch-based) images: the `tbb/tbh` switches are inventoried (§8)
+  but the binary opcode → handler map of the `jc_protocol` SDK images (B203,
+  A63/B32/Z401, B21*, B3S) is still unresolved — no opcode-indexed table or
+  switch was found; needs a deeper trace of the logging-heavy frame handler.
 * B1 Pro 2.18: the chunk container is parsed (§7.2) but the chunk payload is
-  still high-entropy (compressed/encrypted with an unknown codec; the
-  decompressor is not in the container).
+  still high-entropy (compressed/encrypted; no matching codec in the other
+  images, §8.5).
 * P18/P1S 2.15: the image layout and the ASCII command set are listed (§7.3);
-  the command → handler mapping is not traced yet.
-* B16 5.13 / Hi-NB-D11 12.18 (vector table @ `0x00000000`, no `tbb/tbh`
-  switches): not analysed beyond the layout.
+  the command → handler mapping is not traced (string references not found via
+  literal/ADR/movw, §8.3).
+* B16 5.13 / Hi-NB-D11 12.18 (`0x00000000`, no `tbb/tbh`): only layout and
+  the Hi-NB-D11 RTOS task strings (§8.4); no protocol table found.
 
 ## 7. Non-YC images: table scan, B1 Pro container, P18/P1S (2026-12-26)
 
@@ -375,3 +377,81 @@ So P18/P1S is a different device family: an ASCII/text command protocol
 `<CMD>` → `OK,<CMD><...>` / `ERROR,<CMD>` over the same kind of serial link,
 with an RFID text readout and a `test` console. The command → handler mapping
 was not traced yet.
+
+## 8. Non-YC switches and P18/P1S references: what the static scan resolves (2026-12-26)
+
+### 8.1 Switch inventory (`analysis/tools/fw_switch_map.py`)
+
+Every `tbb`/`tbh` in the `0x08000000` images was decoded (case count from the
+preceding `cmp rX, #imm`, case targets from the inline offset table, the
+default target from the branch after the table):
+
+| image(s) | switches | largest switches (va, kind, cases, distinct non-default targets) |
+|---|---|---|
+| A63 / B32 / Z401 7.07 | 23 | `0x0800140E` tbb 42 cases (12 distinct); `0x0800CEFA` tbh 25 (25); `0x0800C87A` tbb 16 (15); `0x0800A8B4` tbb 16 (14) |
+| B203 6.10 | 23 | `0x08001A1E` tbh 42 (14); `0x08012324` tbh 20 (20); `0x0800B756` tbb 16 (5); `0x080063A0` tbb 14 (10) |
+| B3S 35.19 | 24 | `0x0800150A` tbb 42 (12); `0x0800C3CE` tbh 22 (19); `0x0800B5F2` tbb 20 (16); `0x08006A4A` tbb 16 (5) |
+| B21-C2B / B21S-C2B 40.39 | 28 | `0x0800A75A` tbb 48 (32); `0x0801148E` tbh 24 (24); `0x0800887C` tbb 18 (18); `0x08008952` tbb 17 (17) |
+| B21-L2B 3.03 | 16 | `0x08013C20` tbh 23 (23); `0x08010986` tbh 19 (19); `0x08009A64` tbb 13 (10) |
+| B21 1.31 | 16 | `0x08013DF8` tbb 20 (20); `0x08015F0A` tbh 19 (19); `0x08010C2E` tbb 19 (19) |
+| B16 5.13, Hi-NB-D11 12.18 | 0 | — (no `tbb/tbh` at all) |
+
+### 8.2 What the biggest switches dispatch on (not opcodes)
+
+* **42-case `tbh`** (B203 `0x08001A1E`, A63 `0x0800140E`, B3S `0x0800150A`):
+  bound by `cmp r1, #0x2a`; `r1` is a RAM byte (`ldrb r1, [r6, #1]`, `r6 =
+  fp + 0xa`, `fp = [0x20000196]` in B203) — a **state / protocol-type**
+  selector, not the frame opcode. Most cases collapse onto the default
+  (`0x08002CFA` → `b 0x08002F10`; 14 distinct non-default targets in B203).
+* **48-case `tbb`** (B21-C2B / B21S-C2B `0x0800A75A`): immediately preceded by
+  an ASCII-digit parse (`c - 0x30 <= 9`, `r1 = r1*10 + digit`) — a **text /
+  console command** dispatcher (numeric command index), not the binary
+  opcode map.
+* **20/23/24/25-case all-distinct switches** (e.g. B203 `0x08012324`, B21
+  `0x08013DF8`, B21-L2B `0x08013C20`, A63 `0x0800CEFA`): switch on RAM state
+  bytes (B203 `0x08012324` reads `[0x2000CBC4]` and touches `0x40010814`), so
+  they are hardware/print state machines.
+* **B203 `55 55` frame parser** (`jc_protocol`): byte-level state machine on
+  `[r4+0x109]` (states `0..0x0A`, 11-case `tbb` at `0x08016186` and
+  `0x0801599E`); `cmp r5, #0x55` at `0x080159D6`, `0x08015A52`, `0x080161A2`,
+  `0x080161E0` and `cmp r5, #0xAA` at `0x08015BA8`, `0x08015C36`, `0x080163BC`,
+  `0x0801644C`; on `0xAA` it sets state `0x0A` (`0x080163E4`); the per-byte
+  loop tail is `ldr r0,[sp,#0x14]; cmp r6,r0; blo.w 0x08016176`
+  (`0x080164AE`). Logging (`%d,%s,line:%04d, …`) dominates the paths.
+* **Opcode → handler map: not found.** After (a) the 12-byte/8-byte table scan
+  (`fw_table_scan.py`), (b) decoding every `tbb/tbh` case target and its
+  dispatch value, and (c) clustering `cmp rX, #imm8` against the D110/D11 Pro
+  opcode set (hits are repeated per-handler `if` checks like `01 03 20`, no
+  single opcode-indexed switch), the non-YC binary command dispatch stays
+  **unresolved**: it is not table-driven in the scanned shapes (likely a
+  compare chain inside a logging-heavy function, or a pointer table not
+  addressed by literal/ADR).
+
+### 8.3 P18/P1S: string → handler references not found
+
+Scans for references to the ASCII command strings (`0x37CD` INQUIRY, `0x37E5`
+VERSION, `0x1AE62` RFID<...>, `0x10A9C` OK,INQUIRY<0) found **no** literal
+word (`base + offset`), no `ADR`, and no `movw/movt` (#0x37CD/#0x37E5) in the
+image; the image's 82 in-image pointers (`0x0801F108`, `0x0801EB67`,
+`0x0802F108`, …) do not touch the string area. So the P18/P1S command →
+handler mapping stays unresolved (the string base may be relocated at runtime
+or addressed through a table we have not located).
+
+### 8.4 B16 5.13 and Hi-NB-D11 12.18 (`0x00000000` vector table)
+
+* Both are small images (48,712 / 50,416 B), no `tbb/tbh`, no `{op, handler}`
+  table, no `yc_*.c` strings.
+* Hi-NB-D11 carries RTOS task-name strings (`board_task`,
+  ` sensor_reporting_Task`, ` Print_task`, ` protocol_decode_task`), a
+  `D11-1357246888` name and `HardwareFault` / `AT+NAME=?` — an RTOS firmware
+  (different SDK from the `jc_protocol` / YC ones).
+* B16 5.13 strings are mostly code noise (no protocol strings found).
+
+### 8.5 B1 Pro chunk codec — no match in the other images
+
+A scan of every local image for a *chained* `{u32 len, u32 0x8000}` layout
+(next header at `P + len + 4`) finds only B1 Pro (chain of 14 steps; plain
+`0x8000` constants elsewhere are unrelated). None of the other families
+(YC RAM-init `{src,dst,len,fn}` records; non-YC switch images) carries a
+decompressor or a matching chunk container, so there is no codec candidate to
+borrow — the B1 Pro chunk payload stays opaque offline.
