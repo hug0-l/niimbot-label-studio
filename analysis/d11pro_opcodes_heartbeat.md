@@ -88,6 +88,36 @@ Handler `0x0101C850` (no RAM reads, no side effects): request data byte `2` →
 `00 78` (120); data byte `1` or anything else → `00 DC` (220). It is a
 constant lookup table only.
 
+### 1.4 `0x8E` → `0x8F` — LabelPositioningCalibration handler `0x01017DC8`
+
+Reply `0x8F` len 1, data[0] at `sp+6`: `01` accepted, `00` rejected.
+
+Guards, all checked before the command byte (any failure → `0x8F [00]`):
+
+* error word `[0x207EC+0x14]` bit 2 set (`lsls #0x1d; blt`) → reject;
+* `[0x207EC+0x20]` byte ≠ 0 → reject;
+* `0x10218A0()` (job state) ≠ 0 → reject;
+* `0x101FDF4()` (timer active) ≠ 0 → reject;
+* error word bit 0 (CoverOpen) set (`lsls #0x1f; beq continue`) → reject.
+
+Command byte `data[0]` (`[r7+6]`):
+
+| data[0] | action |
+|---|---|
+| `1` | `[0x20920+6] = 1`, `calibration_start` `0x1027440`, `arm_timer 0x10204A4(150, 1000, 0)`, reply `0x8F [01]` |
+| `2` | `[0x20920+6] = 2`, same start/timer, reply `0x8F [01]` |
+| `5` | `[0x20920+6] = 5`, same start/timer, reply `0x8F [01]` |
+| `0` | `0x1025B8C()` (battery_percent_compute); returns 0 → reply `0x8F [01]` (no calibration start), else `0x8F [00]` |
+| other | reply `0x8F [00]` (no side effect) |
+
+`calibration_start` `0x1027440`: if `[0x200DC] == 0` → `[0x200DC]=1`,
+`[0x200DC+8]=0` (u16), `[0x200DC+6]=0`. `calibration_reset` `0x1027458`:
+`[0x200DC]=0`, `[0x200DC+4]=1`, `[0x200DC+2]=0`, `[0x200DC+3]=0`,
+`memset(0x3CC36, 0x54)`. The 1/2/5 mode byte is stored at settings `+6`
+(the byte the tag-ok path also writes the paper type into); the calibration
+state machine itself (the 0x54-byte buffer at `0x3CC36` and the head-offset
+math) is not traced further here.
+
 ## 2. Heartbeat `0xDC` handler `0x010150E4` — exact `0xDD` / `0xD9` layout
 
 Request byte = `[frame+6]` selects the reply: `1` → `0xDD` (10 B), `2` → `0xDF`
@@ -318,7 +348,7 @@ response command byte the handler builds (0xDB = `In_PrintError`).
 | `8A` | `010149C0` | — | PrintBitmapRowDoubleColor: two row buffers at `[sp+0x3C]`/`[sp+0x40]`, `[0x207EC+0xC]=0x9388` |
 | `8B` | `01023254` | `8C` | print session arm, data byte 1 (§1.2; live `0x8C 03` when already armed) |
 | `8D` | `01015340` | — | PrintBitmapRowGray: data[0] = row type (`0x84` blank, `0x85` gray, `0x86` other), row idx u16 BE data[1..2], repeat data[3], 4-bit pixel bytes from data[4]; 72-byte nibble row at `[0x3C834+0x28]` + idx*`0x4A` (72 + 2 repeat), nibble-shifted by `(144-cols)/2` dots; `0x1016034`, `0x101DE80`, `0x1023C9C`, `0x10142B0`, `0x101FB5C`, `0x10230C4`. See §7.3 |
-| `8E` | `01017DC8` | `8F` | LabelPositioningCalibration: guards + data 1; `calibration_start`, `arm_timer`, `battery_percent_compute` |
+| `8E` | `01017DC8` | `8F` | LabelPositioningCalibration: guards + data 1/2/5 → `[0x20920+6]` + `calibration_start` + `arm_timer`, data 0 → `battery_percent_compute`; reply `0x8F [01]`/`[00]` — see §1.4 |
 | `91` | `01011ACC` | — | FirmwareCrc: CRC32 frame; stores u32 BE data[0..3] into `[0x47740+4]`, sets `[0x47740+8]=1` (OTA state) |
 | `92` | `01011AA8` | — | FirmwareCommit: sets `[0x47740+9]=1` (OTA commit flag) |
 | `9B` | `01011B00` | `9A` | FirmwareChunk: CRC32 frame; index `[frame+0]` must equal `[0x47740]` (else reply `0x9A` with expected index). Chunk 0 carries the 0x1C-byte file header (data[0]=0x18 CRC length, data[4..7]=payload size, data[8..0xB]=payload CRC32, data[0x10..0x13]=(0), data[0x14..0x15]=version, data[0x16..0x17]=model, data[0x18..0x1B]=header CRC32): validated via CRC32 `0x101C5D0` and 4-entry model table `0x102A190` (`D11_H-`/`Fust_H-`/`D11S_H-`/`D11_Pro-`, u16 @+0xA = 0x210..0x213); failure → `[0x47740+8]=3`. Payload bytes appended to 0x100-byte staging buffer `0x20527` (count `[0x20628]`), flushed in 0x100 blocks to flash via `0x1020A34` (dest `[0x20510]+[0x20514]`). See §7.5 |
