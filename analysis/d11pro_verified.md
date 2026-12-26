@@ -524,6 +524,16 @@ the command table parsed in code at `0x01024182`–`0x0102480C`:
 This is the same set as the wiki's "USB Serial debug commands" page, now
 confirmed to be present in the 4.28 image.
 
+**Live 2026-12-26 (COM5, USB VID:PID 3513:0001, printer ON):** the console
+answers at 115200 with CRLF lines (silent until a full `#` / `test ` line);
+`#10001*` → `#10001:V04.01,D11_Pro-IB27010469,1*39#`, `#10003*` →
+`#10003:4.28*18#`, `test get rtc`/`test get sensor` dumps, `test rfid1` →
+`rfid read success` (numOfPrint 58 / limit 186), `test rfid2` →
+`unsupported!`, `test rfidMode n` silent setter. `#20001` needs a `*`
+terminator and the full `D11_Pro-` name: `#20001 V04.01,D11_Pro-IB27010469*`
+→ `#20001:1` (sets `[0x207ec+0xb]`, see `d11pro_rfid_r5.md` §2.7). The
+event log is in external flash at `0x10dd000+` (`test get all log`).
+
 ### 3.7 Other data
 
 * 7-entry function-pointer table at VA `0x010334BC`:

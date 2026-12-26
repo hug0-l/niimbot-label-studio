@@ -1,7 +1,9 @@
 # R5 — RFID / consumable lock on the D11 Pro (firmware vs app)
 
 Status: **static analysis complete + baseline print done (2026-12-25 21:24);
-live no-tag / reused-tag tests pending owner (physical paper swap).**
+USB-CDC debug console verified live on COM5 and `#20001` bypass flag set
+(2026-12-26, §2.7); live no-tag / reused-tag tests still pending owner
+(physical paper swap).**
 
 Question (owner, 2026-12-25): does the D11 Pro firmware itself refuse to print
 without an original RFID-tagged roll (or with an exhausted counter), or is the
@@ -27,8 +29,10 @@ is **tag presence + PWD_AUTH + TEA/CRC32 tag authenticity + counter limit**,
 enforced in firmware; the payload-UUID vs chip-UID comparison is only a
 fast-path, not a gate. The only firmware-side bypass found is a debug flag
 (`[0x207ec+0xb] = 1`, set by the USB-CDC debug console command
-`#20001 V04.01,IB27010469`, cleared at PrintEnd) that makes `0x101e03c`
-return 0; it is not reachable over Bluetooth.
+`#20001 V04.01,D11_Pro-IB27010469*`, cleared at PrintEnd) that makes
+`0x101e03c` return 0; it is not reachable over Bluetooth. The console itself
+was verified live on COM5 (2026-12-26): the flag was set and read back via
+`#10001`/`#20001:1` (§2.7).
 
 ## 1. Live baseline with the original T14x40 roll (tag present) **[live]**
 
@@ -242,19 +246,83 @@ What it does **not** bypass: the remaining `PrintStart` guards at
   → `0x10240c0`, or `0x101d3b4` (starts with `test `) → `0x102637c`.
 * `0x10240c0` handles `#10001`–`#20101`; the `#20001` branch at `0x102446a`
   parses the argument with `0x10260b4`, which requires the format
-  **`V%02d.%02d,<serial>`** (it checks `V04.`, two digits, `,`, then the serial
-  string; it also writes the parsed hardware version + device name to
-  `[0x20818+4..]` and persists it). With a valid argument it prints
+  **`V%02d.%02d,<name>`** (it checks `V04.`, two digits, `,`, then copies the
+  rest up to `*`; the **last 10 chars** of that string must be `[A-Z0-9]`).
+  It **overwrites the device-name field `[0x20818+4]`** with `%s` and persists
+  it, then compares the name against the 4-entry prefix table at `0x102a190`
+  (`D11_H-`, `Fust_H-`, `D11S_H-`, `D11_Pro-` → model code `0x0210`/`0x0211`/
+  `0x0212`/`0x0213` written to `[0x2000c]`). With a valid argument it prints
   `#20001:1` and sets `[0x207ec+0xb] = 1`; the invalid branch prints
   `#20001:0` and leaves the flag unchanged. For this D11 Pro the string is
-  **`#20001 V04.01,IB27010469`** (hardware `04 01` from PrinterInfo `0x0c`,
-  serial from `0x0b`).
+  **`#20001 V04.01,D11_Pro-IB27010469*`** (hardware `04 01` from PrinterInfo
+  `0x0c`; the name must keep the `D11_Pro-` prefix — passing the bare serial
+  `IB27010469` renames the printer to the serial, see §2.7).
 * No path from the SPP/BLE frame router `0x1015848` (47-opcode dispatch table,
   §3.8 of `d11pro_verified.md`) to `0x10278cc` / `0x10240c0` exists: the only
   caller of `0x10278cc` is the main loop, and the only caller of `0x10240c0` is
   `0x10278cc`. So `#20001` cannot be triggered over Bluetooth; it needs the
   USB CDC console.
 * No opcode in the 47-entry protocol dispatch table sets this flag.
+
+### 2.7 Live: USB-CDC debug console on COM5, `#20001` sets the flag (2026-12-26) **[live]**
+
+Owner connected USB-C: Windows enumerated `USB Serial Device (COM5)`
+(`USB VID:PID=3513:0001 SER=00000000050C`) next to the classic SPP link COM4.
+Log: `local/hw_20261225/com5_console.txt` (hex + text), helper
+`local/hw_20261225/com5_session.py`. 115200 8N1, DTR/RTS on, lines end CRLF.
+
+* **The console works while the printer is ON** — COM4 SPP answered `0xA5` /
+  `0x1A` at the same time. The wiki's "printer off / charge mode" is *not*
+  required on 4.28.
+* The console is silent on open (no boot banner); it answers only complete
+  `#` / `test ` command lines. `#`-command replies carry a `*NN#` suffix:
+  * `#10001*` → `#10001:V04.01,D11_Pro-IB27010469,1*39#`
+  * `#10003*` → `#10003:4.28*18#`
+* **`#20001` argument — the `*` terminator and the name prefix matter:**
+  * `#20001 V04.01,IB27010469\r\n` → `#20001:0*39#` rejected (CR/LF lands in
+    the copied 20-char window → last-10 `[A-Z0-9]` check fails, see §2.6)
+  * `#20001 V04.01,IB27010469*\r\n` → `#20001:1*38#` accepted, flag set —
+    **but the device name becomes `IB27010469`** (`#10001*` then answered
+    `V04.01,IB27010469,1`) because `0x10260b4` sprints the argument into the
+    persisted name field `[0x20818+4]`; the `D11_Pro-` prefix lookup that
+    writes model code `0x0213` to `[0x2000c]` misses.
+  * `#20001 V04.01,D11_Pro-IB27010469*\r\n` → `#20001:1*38#` accepted,
+    flag set again and the name is restored (`#10001*` →
+    `V04.01,D11_Pro-IB27010469,1`, last 10 chars `IB27010469` pass the check).
+    **Use this form**; the earlier §2.6 proposal (bare serial) renames the unit.
+* `test rfidMode [0|1|2|3]` — silent setter, no reply (`0x1026c00`); sent
+  `1/2/3` then `0` (default restored).
+* `test rfid1` → `rfid read success`, `paperType : 1`, `paperHeight : 40`,
+  `tailHeight : 0`, `numOfPrint : 58`, `limitNum : 186`, `color lev: 160`
+  (`0x1023d62` = `0x1024b2c` reset + `0x101f1d8` forced verify).
+* `test rfid2` → `unsupported!` (not implemented in 4.28).
+* `test get sensor` (GBK decoded):
+  `F-V:4.28`, `bat_vol:8.33V,api:2251,adc:2008,lev:4`, `temp:22.13℃,api:131,adc:1086`,
+  `hardware ver:B,api:204,adc:1120`, `up2 adc:1286`, `dw2 adc:1260`, `PWM:232`,
+  `paper:1`, `ref paper out:1176`, `trans paper out:1835`, `seam:1434`,
+  `trans:1400`, `twineSeam:1300`, `twineTrans:1300`, `color:160,change:0`,
+  `lightAdmitting:2`, `bt status:未连接`, `usb status:已连接`,
+  `cover status:盒盖关闭`, `paper status:有纸`, `error code id:00`.
+* `test get rtc` → `time: 2026-12-26-22:8:47`.
+* `test get current log len` → `当前事件个数: 77`; `test get all log` → 12832 B
+  dump of 5 external-flash log files (addr `0x10dd000`/`0x10de000`/`0x10df000`/
+  `0x10e0000`/`0x10e1000`, lengths 72/3928/184/1288/204, event counts
+  18/982/46/322/51; records like `a30100b3` = event code + counter). New: a
+  flash-resident event-log area at `0x10dd000+`.
+* SPP state before/after (read-only): `RfidInfo 0x1B` uuid
+  `88 1d 25 9b a3 1e 10 80`, used **58** / 186 (original roll tag still
+  readable); `PrintStatus 0xB3` = `00 01 64 64 13 37 00 00`.
+
+**Can the RFID check be unlocked without flashing? — Yes, via the console
+`#20001` flag, with caveats.** `#20001:1` confirms `[0x207ec+0xb] = 1` was
+written (`0x1024484` is the only writer); from there §2.6 applies:
+`0x101e03c` returns 0 so `PrintStart`/`SetPageSize`/`PrintQuantity` skip the
+`0xDB 14` abort on error bit 19. Caveats: the flag is cleared at `PrintEnd`
+(`0x1014274`) and lost at power-off (RAM BSS) → re-send for every job; the
+other `PrintStart` guards still apply; the console needs USB-C + a host PC
+(not reachable over Bluetooth/SPP). The T1 no-tag print itself is still
+pending: the roll tag is still readable (used 58), so the "no chip" state is
+not active yet.
 
 ## 3. Live R5 tests — pending owner (physical paper swap)
 
@@ -308,13 +376,14 @@ response is captured.
    fields, CLI `firmware` dry-run + `--flash --mock` accepted): see
    `analysis/d11pro_rfid_patch_image.md`. Not flashed yet; requires owner
    go-ahead and a label for verification.
-4. **USB-serial debug console `#20001`**: `#20001 V04.01,IB27010469` sets
-   `[0x207ec+0xb] = 1` (bypasses the error-word check only; cleared on
-   PrintEnd; other PrintStart guards still apply). Reachable only through the
-   USB CDC console (charge mode), not over Bluetooth; whether the D11 Pro
-   exposes the console on its USB-C port is untested. The console also has
-   `test rfidMode <1|2|3>` (sets `rfidMode`, §2.5) and `test rfid1`/`test rfid2`
-   (forced verify).
+4. **USB-serial debug console `#20001`** **[live 2026-12-26, §2.7]**:
+   `#20001 V04.01,D11_Pro-IB27010469*` sets `[0x207ec+0xb] = 1` (bypasses the
+   error-word check only; cleared on PrintEnd; other PrintStart guards still
+   apply). Reachable only through the USB CDC console (COM5, works with the
+   printer ON, not over Bluetooth); the argument is written to the persisted
+   name field, so keep the `D11_Pro-` prefix. The console also has
+   `test rfidMode <1|2|3>` (silent set, §2.5) and `test rfid1` (works) /
+   `test rfid2` (`unsupported!`).
 5. **Client-side bypass is pointless**: the block happens in the printer before
    any print job starts; the official app additionally runs its own RFID /
    `PrintStrategy` checks (see `analysis/cross_platform_plan.md` R5), so a

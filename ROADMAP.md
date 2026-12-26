@@ -124,6 +124,15 @@ Updated: 2026-12-17
   only firmware bypass is the USB-serial debug `#20001` flag
   (`[0x207ec+0xb]`). Live no-tag / reused-tag tests pending owner
   (`analysis/d11pro_rfid_r5.md`).
+- USB-CDC debug console live on COM5 (D11 Pro, 2026-12-26): the console
+  answers while the printer is ON (`#10001`→`V04.01,D11_Pro-IB27010469`,
+  `#10003`→`4.28`, `test get sensor/rtc/all log`, `test rfid1` → tag 58/186,
+  `test rfid2` → `unsupported!`, `test rfidMode n` silent); `#20001
+  V04.01,D11_Pro-IB27010469*` → `#20001:1` sets the `[0x207ec+0xb]` bypass
+  flag (needs the `*` terminator + `D11_Pro-` name prefix; the argument is
+  written to the persisted name field). Flag cleared at PrintEnd/power-off;
+  T1 no-tag print still pending owner (tag still readable). Log
+  `local/hw_20261225/com5_console.txt`; `analysis/d11pro_rfid_r5.md` §2.7.
 - Cloud firmware pull for all models + multi-model static survey (2026-12-26):
   `analysis/lab/pull_all_firmware.py` (fw.niim.blue version listing →
   machineCascadeDetail with `a.(bb-1)` candidates → download + classify;
@@ -239,8 +248,10 @@ Updated: 2026-12-17
   baseline with the original roll done (`analysis/d11pro_rfid_r5.md` §1).
   Pending: T1 no-RFID / third-party paper, T2 original tag beside third-party
   paper, T2b wiki "tag then remove" trick, T3 restore — run
-  `python local/r5_test.py <tag>` per step. Optional follow-up: test the
-  USB-CDC console `#20001 V04.01,IB27010469` bypass (USB charge mode).
+  `python local/r5_test.py <tag>` per step. The USB-CDC console bypass
+  `#20001 V04.01,D11_Pro-IB27010469*` is verified live (2026-12-26, COM5,
+  `analysis/d11pro_rfid_r5.md` §2.7) — re-send per job (cleared at PrintEnd);
+  T1 still needs the roll tag physically removed/unreadable.
 - R5 counter reset / unlock: no protocol opcode resets the tag `used` counter
   (it is in the TEA-encrypted payload + the flash-persisted per-UUID history
   record that keeps `max`). Two offline-ready options: NFC rewrite with
@@ -369,9 +380,9 @@ Everything that can be resolved statically from the D11 Pro 4.28 image is
 done (`analysis/d11pro_opcodes_heartbeat.md` §6/§7). The rest needs one of:
 
 - **Hardware runs**: R5 tag swaps T1/T2/T2b/T3, gray `0x8D` printout check,
-  head-offset measurement, USB-CDC `#20001` console, `0x15` PrintQuantity,
-  `0x8E` calibration, BLE bond across power cycles, flashing the prepared R5
-  patch image (see the section above).
+  head-offset measurement, `0x15` PrintQuantity, `0x8E` calibration, BLE bond
+  across power cycles, flashing the prepared R5 patch image (see the section
+  above). USB-CDC `#20001` console done 2026-12-26 (`d11pro_rfid_r5.md` §2.7).
 - **Firmware images**: other printer families (D11 203 dpi is the only other
   image on hand) for opcode/profile diffs.
 - **Yichip YC3122 BLE SDK or a live RAM trace**: the BLE stack is not in the

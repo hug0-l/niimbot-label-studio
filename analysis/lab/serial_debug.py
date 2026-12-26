@@ -3,10 +3,15 @@
 
 From the NIIMBOT community wiki (printers.niim.blue, CC-BY-SA-4.0):
 USB must be connected and the printer turned OFF (charge mode). Commands are
-plain text lines:
+plain text lines (on the D11 Pro, firmware 4.28, the console also answers
+while the printer is ON over USB-C, and lines need CRLF):
 
   #10001          hardware version and printer name (model + serial)
   #10003          firmware version
+  #20001 V04.01,D11_Pro-IB27010469*
+                  set the [0x207ec+0xb] bypass flag (needs the trailing `*`
+                  and the full model-name prefix; the argument overwrites the
+                  persisted device name)
   test beep       play a sound
   test motor [-] <speed> <length>   turn the motor
   test motor      stop the motor

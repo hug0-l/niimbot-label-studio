@@ -6,6 +6,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- D11 Pro USB-CDC debug console verified live (COM5, USB VID:PID 3513:0001,
+  2026-12-26, printer ON: COM4 SPP alive at the same time): `#10001*` →
+  `#10001:V04.01,D11_Pro-IB27010469,1*39#`, `#10003*` → `#10003:4.28*18#`,
+  `test get rtc`, `test get sensor` (battery 8.33 V, temp 22.13 ℃, paper/cover
+  status, `error code id:00`), `test rfid1` → `rfid read success` (numOfPrint
+  58 / limit 186), `test rfid2` → `unsupported!`, `test rfidMode n` (silent
+  setter), `test get current log len`/`test get all log` (5 ext-flash log
+  files at `0x10dd000`–`0x10e1000`). `#20001` needs a `*` terminator and the
+  full model-name prefix: `#20001 V04.01,D11_Pro-IB27010469*` → `#20001:1`
+  sets `[0x207ec+0xb]` (the argument is sprinted into the persisted name field
+  `[0x20818+4]`; bare serial renames the unit, `D11_Pro-` also hits the model
+  prefix table → `0x0213`). Log `local/hw_20261225/com5_console.txt`;
+  `analysis/d11pro_rfid_r5.md` §2.7, `analysis/d11pro_verified.md` §3.6.
 - D11 Pro CLI/session job-control + settings commands: `niimbot pause` /
   `resume` (`0xA6 [01]/[02]` → `0xB6 [01]`; busy → `0xDB [05]`), `niimbot
   cancel` (`0xDA` → `0xD0 [01]` idle / `[00]` busy), `niimbot auto-shutdown
@@ -219,7 +232,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   chip-UID `memcmp` (`0x1024f3a`/`0x101f2c2`) is only a fast-path (mismatch
   falls back to the TEA/CRC check), so UID cloning is not a gate. The
   `[0x207ec+0xb]` bypass flag is set only by the USB-CDC debug console command
-  `#20001 V04.01,IB27010469` (not reachable over Bluetooth; cleared at
+  `#20001 V04.01,D11_Pro-IB27010469*` (verified live 2026-12-26, see above; not reachable over Bluetooth; cleared at
   PrintEnd; bypasses only the error-word check). Baseline print with the
   original roll logged (`local/r5_test.py`); no-tag / reused-tag live tests
   pending owner. TEA key extracted from the RAM init image
