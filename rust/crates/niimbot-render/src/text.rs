@@ -358,7 +358,8 @@ pub const MIN_FIT_SIZE_PX: f32 = 1.0;
 pub const MIN_FIT_FONT_MM: f32 = 0.8;
 
 /// Line height as a multiple of the font size. Matches the editor's Konva
-/// `lineHeight`, so the preview and the printed raster wrap and fit alike.
+/// `lineHeight` (1.15) for every text element, so the preview and the printed
+/// raster wrap and space lines alike — auto-fitted and fixed-size text.
 pub const FIT_LINE_HEIGHT: f32 = 1.15;
 
 /// Binary search iterations for the auto font size (sub-dot precision).
@@ -371,6 +372,57 @@ fn line_width<F: GlyphFont + ?Sized>(font: &F, line: &str, size_px: f32) -> f32 
         .sum()
 }
 
+/// Greedy word wrap of one paragraph (no `\n`): break at spaces, then by
+/// character for overlong words.
+fn wrap_paragraph<F: GlyphFont + ?Sized>(
+    font: &F,
+    paragraph: &str,
+    max_width: f32,
+    size_px: f32,
+) -> Vec<String> {
+    if paragraph.is_empty() {
+        return vec![String::new()];
+    }
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in paragraph.split(' ') {
+        let candidate = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
+        if line_width(font, &candidate, size_px) <= max_width {
+            line = candidate;
+            continue;
+        }
+        if !line.is_empty() {
+            out.push(std::mem::take(&mut line));
+        }
+        if word.is_empty() {
+            continue;
+        }
+        if line_width(font, word, size_px) <= max_width {
+            line = word.to_string();
+            continue;
+        }
+        // The word alone is too wide: fill lines character by character.
+        let mut chunk = String::new();
+        for ch in word.chars() {
+            let mut next = chunk.clone();
+            next.push(ch);
+            if !chunk.is_empty() && line_width(font, &next, size_px) > max_width {
+                out.push(std::mem::take(&mut chunk));
+                chunk.push(ch);
+            } else {
+                chunk = next;
+            }
+        }
+        line = chunk;
+    }
+    out.push(line);
+    out
+}
+
 /// Greedy word wrap: break at spaces, then by character for overlong words.
 /// Explicit `\n` paragraphs are always kept.
 pub fn wrap_text<F: GlyphFont + ?Sized>(
@@ -381,46 +433,36 @@ pub fn wrap_text<F: GlyphFont + ?Sized>(
 ) -> Vec<String> {
     let mut out = Vec::new();
     for paragraph in text.split('\n') {
-        if paragraph.is_empty() {
-            out.push(String::new());
-            continue;
-        }
-        let mut line = String::new();
-        for word in paragraph.split(' ') {
-            let candidate = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
-            if line_width(font, &candidate, size_px) <= max_width {
-                line = candidate;
-                continue;
-            }
-            if !line.is_empty() {
-                out.push(std::mem::take(&mut line));
-            }
-            if word.is_empty() {
-                continue;
-            }
-            if line_width(font, word, size_px) <= max_width {
-                line = word.to_string();
-                continue;
-            }
-            // The word alone is too wide: fill lines character by character.
-            let mut chunk = String::new();
-            for ch in word.chars() {
-                let mut next = chunk.clone();
-                next.push(ch);
-                if !chunk.is_empty() && line_width(font, &next, size_px) > max_width {
-                    out.push(std::mem::take(&mut chunk));
-                    chunk.push(ch);
-                } else {
-                    chunk = next;
+        out.extend(wrap_paragraph(font, paragraph, max_width, size_px));
+    }
+    out
+}
+
+/// Wrap text into a fixed-width box like the editor (Konva `wrap="word"` plus
+/// its fixed-height rule).
+///
+/// Konva wraps a long paragraph completely — even past the box height — but
+/// once the lines already placed reach `max_height`, it stops at the next
+/// paragraph boundary (later `\n` paragraphs are not drawn). `max_height`
+/// `None` disables that cut.
+pub fn wrap_text_box<F: GlyphFont + ?Sized>(
+    font: &F,
+    text: &str,
+    max_width: f32,
+    size_px: f32,
+    max_height: Option<f32>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let line_height = size_px * FIT_LINE_HEIGHT;
+    for (index, paragraph) in text.split('\n').enumerate() {
+        if index > 0 {
+            if let Some(limit) = max_height {
+                if (out.len() as f32 + 1.0) * line_height > limit {
+                    break;
                 }
             }
-            line = chunk;
         }
-        out.push(line);
+        out.extend(wrap_paragraph(font, paragraph, max_width, size_px));
     }
     out
 }
@@ -527,15 +569,22 @@ pub(crate) fn draw_text_str(
         text,
     )?;
     // Fit inside the box when enabled, then wrap with the same greedy
-    // algorithm as the editor preview.
+    // algorithm as the editor preview (Konva `wrap="word"` wraps fixed-size
+    // text too). Lines use the editor's 1.15 line height in both modes.
     let auto = element.auto_font_size && rect.w > 0 && rect.h > 0;
     let size_px = if auto {
         fit_editor_size(text, rect.w as f32, rect.h as f32, requested_px, dpi, &font) as f32
     } else {
         requested_px
     };
-    let lines: Vec<String> = if auto {
-        wrap_text(&font, text, rect.w as f32, size_px)
+    let lines: Vec<String> = if rect.w > 0 {
+        wrap_text_box(
+            &font,
+            text,
+            rect.w as f32,
+            size_px,
+            (rect.h > 0).then(|| rect.h as f32),
+        )
     } else {
         text.split('\n')
             .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
@@ -545,11 +594,7 @@ pub(crate) fn draw_text_str(
     let line_metrics = font.horizontal_line_metrics(size_px).ok_or_else(|| {
         RenderError::element(index, "text", "font has no horizontal line metrics")
     })?;
-    let line_height = if auto {
-        size_px * FIT_LINE_HEIGHT
-    } else {
-        line_metrics.ascent - line_metrics.descent + line_metrics.line_gap
-    };
+    let line_height = size_px * FIT_LINE_HEIGHT;
 
     for (line_no, line) in lines.iter().enumerate() {
         if line.is_empty() {
@@ -655,6 +700,100 @@ mod tests {
     fn wrap_keeps_explicit_lines() {
         let font = test_font();
         assert_eq!(wrap_text(&font, "a\nb", 100.0, 10.0), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn wrap_text_box_drops_paragraphs_past_the_box_height() {
+        let font = test_font();
+        // Line height is 1.15 * 10 = 11.5 px; a 25 px box holds two lines, so
+        // the third explicit paragraph is dropped (Konva's fixed-height rule).
+        let lines = wrap_text_box(&font, "one\ntwo\nthree", 400.0, 10.0, Some(25.0));
+        assert_eq!(lines, vec!["one", "two"]);
+        // Without a height limit every paragraph stays.
+        assert_eq!(wrap_text_box(&font, "one\ntwo\nthree", 400.0, 10.0, None).len(), 3);
+    }
+
+    #[test]
+    fn fixed_size_text_wraps_inside_the_box_like_the_editor() {
+        // Non-auto text used to print as a single unwrapped line that ran off
+        // the label; it must wrap at the box width like Konva `wrap="word"`.
+        let path = discover_system_font().expect("no system font found");
+        let json = format!(
+            r#"{{
+                "width_mm": 40, "height_mm": 12, "dpi": 300,
+                "elements": [{{
+                    "type": "text", "x_mm": 1, "y_mm": 1, "w_mm": 18, "h_mm": 8,
+                    "text": "The quick brown fox jumps over the lazy dog",
+                    "font_size_mm": 2.4, "font_path": {}
+                }}]
+            }}"#,
+            serde_json::to_string(&path).unwrap()
+        );
+        let doc = crate::document::Document::from_json_str(&json).unwrap();
+        let rendered = crate::render::render(&doc).unwrap();
+        let right = crate::geometry::mm_to_px(19.0, 300) + 1; // glyph bearings
+        let mut outside = 0;
+        let mut rows = std::collections::BTreeSet::new();
+        for y in 0..rendered.height_px {
+            for x in 0..rendered.width_px {
+                if rendered.pixel(x, y) {
+                    if x > right {
+                        outside += 1;
+                    }
+                    rows.insert(y);
+                }
+            }
+        }
+        assert_eq!(outside, 0, "fixed-size text runs past the box width");
+        assert!(
+            rows.len() > 40,
+            "expected several wrapped lines, ink rows {}",
+            rows.len()
+        );
+    }
+
+    #[test]
+    fn fixed_size_line_spacing_is_the_editor_line_height() {
+        // Two explicit lines at size S sit 1.15 * S dots apart (Konva lineHeight).
+        let path = discover_system_font().expect("no system font found");
+        let json = format!(
+            r#"{{
+                "width_mm": 20, "height_mm": 12, "dpi": 300,
+                "elements": [{{
+                    "type": "text", "x_mm": 1, "y_mm": 1, "w_mm": 18, "h_mm": 10,
+                    "text": "AA\nAA", "font_size_mm": 2.54, "font_path": {}
+                }}]
+            }}"#,
+            serde_json::to_string(&path).unwrap()
+        );
+        let doc = crate::document::Document::from_json_str(&json).unwrap();
+        let rendered = crate::render::render(&doc).unwrap();
+        // 2.54 mm at 300 dpi = 30 px; line height = 30 * 1.15 = 34.5 px.
+        let ink_rows: Vec<usize> = rendered
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.iter().any(|byte| *byte != 0))
+            .map(|(y, _)| y)
+            .collect();
+        assert!(!ink_rows.is_empty(), "the two lines drew nothing");
+        let mut bands: Vec<(usize, usize)> = Vec::new();
+        let mut start = ink_rows[0];
+        let mut prev = ink_rows[0];
+        for &y in &ink_rows[1..] {
+            if y > prev + 1 {
+                bands.push((start, prev));
+                start = y;
+            }
+            prev = y;
+        }
+        bands.push((start, prev));
+        assert_eq!(bands.len(), 2, "expected two line bands, got {bands:?}");
+        let delta = bands[1].0 as f64 - bands[0].0 as f64;
+        assert!(
+            (delta - 34.5).abs() <= 1.5,
+            "line spacing {delta} is not 1.15 * 30 px"
+        );
     }
 
     #[test]

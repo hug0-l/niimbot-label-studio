@@ -2793,6 +2793,134 @@ fn delete_font(path: String) -> Result<(), String> {
     delete_font_in(&user_font_dir()?, Path::new(path.trim()))
 }
 
+/// Font file extensions the editor can register with the CSS Font Loading API.
+const PREVIEW_FONT_EXTENSIONS: [(&str, &str); 5] = [
+    ("ttf", "font/ttf"),
+    ("otf", "font/otf"),
+    ("ttc", "font/collection"),
+    ("woff", "font/woff"),
+    ("woff2", "font/woff2"),
+];
+/// Upper bound for a font file sent to the webview (imported fonts are small;
+/// this stops a stray huge file from being base64-encoded).
+const MAX_PREVIEW_FONT_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Whether `path` is a font installed in an OS font directory. The webview
+/// resolves those by `font-family` already, so only other fonts (imported into
+/// the app's font directory, or a custom per-element path) need a FontFace.
+fn is_system_font_path(path: &Path) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(dir) = system_font_dir() {
+            if path.starts_with(&dir) {
+                return true;
+            }
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            if path.starts_with(
+                PathBuf::from(local)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Fonts"),
+            ) {
+                return true;
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if ["/System/Library/Fonts", "/Library/Fonts", "/Network/Library/Fonts"]
+            .iter()
+            .any(|dir| path.starts_with(dir))
+        {
+            return true;
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            if path.starts_with(PathBuf::from(home).join("Library").join("Fonts")) {
+                return true;
+            }
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if [
+            "/usr/share/fonts",
+            "/usr/local/share/fonts",
+            "/usr/share/X11/fonts",
+        ]
+        .iter()
+        .any(|dir| path.starts_with(dir))
+        {
+            return true;
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            if path.starts_with(home.join(".fonts"))
+                || path.starts_with(home.join(".local").join("share").join("fonts"))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// A `data:` URL for a font file the webview cannot look up by family name.
+///
+/// Imported fonts live in the app's font directory, which is not installed in
+/// the OS: the editor's canvas would silently fall back to another family while
+/// the printer renderer reads the file from `font_path`. The frontend registers
+/// the returned URL with `new FontFace(family, url)` so preview == print.
+/// Returns `None` for system font paths (nothing to load).
+#[tauri::command]
+fn font_preview_url(path: String) -> Result<Option<String>, String> {
+    font_preview_url_in(&path)
+}
+
+/// Core of [`font_preview_url`].
+pub(crate) fn font_preview_url_in(path: &str) -> Result<Option<String>, String> {
+    use base64::Engine as _;
+
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let path = Path::new(trimmed);
+    if is_system_font_path(path) {
+        return Ok(None);
+    }
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = PREVIEW_FONT_EXTENSIONS
+        .iter()
+        .find(|(ext, _)| *ext == extension)
+        .map(|(_, mime)| *mime)
+        .ok_or_else(|| {
+            format!(
+                "{}: not a .ttf, .otf, .ttc, .woff or .woff2 font file",
+                path.display()
+            )
+        })?;
+    let meta =
+        std::fs::metadata(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    if meta.len() > MAX_PREVIEW_FONT_BYTES {
+        return Err(format!(
+            "{}: font file is too large for the editor preview ({} bytes)",
+            path.display(),
+            meta.len()
+        ));
+    }
+    let bytes =
+        std::fs::read(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    Ok(Some(format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )))
+}
+
 /// Family name from a font file, falling back to the file stem.
 fn font_family(path: &Path) -> String {
     family_name_from_file(path).unwrap_or_else(|| {
@@ -3772,6 +3900,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn font_preview_url_encodes_user_fonts_and_skips_system_fonts() {
+        let root = temp_dir("font-preview");
+        let font = root.join("sample.ttf");
+        std::fs::write(&font, b"dummy-font-bytes").unwrap();
+        let url = font_preview_url_in(&font.to_string_lossy()).unwrap().unwrap();
+        assert!(url.starts_with("data:font/ttf;base64,"), "{url}");
+        assert!(url.ends_with("ZHVtbXktZm9udC1ieXRlcw=="), "{url}"); // "dummy-font-bytes"
+
+        // Collections get the collection MIME type.
+        let ttc = root.join("sample.TTC");
+        std::fs::write(&ttc, b"ttcf").unwrap();
+        assert!(font_preview_url_in(&ttc.to_string_lossy())
+            .unwrap()
+            .unwrap()
+            .starts_with("data:font/collection;base64,"));
+
+        // Unsupported extension and missing file are errors; empty and system
+        // font paths need no data URL.
+        let other = root.join("note.txt");
+        std::fs::write(&other, b"x").unwrap();
+        assert!(font_preview_url_in(&other.to_string_lossy()).is_err());
+        assert!(font_preview_url_in(&root.join("missing.ttf").to_string_lossy()).is_err());
+        assert_eq!(font_preview_url_in("  ").unwrap(), None);
+        if let Some(system) = system_font_dir()
+            .map(|dir| dir.join("arial.ttf"))
+            .filter(|path| path.is_file())
+        {
+            assert_eq!(font_preview_url_in(&system.to_string_lossy()).unwrap(), None);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn utf16be(text: &str) -> Vec<u8> {
         text.encode_utf16()
             .flat_map(|unit| unit.to_be_bytes())
@@ -4456,6 +4617,7 @@ pub fn run() {
             read_template,
             list_fonts,
             import_font,
+            font_preview_url,
             delete_font
         ])
         .run(tauri::generate_context!())

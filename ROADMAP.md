@@ -178,6 +178,13 @@ Updated: 2026-12-17
   port (VID:PID 3513:0001), which held COM5 and made a concurrent `#20001`
   unlock fail with Access Denied; the unlock opens COM5 with a short retry and
   an explanatory error. See `CHANGELOG.md` § Fixed.
+- Text layout parity between the editor canvas and the print raster
+  (2026-12-27): fixed-size text now wraps like Konva in the renderer (was one
+  unwrapped line past the box), 1.15 line height for all text (was the font's
+  own metrics for fixed-size), Konva's paragraph cut at the box height,
+  Arial-first default font stack matching the renderer (`Arial` +
+  Microsoft JhengHei / PingFang), imported `font_path` files registered in the
+  webview via `new FontFace` (`font_preview_url`). See `CHANGELOG.md` § Fixed.
 - Cloud firmware pull for all models + multi-model static survey (2026-12-26):
   `analysis/lab/pull_all_firmware.py` (fw.niim.blue version listing →
   machineCascadeDetail with `a.(bb-1)` candidates → download + classify;

@@ -333,6 +333,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   is a BSS zero-fill, so `rfidMode` defaults to 0.
 
 ### Fixed
+- Text boxes: the printed raster now lays out text the way the editor canvas
+  does (`niimbot-render/src/text.rs`, app fonts/canvas):
+  * fixed-size text (no `auto_font_size`) wrapped only in the editor (Konva
+    `wrap="word"`) while the printer renderer drew one unwrapped line that ran
+    off the box and the label (repro: the quick-brown-fox text in an 18 mm box
+    printed at x 13–471 on a 40 mm label). The renderer now wraps every text
+    box with the shared greedy word wrap and honours Konva's fixed-height rule
+    (later `\n` paragraphs are dropped once the box height is used up).
+  * line spacing is the editor's `lineHeight` (1.15 × font size) for
+    fixed-size text too (was the font's own line metrics); auto-fit already
+    used 1.15.
+  * default font: the canvas default stack is now Arial-first with the CJK
+    fallbacks in the renderer's order (`Arial`, `Microsoft JhengHei`,
+    `PingFang TC`, `Noto Sans TC`) for both UI languages — the renderer uses
+    Arial + Microsoft JhengHei (Windows) / PingFang (macOS), while the editor
+    showed Microsoft JhengHei (zh-TW) or Segoe UI (en).
+  * imported / custom font files (`font_path`): the editor now registers the
+    file with `new FontFace` (`font_preview_url` → `data:` URL, skipped for
+    system fonts) so the canvas shows the face the printer renderer reads; it
+    used to fall back to another family for fonts not installed in the OS.
+    Auto-fit text re-measures with the loaded face.
+  * tests: non-auto wrap stays inside the box, 1.15 line spacing, paragraph
+    cut at box height, `font_preview_url` encoding + system-path skip.
 - Label Studio app: USB-CDC console unlock failed with "could not open the
   USB-CDC console port COM5: access denied". The serial-port listing now skips
   the handshake probe for the console port (USB VID:PID `3513:0001`): it

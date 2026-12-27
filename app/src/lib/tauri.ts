@@ -443,6 +443,17 @@ export async function deleteFont(path: string): Promise<void> {
   await invokeCommand<void>('delete_font', { path });
 }
 
+/**
+ * `data:` URL for a font file the webview cannot look up by family name
+ * (imported fonts, custom paths). `null` for system fonts and empty paths.
+ * Used with `new FontFace(family, url)` so the canvas renders the same face
+ * the printer renderer reads from `font_path`.
+ */
+export async function fontPreviewUrl(path: string): Promise<string | null> {
+  const raw = await invokeCommand<unknown>('font_preview_url', { path });
+  return typeof raw === 'string' && raw.length > 0 ? raw : null;
+}
+
 /** Device actions understood by `device_settings` (Rust `DeviceAction`). */
 export type DeviceAction =
   | { kind: 'calibrate' }

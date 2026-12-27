@@ -19,14 +19,15 @@ export const FONT_OPTIONS: FontOption[] = [
 export const CUSTOM_FONT_ID = '__custom';
 
 /**
- * Default canvas stack. Both stacks are CJK-capable; the zh-TW one leads with
- * Taiwan's system fonts so Chinese glyphs get the expected shapes.
+ * Default canvas stack for text without an explicit family.
+ *
+ * It leads with Arial and falls back to the CJK faces in the same order the
+ * printer renderer uses (`niimbot-render/src/text.rs`: Arial for Latin, then
+ * Microsoft JhengHei on Windows / PingFang on macOS for CJK), so a default
+ * text box wraps and prints the same regardless of the UI language.
  */
-export function defaultFontStack(lang: Lang): string {
-  if (lang === 'zh-TW') {
-    return '"Microsoft JhengHei", "Noto Sans TC", "PingFang TC", "Segoe UI", system-ui, sans-serif';
-  }
-  return '"Segoe UI", "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif';
+export function defaultFontStack(_lang: Lang): string {
+  return '"Arial", "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", system-ui, sans-serif';
 }
 
 /** CSS font-family for a text element: the chosen family first, CJK stack as fallback. */

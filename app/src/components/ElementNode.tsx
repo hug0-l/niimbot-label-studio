@@ -14,6 +14,7 @@ import type { RectMm } from '../snap';
 import { normalizeRotation } from '../rotation';
 import type { Rotation } from '../rotation';
 import { fitText, MIN_FIT_FONT_MM } from '../lib/fitText';
+import { useEditorFontFamily } from '../lib/editorFonts';
 import { measureTextWidth } from '../lib/measureText';
 import {
   formatDateText,
@@ -142,6 +143,13 @@ export function ElementNode({
   const rotation = gesture?.rotation ?? normalizeRotation(element.rotation);
   const snapping = snapGridMm > 0;
   const { schedule, cancel } = useRafPatch(onChange);
+  // The printer renderer reads `font_path`; register that file with the
+  // webview so the canvas shows the same face (imported fonts are not
+  // installed in the OS and would otherwise fall back to another family).
+  const editorFont = useEditorFontFamily(
+    element.type === 'text' ? element.font_family : undefined,
+    element.type === 'text' ? element.font_path : undefined,
+  );
 
   /** Snap when enabled, otherwise keep the historical 0.1 mm rounding. */
   const quantize = (value: number, min: number, max = Number.POSITIVE_INFINITY): number =>
@@ -280,7 +288,7 @@ export function ElementNode({
   };
 
   if (element.type === 'text') {
-    const family = fontFamilyCss(element.font_family, lang);
+    const family = fontFamilyCss(editorFont.family, lang);
     const resolved = resolveTemplate(element.text, values);
     let display = resolved;
     let sizeMm = element.font_size_mm;
@@ -296,6 +304,7 @@ export function ElementNode({
     }
     return (
       <KonvaText
+        key={editorFont.ready ? 'font-ready' : 'font-loading'}
         {...common}
         width={w}
         height={h}

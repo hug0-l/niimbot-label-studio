@@ -5,6 +5,7 @@ import { elementTypeKey, useI18n, useT } from '../i18n';
 import { fontFamilyCss } from '../fonts';
 import { BASE_PX_PER_MM } from '../constants';
 import { fitText, MIN_FIT_FONT_MM } from '../lib/fitText';
+import { useEditorFontFamily } from '../lib/editorFonts';
 import { measureTextWidth } from '../lib/measureText';
 import { NumberInput } from './NumberInput';
 import { FontPicker } from './FontPicker';
@@ -171,6 +172,12 @@ export function PropertiesPanel({
   onPickPdfPage,
 }: Props) {
   const { t, lang } = useI18n();
+  // Same editor font as the canvas (registers imported font files with the
+  // browser), so the auto-fit read-out measures the face that gets printed.
+  const editorFont = useEditorFontFamily(
+    element?.type === 'text' ? element.font_family : undefined,
+    element?.type === 'text' ? element.font_path : undefined,
+  );
 
   if (!element) {
     return (
@@ -202,7 +209,7 @@ export function PropertiesPanel({
             measureTextWidth(
               line,
               size * BASE_PX_PER_MM,
-              fontFamilyCss(element.font_family, lang),
+              fontFamilyCss(editorFont.family ?? element.font_family, lang),
             ) / BASE_PX_PER_MM,
         })
       : null;
