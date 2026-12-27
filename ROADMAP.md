@@ -174,6 +174,10 @@ Updated: 2026-12-17
   Consumable panel `rollLimitState` (ok / at-limit / over-limit) with
   `0xDB 14 WriteRfidFail` warnings; Device dialog gains RFID counter `0x54`,
   sounds `0x58` (Bluetooth / power-on get+set) and printer reset `0x28`.
+  Fix: the serial-port listing no longer handshake-probes the USB-CDC console
+  port (VID:PID 3513:0001), which held COM5 and made a concurrent `#20001`
+  unlock fail with Access Denied; the unlock opens COM5 with a short retry and
+  an explanatory error. See `CHANGELOG.md` § Fixed.
 - Cloud firmware pull for all models + multi-model static survey (2026-12-26):
   `analysis/lab/pull_all_firmware.py` (fw.niim.blue version listing →
   machineCascadeDetail with `a.(bb-1)` candidates → download + classify;

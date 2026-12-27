@@ -333,6 +333,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
   is a BSS zero-fill, so `rfidMode` defaults to 0.
 
 ### Fixed
+- Label Studio app: USB-CDC console unlock failed with "could not open the
+  USB-CDC console port COM5: access denied". The serial-port listing now skips
+  the handshake probe for the console port (USB VID:PID `3513:0001`): it
+  speaks the `#`/`test` text console, not the NIIMBOT frame protocol, so the
+  binary probe was garbage on its prompt and held COM5 for the probe window —
+  a concurrent `#20001` unlock then hit Access Denied. Opening the console for
+  an unlock now retries for ~0.8 s (`open_console_port`), and when the port is
+  still busy the error explains that another program (serial terminal / CLI)
+  is holding COM5. Verified: the installed app lists COM5 without blocking it.
 - `niimbot-cli`: grayscale print (`--gray`) now sets the PrintStart page color
   to 3, so the printer actually selects the 16-level grayscale path.
 - `niimbot_lab`: no BLE pairing on Windows (a Windows bond breaks later GATT

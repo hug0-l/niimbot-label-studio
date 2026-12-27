@@ -561,9 +561,17 @@ async fn list_serial_devices_in(state: &PrinterState) -> Result<Vec<SerialDevice
     let probes = details.into_iter().map(|detail| {
         let live = live.clone();
         async move {
-            let probe = match live {
-                Some((ref port, ref probe)) if port == &detail.port_name => Some(probe.clone()),
-                _ => probe_serial_printer(&detail.port_name).await,
+            // Never handshake-probe the USB-CDC debug console: it speaks the
+            // `#`/`test` text protocol, so the binary probe would be garbage
+            // on its prompt and would hold the port for the probe window (a
+            // concurrent `#20001` unlock then fails with "access denied").
+            let probe = if is_console_port(detail.vid, detail.pid) {
+                None
+            } else {
+                match live {
+                    Some((ref port, ref probe)) if port == &detail.port_name => Some(probe.clone()),
+                    _ => probe_serial_printer(&detail.port_name).await,
+                }
             };
             let (niimbot_model, niimbot_serial) = match probe {
                 Some(probe) => (probe.model, probe.serial_number),
@@ -1050,6 +1058,45 @@ fn parse_unlock_outcome(
     })
 }
 
+/// USB VID of the D11 Pro USB-CDC debug console (`USB Serial Device`).
+pub const CONSOLE_USB_VID: u16 = 0x3513;
+/// USB PID of the D11 Pro USB-CDC debug console.
+pub const CONSOLE_USB_PID: u16 = 0x0001;
+
+/// Whether a serial port is the D11 Pro USB-CDC debug console.
+///
+/// Such a port speaks the `#`/`test` text console, not the NIIMBOT frame
+/// protocol, so the serial-port list must never open it for a handshake
+/// probe: the probe would write binary to the console and briefly hold the
+/// port, making a concurrent `#20001` unlock fail with "access denied".
+fn is_console_port(vid: Option<u16>, pid: Option<u16>) -> bool {
+    vid == Some(CONSOLE_USB_VID) && pid == Some(CONSOLE_USB_PID)
+}
+
+/// Open the USB-CDC console port, retrying briefly: another program (or a
+/// stale probe) can hold the port for a moment and Windows then reports
+/// "access denied".
+async fn open_console_port(port: &str) -> Result<niimbot_transport::UsbConsole, String> {
+    let mut last = None;
+    for attempt in 0..5 {
+        match niimbot_transport::UsbConsole::open(port) {
+            Ok(console) => return Ok(console),
+            Err(err) => {
+                last = Some(err);
+                if attempt < 4 {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            }
+        }
+    }
+    let reason = last.map(|err| err.to_string()).unwrap_or_default();
+    Err(format!(
+        "{reason}. If another program (serial terminal, firmware tool, CLI) is using \
+         {port}, close it and retry; the USB-CDC console is a separate port from the \
+         printer link (USB VID:PID 3513:0001)"
+    ))
+}
+
 /// Send one `#20001` line to the USB-CDC console port and parse the reply.
 ///
 /// The console is a separate USB CDC ACM port (D11 Pro: `USB Serial Device`,
@@ -1057,12 +1104,12 @@ fn parse_unlock_outcome(
 /// the active SPP/BLE printer link. It sets the R5 RFID bypass flag
 /// `[0x207EC+0xB]`, which the firmware clears at PrintEnd and on power-off —
 /// the line is therefore re-sent before every print job.
-fn send_console_unlock(port: &str, line: &str) -> Result<ConsoleUnlockResult, String> {
+async fn send_console_unlock(port: &str, line: &str) -> Result<ConsoleUnlockResult, String> {
     let port = port.trim();
     if port.is_empty() {
         return Err("the USB-CDC console port is empty".to_string());
     }
-    let mut console = niimbot_transport::UsbConsole::open(port).map_err(|err| err.to_string())?;
+    let mut console = open_console_port(port).await?;
     let reply = console
         .send_command(line, niimbot_transport::CONSOLE_COMMAND_TIMEOUT)
         .map_err(|err| err.to_string())?;
@@ -1070,11 +1117,11 @@ fn send_console_unlock(port: &str, line: &str) -> Result<ConsoleUnlockResult, St
 }
 
 /// Send the unlock line and fail when the console replied `#20001:0`.
-fn apply_console_unlock(
+async fn apply_console_unlock(
     port: &str,
     plan: &ConsoleUnlockPlan,
 ) -> Result<ConsoleUnlockResult, String> {
-    let outcome = send_console_unlock(port, &plan.line)?;
+    let outcome = send_console_unlock(port, &plan.line).await?;
     if !outcome.accepted {
         return Err(format!(
             "the console rejected {:?} with {:?} (#20001:0): the device name needs the model \
@@ -1090,7 +1137,7 @@ fn apply_console_unlock(
 /// every print job, because PrintEnd clears the flag.
 async fn unlock_before_print(link: &mut Link, port: &str) -> Result<ConsoleUnlockResult, String> {
     let plan = console_unlock_plan(link).await?;
-    apply_console_unlock(port, &plan)
+    apply_console_unlock(port, &plan).await
 }
 
 /// Dry run: build and return the `#20001` unlock line for the connected
@@ -1770,7 +1817,7 @@ async fn print_batch(
         };
         for copy in 0..copies {
             if let (Some(port), Some(plan)) = (console_port.as_deref(), unlock_plan.as_ref()) {
-                if let Err(err) = apply_console_unlock(port, plan) {
+                if let Err(err) = apply_console_unlock(port, plan).await {
                     return Err(format!(
                         "label {} (copy {}/{}): {err}. Partial results: {}",
                         index + 1,
@@ -3927,6 +3974,16 @@ mod tests {
         assert!(bad.contains("unexpected reply"), "{bad}");
         let garbage = parse_unlock_outcome("COM5", "#20001 V04.01,X*", "rfid read success").unwrap_err();
         assert!(garbage.contains("unexpected reply"), "{garbage}");
+    }
+
+    #[test]
+    fn console_port_is_recognised_by_usb_ids() {
+        // USB Serial Device 3513:0001 = D11 Pro USB-CDC debug console.
+        assert!(is_console_port(Some(0x3513), Some(0x0001)));
+        assert!(!is_console_port(Some(0x3513), Some(0x0002)));
+        assert!(!is_console_port(Some(0x0403), Some(0x6001)));
+        assert!(!is_console_port(None, Some(0x0001)));
+        assert!(!is_console_port(None, None));
     }
 
     #[tokio::test]
