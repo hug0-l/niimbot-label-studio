@@ -10,3 +10,21 @@ export function remainingLabels(tag: Pick<RfidInfo, 'capacity' | 'used'>): numbe
   if (tag.capacity === null || tag.used === null) return null;
   return Math.max(0, tag.capacity - tag.used);
 }
+
+/** R5 lock state of a roll (`ok`, `at-limit`, `over-limit` or `unknown`). */
+export type RollLimitState = 'ok' | 'at-limit' | 'over-limit' | 'unknown';
+
+/**
+ * R5 lock state of a roll. The D11 Pro firmware blocks printing with
+ * `0xDB 14` (WriteRfidFail) when the tag is missing/unreadable or
+ * `used >= limit` — the RfidInfo `capacity` field is the roll limit.
+ * The USB-CDC console `#20001` unlock bypasses the check for one job.
+ */
+export function rollLimitState(
+  tag: Pick<RfidInfo, 'tag_present' | 'capacity' | 'used'>,
+): RollLimitState {
+  if (!tag.tag_present || tag.capacity === null || tag.used === null) return 'unknown';
+  if (tag.used > tag.capacity) return 'over-limit';
+  if (tag.used === tag.capacity) return 'at-limit';
+  return 'ok';
+}

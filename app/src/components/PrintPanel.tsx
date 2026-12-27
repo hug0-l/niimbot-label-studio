@@ -13,6 +13,7 @@ import { printMetrics } from '../lib/printMetrics';
 import { normalizeRotation } from '../rotation';
 import type { Rotation } from '../rotation';
 import type { PaperForm } from '../paper';
+import { ConsoleUnlockPanel } from './ConsoleUnlockPanel';
 import { PrinterPanel } from './PrinterPanel';
 import { PrintQueuePanel } from './PrintQueuePanel';
 import { PrintSettings } from './PrintSettings';
@@ -41,6 +42,12 @@ interface Props {
   /** True when the connected printer advertised 16-level grayscale support. */
   grayAvailable: boolean;
   onGrayPrintChange: (value: boolean) => void;
+  /** D11 Pro USB-CDC console port (e.g. `COM5`) for the `#20001` RFID unlock. */
+  consolePort: string;
+  /** True when the `#20001` line is sent before every print job. */
+  unlockBeforePrint: boolean;
+  onConsolePortChange: (value: string) => void;
+  onUnlockBeforePrintChange: (value: boolean) => void;
 }
 
 /**
@@ -65,6 +72,10 @@ export function PrintPanel({
   grayPrint,
   grayAvailable,
   onGrayPrintChange,
+  consolePort,
+  unlockBeforePrint,
+  onConsolePortChange,
+  onUnlockBeforePrintChange,
 }: Props) {
   const t = useT();
   const profile = profileForModel(modelId);
@@ -162,6 +173,17 @@ export function PrintPanel({
                 {backendBusy ? t('printer.checking') : t('printer.checkBackend')}
               </button>
             </div>
+            {printer.connected && (
+              <div className="print-unlock">
+                <ConsoleUnlockPanel
+                  printer={printer}
+                  consolePort={consolePort}
+                  unlockBeforePrint={unlockBeforePrint}
+                  onConsolePortChange={onConsolePortChange}
+                  onUnlockBeforePrintChange={onUnlockBeforePrintChange}
+                />
+              </div>
+            )}
           </>
         ) : (
           <div className="desktop-card">

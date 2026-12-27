@@ -16,9 +16,10 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::sync::Mutex;
 
+use niimbot_protocol::console;
 use niimbot_protocol::firmware::{
-    check_compatibility, parse_model_id_response, parse_software_version_response, plan_image,
-    FirmwarePlan,
+    check_compatibility, parse_hardware_version_response, parse_model_id_response,
+    parse_software_version_response, plan_image, FirmwarePlan,
 };
 use niimbot_protocol::Frame;
 use niimbot_render::{render, render_gray, Document, GrayRendered, Rendered};
@@ -27,7 +28,9 @@ use niimbot_transport::serial::{
     list_serial_port_details as available_serial_port_details,
     list_serial_ports as available_serial_ports, SerialError, SerialTransport,
 };
-use niimbot_transport::{PrintOptions, PrinterSession, SessionConfig, SessionError, Transport};
+use niimbot_transport::{
+    ConsoleLink, PrintOptions, PrinterSession, SessionConfig, SessionError, Transport,
+};
 
 /// How long a scan listens for advertisements before returning.
 const SCAN_DURATION: Duration = Duration::from_secs(5);
@@ -959,6 +962,175 @@ async fn print_gray_job_with_timeout(
     }
 }
 
+// ---------------------------------------------------------------------------
+// USB-CDC console `#20001` R5 RFID unlock (D11 Pro 4.28)
+// ---------------------------------------------------------------------------
+
+/// Identity the `#20001` console unlock line is built from (`PrinterInfo`
+/// `0x08` model id, `0x0b` serial number, `0x0c` hardware version).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConsoleUnlockPlan {
+    /// Line sent to the USB-CDC console, without CRLF
+    /// (`#20001 V04.01,D11_Pro-IB27010469*`).
+    pub line: String,
+    /// Device name `<model prefix><serial>` (`D11_Pro-IB27010469`).
+    pub name: String,
+    /// Hardware version (`[4, 1]` → `V04.01`).
+    pub hardware_version: [u8; 2],
+    /// Model prefix from the console table, when the name carries one.
+    pub model_prefix: Option<String>,
+}
+
+/// Reply of the USB-CDC console to the `#20001` unlock line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConsoleUnlockResult {
+    /// Line sent, without CRLF.
+    pub line: String,
+    /// Reply line (`#20001:1*38#`).
+    pub reply: String,
+    /// True when the reply was `#20001:1` with a matching `*NN#` checksum.
+    pub accepted: bool,
+}
+
+/// Build the `#20001` unlock line from the connected printer's own identity.
+///
+/// The line only works on the D11 Pro family: the name needs the model prefix
+/// (`D11_Pro-...`, `D11_H-`, `Fust_H-`, `D11S_H-`) and 10 trailing `[A-Z0-9]`
+/// characters, and the hardware version must be `4.x`. A bare serial is
+/// accepted by the firmware but renames the printer, so the prefix is required.
+async fn console_unlock_plan<B: Transport, S: Transport>(
+    link: &mut Link<B, S>,
+) -> Result<ConsoleUnlockPlan, String> {
+    let model_frame = link
+        .printer_info(0x08)
+        .await
+        .map_err(|err| format!("PrinterInfo 0x08 (model id): {err}"))?;
+    let model = parse_model_id_response(&model_frame.data)
+        .ok_or_else(|| format!("unexpected model id reply {:02x?}", model_frame.data))?;
+    let serial_frame = link
+        .printer_info(0x0b)
+        .await
+        .map_err(|err| format!("PrinterInfo 0x0b (serial number): {err}"))?;
+    let serial = String::from_utf8_lossy(&serial_frame.data)
+        .trim_matches(|ch: char| ch == '\0' || ch.is_whitespace())
+        .to_string();
+    let hw_frame = link
+        .printer_info(0x0c)
+        .await
+        .map_err(|err| format!("PrinterInfo 0x0c (hardware version): {err}"))?;
+    let hw = parse_hardware_version_response(&hw_frame.data)
+        .ok_or_else(|| format!("unexpected hardware version reply {:02x?}", hw_frame.data))?;
+    let name = console::console_name(model, &serial).map_err(|err| err.to_string())?;
+    let line = console::unlock_line(hw, &name).map_err(|err| err.to_string())?;
+    Ok(ConsoleUnlockPlan {
+        line,
+        model_prefix: console::name_model_prefix(&name).map(str::to_string),
+        name,
+        hardware_version: [hw.0, hw.1],
+    })
+}
+
+/// Interpret one console reply line for a sent `#20001` line.
+fn parse_unlock_outcome(
+    port: &str,
+    line: &str,
+    reply: &str,
+) -> Result<ConsoleUnlockResult, String> {
+    let accepted = console::parse_unlock_reply(reply).ok_or_else(|| {
+        format!(
+            "unexpected reply from console {port}: {reply:?} \
+             (expected #20001:1*NN# or #20001:0*NN#)"
+        )
+    })?;
+    Ok(ConsoleUnlockResult {
+        line: line.to_string(),
+        reply: reply.to_string(),
+        accepted,
+    })
+}
+
+/// Send one `#20001` line to the USB-CDC console port and parse the reply.
+///
+/// The console is a separate USB CDC ACM port (D11 Pro: `USB Serial Device`,
+/// VID:PID `3513:0001`, 115200 8N1, DTR/RTS on), so it never conflicts with
+/// the active SPP/BLE printer link. It sets the R5 RFID bypass flag
+/// `[0x207EC+0xB]`, which the firmware clears at PrintEnd and on power-off —
+/// the line is therefore re-sent before every print job.
+fn send_console_unlock(port: &str, line: &str) -> Result<ConsoleUnlockResult, String> {
+    let port = port.trim();
+    if port.is_empty() {
+        return Err("the USB-CDC console port is empty".to_string());
+    }
+    let mut console = niimbot_transport::UsbConsole::open(port).map_err(|err| err.to_string())?;
+    let reply = console
+        .send_command(line, niimbot_transport::CONSOLE_COMMAND_TIMEOUT)
+        .map_err(|err| err.to_string())?;
+    parse_unlock_outcome(port, line, &reply)
+}
+
+/// Send the unlock line and fail when the console replied `#20001:0`.
+fn apply_console_unlock(
+    port: &str,
+    plan: &ConsoleUnlockPlan,
+) -> Result<ConsoleUnlockResult, String> {
+    let outcome = send_console_unlock(port, &plan.line)?;
+    if !outcome.accepted {
+        return Err(format!(
+            "the console rejected {:?} with {:?} (#20001:0): the device name needs the model \
+             prefix (D11_Pro-) and 10 trailing [A-Z0-9] characters, and the hardware version \
+             must be V04.xx",
+            outcome.line, outcome.reply
+        ));
+    }
+    Ok(outcome)
+}
+
+/// Build the `#20001` line from the connected printer and send it. Used before
+/// every print job, because PrintEnd clears the flag.
+async fn unlock_before_print(link: &mut Link, port: &str) -> Result<ConsoleUnlockResult, String> {
+    let plan = console_unlock_plan(link).await?;
+    apply_console_unlock(port, &plan)
+}
+
+/// Dry run: build and return the `#20001` unlock line for the connected
+/// printer without opening the console port.
+#[tauri::command]
+async fn console_unlock_line(state: State<'_, PrinterState>) -> Result<ConsoleUnlockPlan, String> {
+    console_unlock_line_in(&state).await
+}
+
+/// Core of [`console_unlock_line`].
+pub(crate) async fn console_unlock_line_in(
+    state: &PrinterState,
+) -> Result<ConsoleUnlockPlan, String> {
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    console_unlock_plan(connected).await
+}
+
+/// Send the `#20001` unlock line to the USB-CDC console port now.
+#[tauri::command]
+async fn unlock_rfid(
+    console_port: String,
+    state: State<'_, PrinterState>,
+) -> Result<ConsoleUnlockResult, String> {
+    unlock_rfid_in(&state, &console_port).await
+}
+
+/// Core of [`unlock_rfid`].
+pub(crate) async fn unlock_rfid_in(
+    state: &PrinterState,
+    console_port: &str,
+) -> Result<ConsoleUnlockResult, String> {
+    let mut guard = state.printer.lock().await;
+    let Some(connected) = guard.as_mut() else {
+        return Err("not connected".to_string());
+    };
+    unlock_before_print(connected, console_port).await
+}
+
 /// Largest preview PNG returned to the frontend; labels above this are still
 /// printable but keep the schematic preview instead of moving huge payloads.
 const MAX_PREVIEW_BYTES: u32 = 4_000_000;
@@ -1330,13 +1502,26 @@ fn partial_results(messages: &[String]) -> String {
 /// The JSON is parsed and rendered to the printer bitmap first; the job is
 /// then sent over the connected printer session. Errors with `not connected`
 /// when no printer is connected.
+///
+/// `console_port` is the USB-CDC debug console port (e.g. `COM5`): when set,
+/// the `#20001` RFID unlock line is sent before the job so the D11 Pro R5
+/// lock is bypassed even without a readable tag or with a used-up counter
+/// (the flag is cleared at PrintEnd, so it is sent for every job — this
+/// applies to the 16-level grayscale path as well).
 #[tauri::command]
 async fn print_label(
     json: String,
     gray: Option<bool>,
+    console_port: Option<String>,
     state: State<'_, PrinterState>,
 ) -> Result<String, String> {
-    print_label_mode(&state, json, gray.unwrap_or(false)).await
+    print_label_mode(
+        &state,
+        json,
+        gray.unwrap_or(false),
+        console_port.as_deref(),
+    )
+    .await
 }
 
 /// Core single-label 1-bit print shared by the Tauri command default and the MCP server.
@@ -1344,7 +1529,7 @@ pub(crate) async fn print_label_in(
     state: &PrinterState,
     json: String,
 ) -> Result<String, String> {
-    print_label_mode(state, json, false).await
+    print_label_mode(state, json, false, None).await
 }
 
 /// Print one label, optionally through the 16-level grayscale path.
@@ -1354,10 +1539,15 @@ pub(crate) async fn print_label_in(
 /// page color is set to `3` (grayscale) and the raster is rotated by the
 /// document's `print_rotation` and padded to the printhead width like the
 /// 1-bit path.
+///
+/// When `console_port` is set, the `#20001` unlock line is sent over the
+/// USB-CDC console before the job on **both** paths (the R5 flag is cleared
+/// at PrintEnd, so a fresh unlock is needed per job).
 async fn print_label_mode(
     state: &PrinterState,
     json: String,
     gray: bool,
+    console_port: Option<&str>,
 ) -> Result<String, String> {
     let options = saved_print_options(state).await;
     // Read the head width first so rendering stays off the printer lock.
@@ -1406,6 +1596,9 @@ async fn print_label_mode(
         let Some(connected) = guard.as_mut() else {
             return Err("not connected".to_string());
         };
+        if let Some(port) = console_port {
+            unlock_before_print(connected, port).await?;
+        }
         print_gray_job_with_timeout(connected, &padded.levels, head_width, &gray_options).await?;
         return Ok(format!(
             "printed {} rows at {} px (16-level gray)",
@@ -1419,6 +1612,9 @@ async fn print_label_mode(
     let Some(connected) = guard.as_mut() else {
         return Err("not connected".to_string());
     };
+    if let Some(port) = console_port {
+        unlock_before_print(connected, port).await?;
+    }
     print_job_with_timeout(connected, &rendered.rows, width, &options).await?;
     Ok(print_summary(&rendered, 1))
 }
@@ -1507,10 +1703,15 @@ pub(crate) async fn read_key_function_in(state: &PrinterState) -> Result<KeyFunc
 /// Returns one message per label. A label that fails to parse or render is
 /// reported in place and does not stop the batch; the first printer failure
 /// stops it and the error keeps the partial results.
+///
+/// When `console_port` is set, the `#20001` RFID unlock line is re-sent over
+/// the USB-CDC console before every printed copy (the flag is cleared at
+/// PrintEnd, so one unlock covers exactly one print job).
 #[tauri::command]
 async fn print_batch(
     labels: Vec<String>,
     copies: Option<u8>,
+    console_port: Option<String>,
     state: State<'_, PrinterState>,
 ) -> Result<Vec<String>, String> {
     if labels.is_empty() {
@@ -1537,6 +1738,15 @@ async fn print_batch(
         return Err("not connected".to_string());
     };
 
+    // The unlock line only depends on the printer identity: build it once and
+    // re-send it before each print job (PrintEnd clears the flag).
+    let unlock_plan = match console_port.as_deref() {
+        Some(_) if prepared.iter().any(Result::is_ok) => {
+            Some(console_unlock_plan(connected).await?)
+        }
+        _ => None,
+    };
+
     let mut messages = Vec::with_capacity(labels.len());
     for (index, label) in prepared.iter().enumerate() {
         let (rendered, width) = match label {
@@ -1547,6 +1757,17 @@ async fn print_batch(
             }
         };
         for copy in 0..copies {
+            if let (Some(port), Some(plan)) = (console_port.as_deref(), unlock_plan.as_ref()) {
+                if let Err(err) = apply_console_unlock(port, plan) {
+                    return Err(format!(
+                        "label {} (copy {}/{}): {err}. Partial results: {}",
+                        index + 1,
+                        copy + 1,
+                        copies,
+                        partial_results(&messages)
+                    ));
+                }
+            }
             if let Err(err) =
                 print_job_with_timeout(connected, &rendered.rows, *width, &options).await
             {
@@ -1740,6 +1961,12 @@ const GET_PAPER_INFO: u8 = 0x59;
 const PRINTER_USAGE: u8 = 0x19;
 /// PrinterInfo request; the response opcode is `0x40 + type`.
 const PRINTER_INFO: u8 = 0x40;
+/// GetPrintTimes request (RFID success counters, `0x64` reply).
+const GET_PRINT_TIMES: u8 = 0x54;
+/// SoundSettings request (`0x68` reply; mode 1 set / mode 2 get, target 1/2).
+const SOUND_SETTINGS: u8 = 0x58;
+/// PrinterReset request (`0x38` reply; settings reset + persist, no reboot on 4.28).
+const PRINTER_RESET: u8 = 0x28;
 
 /// A maintenance action requested by the Device dialog.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1751,12 +1978,19 @@ pub enum DeviceAction {
     PaperInfo,
     /// Lifetime label counters (`0x19`).
     Usage,
+    /// RFID success counters (`0x54` → `0x64`; two u16 counters).
+    Times,
     /// Auto power-off timer, 1-4 (`0x27`).
     AutoShutdown { value: u8 },
     /// Speaker volume (`0x2e`).
     Volume { value: u8 },
+    /// Sound settings (`0x58` → `0x68`): target `1` Bluetooth / `2` power-on;
+    /// `value` `Some` sets on/off, `None` reads the current flag.
+    Sound { target: u8, value: Option<bool> },
     /// Print the printer's self-test page (`0x5a`).
     TestPage,
+    /// Printer settings reset + persist (`0x28` → `0x38`; no reboot on 4.28).
+    Reset,
     /// Firmware version (`0x40` type `0x09`).
     Firmware,
     /// Serial number (`0x40` type `0x0b`).
@@ -1770,9 +2004,12 @@ impl DeviceAction {
             Self::Calibrate => "calibrate",
             Self::PaperInfo => "paper_info",
             Self::Usage => "usage",
+            Self::Times => "times",
             Self::AutoShutdown { .. } => "auto_shutdown",
             Self::Volume { .. } => "volume",
+            Self::Sound { .. } => "sound",
             Self::TestPage => "test_page",
+            Self::Reset => "reset",
             Self::Firmware => "firmware",
             Self::Serial => "serial",
         }
@@ -1798,6 +2035,7 @@ fn device_command(action: &DeviceAction) -> Result<DeviceCommand, String> {
         DeviceAction::Calibrate => Ok(command(CALIBRATION, vec![0x01], CALIBRATION + 1)),
         DeviceAction::PaperInfo => Ok(command(GET_PAPER_INFO, vec![0x01], GET_PAPER_INFO + 0x10)),
         DeviceAction::Usage => Ok(command(PRINTER_USAGE, vec![0x01], PRINTER_USAGE)),
+        DeviceAction::Times => Ok(command(GET_PRINT_TIMES, vec![0x01], GET_PRINT_TIMES + 0x10)),
         DeviceAction::AutoShutdown { value } => {
             if !(1..=4).contains(value) {
                 return Err(format!("auto-shutdown value {value} is outside 1-4"));
@@ -1805,7 +2043,20 @@ fn device_command(action: &DeviceAction) -> Result<DeviceCommand, String> {
             Ok(command(SET_AUTO_SHUTDOWN, vec![*value], SET_AUTO_SHUTDOWN + 0x10))
         }
         DeviceAction::Volume { value } => Ok(command(SET_VOLUME, vec![*value], SET_VOLUME + 0x10)),
+        DeviceAction::Sound { target, value } => {
+            if !(1..=2).contains(target) {
+                return Err(format!(
+                    "sound target {target} is outside 1-2 (1 = Bluetooth, 2 = power-on)"
+                ));
+            }
+            let payload = match value {
+                Some(on) => vec![0x01, *target, u8::from(*on)],
+                None => vec![0x02, *target, 0x00],
+            };
+            Ok(command(SOUND_SETTINGS, payload, SOUND_SETTINGS + 0x10))
+        }
         DeviceAction::TestPage => Ok(command(PRINT_TEST_PAGE, vec![0x01], PRINT_TEST_PAGE + 0x10)),
+        DeviceAction::Reset => Ok(command(PRINTER_RESET, vec![0x01], PRINTER_RESET + 0x10)),
         DeviceAction::Firmware => Ok(command(PRINTER_INFO, vec![0x09], PRINTER_INFO + 0x09)),
         DeviceAction::Serial => Ok(command(PRINTER_INFO, vec![0x0b], PRINTER_INFO + 0x0b)),
     }
@@ -1909,7 +2160,8 @@ fn device_values(action: &DeviceAction, data: &[u8]) -> BTreeMap<String, String>
         DeviceAction::Calibrate
         | DeviceAction::AutoShutdown { .. }
         | DeviceAction::Volume { .. }
-        | DeviceAction::TestPage => {
+        | DeviceAction::TestPage
+        | DeviceAction::Reset => {
             // Simple response: empty or 0x01 is success.
             let accepted = matches!(data.first(), None | Some(0x01));
             values.insert("accepted".into(), accepted.to_string());
@@ -1919,6 +2171,24 @@ fn device_values(action: &DeviceAction, data: &[u8]) -> BTreeMap<String, String>
             if let (Some(inner), Some(outer)) = (be_u32_at(data, 0), be_u32_at(data, 4)) {
                 values.insert("inner".into(), inner.to_string());
                 values.insert("outer".into(), outer.to_string());
+            }
+        }
+        DeviceAction::Times => {
+            // `0x64` reply: two big-endian u16 counters (`00 2a 00 2a`).
+            if let (Some(first), Some(second)) = (be_u16_at(data, 0), be_u16_at(data, 2)) {
+                values.insert("first".into(), first.to_string());
+                values.insert("second".into(), second.to_string());
+            }
+        }
+        DeviceAction::Sound { target, .. } => {
+            // `0x68` reply: [mode, target, value]; value 0/1 is the flag.
+            if let Some(&value) = data.get(2) {
+                values.insert(
+                    "target".into(),
+                    data.get(1).copied().unwrap_or(*target).to_string(),
+                );
+                values.insert("value".into(), value.to_string());
+                values.insert("enabled".into(), (value != 0).to_string());
             }
         }
         DeviceAction::Firmware => {
@@ -3632,6 +3902,165 @@ mod tests {
         assert_eq!(result.values.get("firmware").map(String::as_str), Some("9.0"));
     }
 
+    #[test]
+    fn console_unlock_outcome_uses_the_live_reply_checksums() {
+        let accepted = parse_unlock_outcome("COM5", "#20001 V04.01,D11_Pro-IB27010469*", "#20001:1*38#")
+            .unwrap();
+        assert!(accepted.accepted);
+        assert_eq!(accepted.reply, "#20001:1*38#");
+        let rejected = parse_unlock_outcome("COM5", "#20001 V04.01,X*", "#20001:0*39#").unwrap();
+        assert!(!rejected.accepted);
+        // Wrong checksum or unrelated text is an error, not a rejection.
+        let bad = parse_unlock_outcome("COM5", "#20001 V04.01,X*", "#20001:1*00#").unwrap_err();
+        assert!(bad.contains("unexpected reply"), "{bad}");
+        let garbage = parse_unlock_outcome("COM5", "#20001 V04.01,X*", "rfid read success").unwrap_err();
+        assert!(garbage.contains("unexpected reply"), "{garbage}");
+    }
+
+    #[tokio::test]
+    async fn console_unlock_plan_reads_the_printer_identity() {
+        use niimbot_transport::MockTransport;
+        // The virtual printer with a D11 Pro identity (model 531, serial, hw 4.1).
+        let printer = MockTransport::default_printer()
+            .into_printer()
+            .with_console_identity(0x0213, "IB27010469", (4, 1));
+        let mut session = PrinterSession::new(MockTransport::new(printer));
+        session.connect().await.unwrap();
+        let mut link: Link<niimbot_transport::MockTransport, niimbot_transport::MockTransport> =
+            Link::Serial(ConnectedPrinter {
+                session,
+                status: PrinterStatus {
+                    address: "mock".to_string(),
+                    name: None,
+                    protocol_version: None,
+                    max_send_size: None,
+                    message: String::new(),
+                    link: "serial".to_string(),
+                    model: None,
+                    serial_number: None,
+                    gray_supported: None,
+                },
+            });
+        let plan = console_unlock_plan(&mut link).await.unwrap();
+        assert_eq!(plan.line, "#20001 V04.01,D11_Pro-IB27010469*");
+        assert_eq!(plan.name, "D11_Pro-IB27010469");
+        assert_eq!(plan.hardware_version, [4, 1]);
+        assert_eq!(plan.model_prefix.as_deref(), Some("D11_Pro-"));
+    }
+
+    #[tokio::test]
+    async fn console_unlock_line_command_requires_a_connection() {
+        let state = PrinterState::default();
+        let err = console_unlock_line_in(&state).await.unwrap_err();
+        assert_eq!(err, "not connected");
+        let err = unlock_rfid_in(&state, "COM5").await.unwrap_err();
+        assert_eq!(err, "not connected");
+    }
+
+    #[test]
+    fn device_commands_cover_rfid_times_sound_and_reset() {
+        let times = device_command(&DeviceAction::Times).unwrap();
+        assert_eq!(times.opcode, 0x54);
+        assert_eq!(times.payload, vec![0x01]);
+        assert_eq!(times.expected, 0x64);
+
+        let get = device_command(&DeviceAction::Sound {
+            target: 1,
+            value: None,
+        })
+        .unwrap();
+        assert_eq!(get.opcode, 0x58);
+        assert_eq!(get.payload, vec![0x02, 0x01, 0x00]);
+        assert_eq!(get.expected, 0x68);
+
+        let set = device_command(&DeviceAction::Sound {
+            target: 2,
+            value: Some(true),
+        })
+        .unwrap();
+        assert_eq!(set.payload, vec![0x01, 0x02, 0x01]);
+
+        let off = device_command(&DeviceAction::Sound {
+            target: 1,
+            value: Some(false),
+        })
+        .unwrap();
+        assert_eq!(off.payload, vec![0x01, 0x01, 0x00]);
+        assert!(device_command(&DeviceAction::Sound {
+            target: 3,
+            value: Some(true),
+        })
+        .is_err());
+
+        let reset = device_command(&DeviceAction::Reset).unwrap();
+        assert_eq!(reset.opcode, 0x28);
+        assert_eq!(reset.payload, vec![0x01]);
+        assert_eq!(reset.expected, 0x38);
+    }
+
+    #[test]
+    fn device_values_parse_the_new_replies() {
+        let action = DeviceAction::Sound {
+            target: 1,
+            value: None,
+        };
+        let values = device_values(&action, &[0x02, 0x01, 0x01]);
+        assert_eq!(values.get("target").map(String::as_str), Some("1"));
+        assert_eq!(values.get("enabled").map(String::as_str), Some("true"));
+        let values = device_values(&action, &[0x02, 0x01, 0x00]);
+        assert_eq!(values.get("enabled").map(String::as_str), Some("false"));
+        // A rejected mode (0x00 01) carries no sound flag.
+        let rejected = device_values(&action, &[0x00, 0x01]);
+        assert!(rejected.is_empty());
+
+        let times = device_values(&DeviceAction::Times, &[0x00, 0x2a, 0x00, 0x2a]);
+        assert_eq!(times.get("first").map(String::as_str), Some("42"));
+        assert_eq!(times.get("second").map(String::as_str), Some("42"));
+
+        let reset = device_values(&DeviceAction::Reset, &[0x01]);
+        assert_eq!(reset.get("accepted").map(String::as_str), Some("true"));
+        let reset = device_values(&DeviceAction::Reset, &[0x00]);
+        assert_eq!(reset.get("accepted").map(String::as_str), Some("false"));
+    }
+
+    #[tokio::test]
+    async fn device_settings_reach_the_mock_for_times_sound_and_reset() {
+        let mut connected = mock_connected("serial").await;
+        let times = run_device_command(&mut connected, &DeviceAction::Times)
+            .await
+            .unwrap();
+        assert!(times.responded, "mock answers 0x54 with 0x64");
+        assert_eq!(times.action, "times");
+
+        let set = run_device_command(
+            &mut connected,
+            &DeviceAction::Sound {
+                target: 1,
+                value: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(set.responded);
+        assert_eq!(set.action, "sound");
+        let get = run_device_command(
+            &mut connected,
+            &DeviceAction::Sound {
+                target: 1,
+                value: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(get.values.get("enabled").map(String::as_str), Some("false"));
+
+        let reset = run_device_command(&mut connected, &DeviceAction::Reset)
+            .await
+            .unwrap();
+        assert_eq!(reset.action, "reset");
+        assert_eq!(reset.values.get("accepted").map(String::as_str), Some("true"));
+    }
+
     // ------------------------------------------------- link enum dispatch
 
     /// A connected mock printer wrapped in a status snapshot.
@@ -3947,6 +4376,8 @@ pub fn run() {
             printer_heartbeat,
             render_label_preview,
             read_rfid,
+            console_unlock_line,
+            unlock_rfid,
             get_label_size,
             save_label_size,
             list_label_sizes,

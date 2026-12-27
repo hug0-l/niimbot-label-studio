@@ -152,6 +152,19 @@ Updated: 2026-12-17
   the console line/reply rules, a fake `ConsoleLink` with the mock session,
   firmware patch build/verify, the flash confirmation and the rfid-tag
   vectors.
+- Label Studio app: R5 / D11 Pro findings wired into the desktop app
+  (2026-12-27): `print_label(json, gray?, consolePort?)` and
+  `print_batch(labels, copies?, consolePort?)` send the USB-CDC console
+  `#20001` unlock line before every job (batch: before every copy) when a
+  console port is given — on the 1-bit **and** the 16-level grayscale path;
+  the line is built from the printer's own `PrinterInfo` identity
+  (`0x08`/`0x0b`/`0x0c`). New commands `console_unlock_line` (dry run) and
+  `unlock_rfid(consolePort)`; Print tab section "RFID unlock (USB-CDC
+  console)" (port with USB-CDC suggestions, "Unlock before every print
+  (1-bit and grayscale)" toggle, "Send unlock now" showing line + reply).
+  Consumable panel `rollLimitState` (ok / at-limit / over-limit) with
+  `0xDB 14 WriteRfidFail` warnings; Device dialog gains RFID counter `0x54`,
+  sounds `0x58` (Bluetooth / power-on get+set) and printer reset `0x28`.
 - Cloud firmware pull for all models + multi-model static survey (2026-12-26):
   `analysis/lab/pull_all_firmware.py` (fw.niim.blue version listing →
   machineCascadeDetail with `a.(bb-1)` candidates → download + classify;

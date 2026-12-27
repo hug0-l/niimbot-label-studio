@@ -297,6 +297,42 @@ export default function App() {
     }
   }, []);
   const grayAvailable = printer.connected?.gray_supported === true;
+  // D11 Pro R5 RFID unlock through the USB-CDC debug console (`#20001`).
+  // The console is a separate USB CDC port (VID:PID 3513:0001, e.g. COM5);
+  // the flag it sets is cleared at PrintEnd, so the line is re-sent before
+  // every print job (1-bit and 16-level grayscale alike) while enabled.
+  const [consolePort, setConsolePort] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('niimbot.consolePort') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const changeConsolePort = useCallback((value: string) => {
+    setConsolePort(value);
+    try {
+      window.localStorage.setItem('niimbot.consolePort', value);
+    } catch {
+      // Preference persistence is best effort.
+    }
+  }, []);
+  const [unlockBeforePrint, setUnlockBeforePrint] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('niimbot.unlockBeforePrint') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const changeUnlockBeforePrint = useCallback((value: boolean) => {
+    setUnlockBeforePrint(value);
+    try {
+      window.localStorage.setItem('niimbot.unlockBeforePrint', value ? '1' : '0');
+    } catch {
+      // Preference persistence is best effort.
+    }
+  }, []);
+  const unlockConsolePort =
+    unlockBeforePrint && consolePort.trim() ? consolePort.trim() : null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Additional selection for multi-select actions (context menu, Ctrl+click).
   const [extraSelected, setExtraSelected] = useState<string[]>([]);
@@ -368,6 +404,7 @@ export default function App() {
   const printQueue = usePrintQueue(
     printer.linkState === 'connected' && printer.connected !== null,
     notify,
+    unlockConsolePort,
   );
   const canPrint = printer.desktop && printer.linkState === 'connected' && printer.connected !== null;
 
@@ -1171,6 +1208,8 @@ export default function App() {
     try {
       const message = await printLabel(
         JSON.stringify(serializeDocument(printableDoc(doc))),
+        false,
+        unlockConsolePort,
       );
       notify(t('app.backend', { message }), message.includes('not connected') ? 'info' : 'success');
     } catch (err) {
@@ -1454,6 +1493,10 @@ export default function App() {
                 grayPrint={grayPrint && grayAvailable}
                 grayAvailable={grayAvailable}
                 onGrayPrintChange={changeGrayPrint}
+                consolePort={consolePort}
+                unlockBeforePrint={unlockBeforePrint}
+                onConsolePortChange={changeConsolePort}
+                onUnlockBeforePrintChange={changeUnlockBeforePrint}
               />
             </div>
             <div

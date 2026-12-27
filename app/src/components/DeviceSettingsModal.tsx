@@ -39,6 +39,8 @@ function describeResult(t: Translate, result: DeviceResult): string {
       });
     case 'usage':
       return t('device.usageResult', { inner: v.inner ?? '–', outer: v.outer ?? '–' });
+    case 'times':
+      return t('device.timesResult', { first: v.first ?? '–', second: v.second ?? '–' });
     case 'firmware':
       return t('device.firmwareResult', { version: v.firmware ?? '–' });
     case 'serial':
@@ -62,6 +64,9 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [shutdown, setShutdown] = useState(1);
   const [volume, setVolume] = useState(1);
+  const [soundBt, setSoundBt] = useState(true);
+  const [soundPower, setSoundPower] = useState(true);
+  const [soundMessage, setSoundMessage] = useState<string | null>(null);
   const [fwInfo, setFwInfo] = useState<FirmwareInfo | null>(null);
   const [fwConfirm, setFwConfirm] = useState(false);
   const [fwMessage, setFwMessage] = useState<string | null>(null);
@@ -84,6 +89,7 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
   useEffect(() => {
     setFirmware(null);
     setSerial(null);
+    setSoundMessage(null);
     setFwInfo(null);
     setFwConfirm(false);
     setFwMessage(null);
@@ -139,6 +145,47 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
       setFirmware(fw.responded ? (fw.values.firmware ?? null) : null);
       const sn = await deviceSettings({ kind: 'serial' });
       setSerial(sn.responded ? (sn.values.serial ?? null) : null);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const readSounds = async () => {
+    setBusy('sound-read');
+    setError(null);
+    setSoundMessage(null);
+    try {
+      const bt = await deviceSettings({ kind: 'sound', target: 1 });
+      const power = await deviceSettings({ kind: 'sound', target: 2 });
+      if (bt.values.enabled !== undefined) setSoundBt(bt.values.enabled === 'true');
+      if (power.values.enabled !== undefined) setSoundPower(power.values.enabled === 'true');
+      const label = (value: string | undefined) =>
+        value === undefined ? '–' : value === 'true' ? t('device.soundOn') : t('device.soundOff');
+      setSoundMessage(
+        t('device.soundResult', {
+          bt: label(bt.values.enabled),
+          power: label(power.values.enabled),
+        }),
+      );
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const applySounds = async () => {
+    setBusy('sound-apply');
+    setError(null);
+    setSoundMessage(null);
+    try {
+      const bt = await deviceSettings({ kind: 'sound', target: 1, value: soundBt });
+      const power = await deviceSettings({ kind: 'sound', target: 2, value: soundPower });
+      const accepted =
+        bt.values.enabled !== undefined && power.values.enabled !== undefined;
+      setSoundMessage(accepted ? t('device.soundApplied') : t('device.rejected'));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -253,8 +300,11 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
                 {button('calibrate', t('device.calibrate'), { kind: 'calibrate' })}
                 {button('paper', t('device.paperInfo'), { kind: 'paperInfo' })}
                 {button('usage', t('device.usage'), { kind: 'usage' })}
+                {button('times', t('device.times'), { kind: 'times' })}
                 {button('test', t('device.testPage'), { kind: 'testPage' })}
+                {button('reset', t('device.reset'), { kind: 'reset' })}
               </div>
+              <p className="hint">{t('device.resetHint')}</p>
 
               <div className="device-settings-row">
                 <label className="field">
@@ -300,6 +350,44 @@ export function DeviceSettingsModal({ open, printer, onClose }: Props) {
                 </button>
               </div>
               <p className="hint">{t('device.volumeHint')}</p>
+
+              <div className="device-settings-row">
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={soundBt}
+                    onChange={(event) => setSoundBt(event.target.checked)}
+                  />
+                  {t('device.soundBt')}
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={soundPower}
+                    onChange={(event) => setSoundPower(event.target.checked)}
+                  />
+                  {t('device.soundPower')}
+                </label>
+              </div>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="small-btn"
+                  disabled={!ready}
+                  onClick={() => void readSounds()}
+                >
+                  {busy === 'sound-read' ? t('device.working') : t('device.soundRead')}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={!ready}
+                  onClick={() => void applySounds()}
+                >
+                  {busy === 'sound-apply' ? t('device.working') : t('device.soundApply')}
+                </button>
+              </div>
+              {soundMessage && <p className="hint">{soundMessage}</p>}
 
               <div className="firmware-section">
                 <div className="label">{t('device.firmwareUpdate')}</div>

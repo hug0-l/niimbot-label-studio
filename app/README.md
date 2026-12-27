@@ -131,17 +131,47 @@ NIIMBOT hardware). The renderer converts with `px = round(dpi / 25.4 × mm)`.
 
 ## Printing
 
-`src-tauri/src/lib.rs` exposes:
+`src-tauri/src/lib.rs` exposes the printer commands; all print/device
+commands run over the active BLE or classic-serial (SPP) session:
 
-```rust
-#[tauri::command]
-fn print_label(json: String) -> String
-```
+| Command | Purpose |
+|---|---|
+| `connect_printer` / `connect_serial` / `disconnect_printer` / `printer_status` | connection + status snapshot |
+| `print_label(json, gray?, consolePort?)` | print one label: 1-bit, or 16-level grayscale when `gray` is set and the printer advertises it (`0xAF` field `0x20`) |
+| `print_batch(labels, copies?, consolePort?)` | print several labels |
+| `configure_printer(settings)` | SetDensity / SetPrintSpeed / SetLabelType / SetPrintMode / HalfCut / PrintQuantity / PrintTestPage |
+| `device_settings(action)` | calibrate `0x8E`, paper info `0x59`, usage `0x19`, RFID counter `0x54`, auto-shutdown `0x27`, volume `0x2E`, sounds `0x58`, test page `0x5A`, printer reset `0x28`, firmware `0x40 09`, serial `0x40 0b` |
+| `read_rfid(tag)` / `read_printing_history` / `read_key_function` | consumable tag / per-roll history / key function |
+| `console_unlock_line` / `unlock_rfid(consolePort)` | D11 Pro R5 RFID unlock over the USB-CDC debug console |
+| `validate_firmware` / `flash_firmware` | firmware validation and transfer |
 
-It validates that the argument is JSON and returns `"not connected"`. The
-Print button stays disabled until a NIIMBOT transport (BLE, serial, Wi-Fi) is
-implemented. The Label tab has a **Check backend** button that invokes the stub
-so the IPC path can be verified.
+### 16-level grayscale
+
+With grayscale selected, `print_label` renders through `render_gray`, rotates
+by the document `print_rotation`, pads to the printhead width, sets the
+PrintStart page color to `3` and streams `0x8D` rows. The print queue keeps
+the `gray` flag per label job.
+
+### D11 Pro R5 RFID unlock (USB-CDC console)
+
+The D11 Pro 4.28 firmware refuses to print when the RFID tag is missing,
+unreadable, or `used >= limit` (the `RfidInfo` `capacity` field is the limit)
+— the commands reply `0xDB 14` (`WriteRfidFail`). The only field bypass is
+the debug-console command `#20001 V04.01,D11_Pro-<serial>*`, sent to the
+separate USB-CDC console port (USB VID:PID `3513:0001`, e.g. `COM5`, 115200
+8N1, DTR/RTS). It sets the bypass flag `[0x207EC+0xB] = 1`; the firmware
+clears it at PrintEnd and on power-off, so the line is sent before **every**
+job (batch: before every copy) — the 16-level grayscale path included.
+
+* Print tab → **RFID unlock (USB-CDC console)**: console port (USB-CDC ports
+  are suggested from the serial-port list), *Unlock before every print (1-bit
+  and grayscale)* toggle, and *Send unlock now* (shows the `#20001` line and
+  the `#20001:1*38#` reply).
+* Consumable panel: shows the used / limit state and warns when the roll is
+  at or over its limit.
+* The device dialog also exposes the firmware-verified extras: RFID success
+  counter (`0x54`), sound settings (`0x58`, Bluetooth / power-on), and
+  printer reset (`0x28`).
 
 ## Verification
 

@@ -6,6 +6,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- Label Studio app: D11 Pro findings wired into the desktop app (2026-12-27):
+  * `print_label(json, gray?, consolePort?)` and `print_batch(labels,
+    copies?, consolePort?)` send the USB-CDC console `#20001` R5 unlock line
+    before every print job (batch: before every copy) when a console port is
+    configured — on the 1-bit and the 16-level grayscale path alike. The line
+    is built from the printer's own `PrinterInfo` identity (`0x08` model,
+    `0x0b` serial, `0x0c` hardware version) and checked against the
+    `#20001:1*NN#` reply/checksum.
+  * New commands `console_unlock_line` (dry run) and `unlock_rfid(consolePort)`;
+    Print tab → "RFID unlock (USB-CDC console)": console port (USB-CDC ports
+    suggested from the serial-port list, VID:PID 3513:0001), "Unlock before
+    every print (1-bit and grayscale)" toggle, "Send unlock now" showing the
+    line and reply.
+  * Consumable panel: `rollLimitState` (ok / at-limit / over-limit) and
+    warnings when `used == / > limit` (firmware `0xDB 14 WriteRfidFail`) that
+    point at the console unlock or a new roll.
+  * Device dialog: RFID success counter (`0x54` → `0x64`), sound settings
+    (`0x58` → `0x68`, Bluetooth / power-on get + set) and printer reset
+    (`0x28` → `0x38`, no reboot on 4.28); `device_settings` learns the
+    `times` / `sound` / `reset` actions.
+  * Tests: Rust — `#20001` plan built from the mock printer identity, live
+    reply checksums (`#20001:1*38#` / `#20001:0*39#`), `0x54`/`0x58`/`0x28`
+    command payloads + reply parsing, mock round-trip; TS — `rollLimitState`.
 - D11 Pro live session 2026-12-27 (R5 flash attempt + USB-CDC path):
   * Flash of the patched image was attempted with owner approval — 5 runs
     (SPP COM4 `--force` unlock 4.28; SPP unlock v429; owner power cycles with

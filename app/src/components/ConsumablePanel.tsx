@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { DeviceSpec } from '../deviceCatalog';
 import type { PrinterController } from '../hooks/usePrinter';
 import { useT } from '../i18n';
-import { consumableKey, remainingLabels } from '../lib/consumable';
+import { consumableKey, remainingLabels, rollLimitState } from '../lib/consumable';
 import type { RollSnapshot } from '../lib/roll';
 import { defaultPrinterSettings, rollCanvasSize } from '../lib/rollAuto';
 import { paperFormFromLabelType } from '../paper';
@@ -309,6 +309,10 @@ export function ConsumablePanel({
   };
 
   const remaining = tag ? remainingLabels(tag) : null;
+  // D11 Pro R5 lock: the firmware blocks printing (0xDB 14 WriteRfidFail) when
+  // the tag is missing/unreadable or `used >= limit` (the RfidInfo `capacity`
+  // field is the roll limit). The USB-CDC console unlock bypasses the check.
+  const limitState = tag ? rollLimitState(tag) : 'unknown';
 
   // Share the current roll with the Data tab. `entry` tracks the local catalog
   // state of this roll, so the batch estimate only shows once it is known.
@@ -370,50 +374,68 @@ export function ConsumablePanel({
 
       {tag &&
         (tag.tag_present ? (
-          <dl className="printer-meta">
-            {tag.barcode && (
-              <div>
-                <dt>{t('consumable.barcode')}</dt>
-                <dd>{tag.barcode}</dd>
+          <>
+            <dl className="printer-meta">
+              {tag.barcode && (
+                <div>
+                  <dt>{t('consumable.barcode')}</dt>
+                  <dd>{tag.barcode}</dd>
+                </div>
+              )}
+              {tag.uuid && (
+                <div>
+                  <dt>{t('consumable.uuid')}</dt>
+                  <dd>{tag.uuid}</dd>
+                </div>
+              )}
+              {tag.serial && (
+                <div>
+                  <dt>{t('consumable.serial')}</dt>
+                  <dd>{tag.serial}</dd>
+                </div>
+              )}
+              {tag.capacity !== null && (
+                <div>
+                  <dt>{t('consumable.capacity')}</dt>
+                  <dd>{tag.capacity}</dd>
+                </div>
+              )}
+              {tag.used !== null && (
+                <div>
+                  <dt>{t('consumable.used')}</dt>
+                  <dd>{tag.used}</dd>
+                </div>
+              )}
+              {remaining !== null && (
+                <div>
+                  <dt>{t('consumable.remaining')}</dt>
+                  <dd>{remaining}</dd>
+                </div>
+              )}
+              {tag.consumable_type !== null && (
+                <div>
+                  <dt>{t('consumable.consumableType')}</dt>
+                  <dd>{tag.consumable_type}</dd>
+                </div>
+              )}
+            </dl>
+            {limitState === 'over-limit' && tag && (
+              <div className="model-warning warn" role="alert">
+                {t('consumable.limitExceeded', {
+                  used: tag.used ?? 0,
+                  limit: tag.capacity ?? 0,
+                })}
               </div>
             )}
-            {tag.uuid && (
-              <div>
-                <dt>{t('consumable.uuid')}</dt>
-                <dd>{tag.uuid}</dd>
+            {limitState === 'at-limit' && tag && (
+              <div className="model-warning warn">
+                {t('consumable.limitReached', {
+                  used: tag.used ?? 0,
+                  limit: tag.capacity ?? 0,
+                })}
               </div>
             )}
-            {tag.serial && (
-              <div>
-                <dt>{t('consumable.serial')}</dt>
-                <dd>{tag.serial}</dd>
-              </div>
-            )}
-            {tag.capacity !== null && (
-              <div>
-                <dt>{t('consumable.capacity')}</dt>
-                <dd>{tag.capacity}</dd>
-              </div>
-            )}
-            {tag.used !== null && (
-              <div>
-                <dt>{t('consumable.used')}</dt>
-                <dd>{tag.used}</dd>
-              </div>
-            )}
-            {remaining !== null && (
-              <div>
-                <dt>{t('consumable.remaining')}</dt>
-                <dd>{remaining}</dd>
-              </div>
-            )}
-            {tag.consumable_type !== null && (
-              <div>
-                <dt>{t('consumable.consumableType')}</dt>
-                <dd>{tag.consumable_type}</dd>
-              </div>
-            )}
-          </dl>
+          </>
         ) : (
           <p className="hint">{t('consumable.noTag')}</p>
         ))}

@@ -405,6 +405,14 @@ response is captured.
 All three R5 findings are now available as `niimbot` subcommands (Rust, no
 Python needed; tests in `rust/crates/niimbot-cli/tests/cli.rs`):
 
+The Label Studio desktop app also exposes them (2026-12-27): `print_label` /
+`print_batch` take an optional USB-CDC console port (unlock line re-sent
+before every job, 1-bit and 16-level grayscale), the Print tab has an "RFID
+unlock (USB-CDC console)" section (port, "unlock before every print" toggle,
+"Send unlock now"), the Consumable panel warns at/over the roll limit
+(`rollLimitState`), and the Device dialog adds the `0x54` counter, `0x58`
+sounds and `0x28` printer reset. See `app/README.md` § Printing.
+
 * **USB-CDC console driver** (`niimbot-protocol::console`,
   `niimbot-transport::console::UsbConsole`, `niimbot unlock`):
   * 115200 8N1, DTR/RTS on, CRLF lines, 3 s reply timeout, `*NN#` reply

@@ -23,13 +23,82 @@ async function invokeCommand<T>(command: string, args?: Record<string, unknown>)
 
 /**
  * Ask the Tauri shell to print a label JSON document.
- * Rendering to the printer is not wired yet, so the Rust side reports the
- * connection state instead of printing. In a plain browser there is no shell.
+ * In a plain browser there is no shell. `gray` selects the 16-level
+ * grayscale path (0x8d rows); `consolePort` is the D11 Pro USB-CDC debug
+ * console port (e.g. `COM5`) — when set, the `#20001` RFID unlock line is
+ * sent before the job (both on the 1-bit and the grayscale path).
  */
-export async function printLabel(json: string, gray = false): Promise<string> {
+export async function printLabel(
+  json: string,
+  gray = false,
+  consolePort?: string | null,
+): Promise<string> {
   if (!isTauri()) return 'not connected (browser preview)';
   const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<string>('print_label', { json, gray });
+  return invoke<string>('print_label', {
+    json,
+    gray,
+    ...(consolePort ? { consolePort } : {}),
+  });
+}
+
+/** Identity + `#20001` line built from the connected printer (Rust `ConsoleUnlockPlan`). */
+export interface ConsoleUnlockPlan {
+  /** Full line without CRLF, e.g. `#20001 V04.01,D11_Pro-IB27010469*`. */
+  line: string;
+  /** Device name `<model prefix><serial>`. */
+  name: string;
+  /** Hardware version `[major, minor]` (D11 Pro: `[4, 1]` → `V04.01`). */
+  hardware_version: [number, number];
+  /** Model prefix from the console table (`D11_Pro-`, ...), when present. */
+  model_prefix: string | null;
+}
+
+/** Reply of the USB-CDC console to the `#20001` unlock line (Rust `ConsoleUnlockResult`). */
+export interface ConsoleUnlockResult {
+  /** Line that was sent. */
+  line: string;
+  /** Reply line, e.g. `#20001:1*38#`. */
+  reply: string;
+  /** True when the reply was `#20001:1` with a valid checksum. */
+  accepted: boolean;
+}
+
+function normalizeUnlockPlan(raw: unknown): ConsoleUnlockPlan {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const hw = Array.isArray(o.hardware_version) ? o.hardware_version : [];
+  return {
+    line: String(o.line ?? ''),
+    name: String(o.name ?? ''),
+    hardware_version: [Number(hw[0]) || 0, Number(hw[1]) || 0],
+    model_prefix: optionalString(o.model_prefix),
+  };
+}
+
+function normalizeUnlockResult(raw: unknown): ConsoleUnlockResult {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    line: String(o.line ?? ''),
+    reply: String(o.reply ?? ''),
+    accepted: o.accepted === true,
+  };
+}
+
+/** Dry run: build the `#20001` unlock line for the connected printer. */
+export async function consoleUnlockLine(): Promise<ConsoleUnlockPlan> {
+  const raw = await invokeCommand<unknown>('console_unlock_line');
+  return normalizeUnlockPlan(raw);
+}
+
+/**
+ * Send the `#20001` RFID unlock line to the USB-CDC console port now.
+ * Needs the D11 Pro USB-CDC console port (USB VID:PID 3513:0001, e.g. COM5);
+ * the flag is cleared at PrintEnd and on power-off, so it is re-sent before
+ * every print job when a console port is configured.
+ */
+export async function unlockRfid(consolePort: string): Promise<ConsoleUnlockResult> {
+  const raw = await invokeCommand<unknown>('unlock_rfid', { consolePort });
+  return normalizeUnlockResult(raw);
 }
 
 /** One PDF page rasterized by the desktop backend (Rust `PdfPageImage`). */
@@ -103,11 +172,20 @@ export async function readPrintingHistory(): Promise<PrintingHistoryRecord[]> {
   });
 }
 
-/** Print several label documents, optionally `copies` times each. */
-export async function printBatch(labels: string[], copies?: number): Promise<string[]> {
+/** Print several label documents, optionally `copies` times each.
+ *
+ * `consolePort` (D11 Pro USB-CDC console, e.g. `COM5`) makes the backend
+ * re-send the `#20001` RFID unlock line before every printed copy.
+ */
+export async function printBatch(
+  labels: string[],
+  copies?: number,
+  consolePort?: string | null,
+): Promise<string[]> {
   const raw = await invokeCommand<unknown>('print_batch', {
     labels,
     ...(copies && copies > 1 ? { copies } : {}),
+    ...(consolePort ? { consolePort } : {}),
   });
   return Array.isArray(raw) ? raw.map((entry) => String(entry)) : [];
 }
@@ -370,9 +448,12 @@ export type DeviceAction =
   | { kind: 'calibrate' }
   | { kind: 'paperInfo' }
   | { kind: 'usage' }
+  | { kind: 'times' }
   | { kind: 'autoShutdown'; value: number }
   | { kind: 'volume'; value: number }
+  | { kind: 'sound'; target: number; value?: boolean }
   | { kind: 'testPage' }
+  | { kind: 'reset' }
   | { kind: 'firmware' }
   | { kind: 'serial' };
 

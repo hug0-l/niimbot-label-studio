@@ -61,6 +61,7 @@ function writeStoredQueue(jobs: PrintJob[]): void {
 export function usePrintQueue(
   canPrint: boolean,
   notify: (text: string, kind?: NotifyKind) => void,
+  consolePort: string | null = null,
 ): PrintQueueController {
   const t = useT();
   const [jobs, setJobs] = useState<PrintJob[]>(() => readStoredQueue());
@@ -69,8 +70,11 @@ export function usePrintQueue(
   const runningRef = useRef(false);
   const notifyRef = useRef(notify);
   const tRef = useRef(t);
+  /** USB-CDC console port for the `#20001` R5 unlock (null = off). */
+  const consolePortRef = useRef<string | null>(consolePort);
   notifyRef.current = notify;
   tRef.current = t;
+  consolePortRef.current = consolePort;
 
   useEffect(() => {
     jobsRef.current = jobs;
@@ -91,9 +95,11 @@ export function usePrintQueue(
     void (async () => {
       try {
         if (job.kind === 'batch') {
-          await printBatch(job.labels, job.copies);
+          await printBatch(job.labels, job.copies, consolePortRef.current);
         } else {
-          for (const label of job.labels) await printLabel(label, job.gray);
+          for (const label of job.labels) {
+            await printLabel(label, job.gray, consolePortRef.current);
+          }
         }
         patch({ status: 'done', labels: [], error: null });
         notifyRef.current(tRef.current('queue.done', { title: job.title }), 'success');
