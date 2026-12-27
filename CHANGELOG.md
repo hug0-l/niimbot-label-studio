@@ -6,6 +6,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- Desktop release builds for Windows and macOS (2026-12-27):
+  * Windows: `npm run tauri build` with `bundle.targets = "all"` produced the
+    NSIS installer (`NIIMBOT Label Studio_0.5.0_x64-setup.exe`, 4.60 MiB) and
+    the MSI (`NIIMBOT Label Studio_0.5.0_x64_en-US.msi`, 6.46 MiB) locally —
+    verified end to end (release binary built, both bundles generated).
+  * macOS: universal (`--target universal-apple-darwin`, arm64 + x86_64)
+    `.app` + `.dmg`; macOS bundles cannot be cross-compiled from Windows
+    (Tauri macOS deps pull `objc2-exception-helper`, a C shim needing the
+    macOS toolchain), so the build runs on a Mac or the CI workflow below.
+    `cargo check --target aarch64-apple-darwin` passes for `niimbot-render`,
+    `niimbot-transport` (ble + serial), `niimbot-protocol` and `niimbot-cli`.
+    Added `src-tauri/Info.plist` (`NSBluetoothAlwaysUsageDescription` /
+    `NSBluetoothPeripheralUsageDescription` for CoreBluetooth); the non-Windows
+    PDF rasterizer lookup also checks `/opt/homebrew/bin`, `/usr/local/bin`
+    and `/opt/local/bin` (Finder-launched apps get a minimal PATH).
+  * `.github/workflows/release.yml`: builds windows-latest (NSIS + MSI) and
+    macos-latest (universal `.app` + `.dmg`), uploads artifacts, attaches
+    them to a GitHub release on `app-v*` tags; optional Apple signing /
+    notarization via `APPLE_*` repository secrets.
+  * `app/README.md`: new "Release builds" section (outputs, requirements,
+    unsigned-Gatekeeper note, PDF tool requirements on macOS).
 - Label Studio app: D11 Pro findings wired into the desktop app (2026-12-27):
   * `print_label(json, gray?, consolePort?)` and `print_batch(labels,
     copies?, consolePort?)` send the USB-CDC console `#20001` R5 unlock line

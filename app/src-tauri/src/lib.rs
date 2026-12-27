@@ -922,6 +922,7 @@ async fn print_job_with_timeout(
     width: u16,
     options: &PrintOptions,
 ) -> Result<(), String> {
+    #[cfg(debug_assertions)]
     let started = std::time::Instant::now();
     let outcome = tokio::time::timeout(PRINT_JOB_TIMEOUT, link.print_job(rows, width, options)).await;
     match outcome {
@@ -1399,8 +1400,19 @@ fn rasterize_pdf_bytes(path: &Path, page_index: u32, width: u32) -> Result<(Vec<
 
 #[cfg(not(windows))]
 fn find_program(name: &str) -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).collect())
+        .unwrap_or_default();
+    // A Finder-launched macOS app gets a minimal PATH; look in Homebrew's
+    // standard prefixes too (pdftoppm/mutool are usually installed there).
+    #[cfg(target_os = "macos")]
+    for extra in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] {
+        let dir = PathBuf::from(extra);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs.into_iter()
         .map(|dir| dir.join(name))
         .find(|candidate| candidate.is_file())
 }

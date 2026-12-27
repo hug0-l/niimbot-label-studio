@@ -152,6 +152,15 @@ Updated: 2026-12-17
   the console line/reply rules, a fake `ConsoleLink` with the mock session,
   firmware patch build/verify, the flash confirmation and the rfid-tag
   vectors.
+- Desktop release builds (2026-12-27): `tauri.conf.json` `bundle.targets =
+  "all"`; Windows NSIS + MSI built locally (4.60 / 6.46 MiB); macOS universal
+  (`--target universal-apple-darwin`) path + `.github/workflows/release.yml`
+  (windows-latest nsis+msi, macos-latest app+dmg, optional Apple signing
+  secrets, artifacts + tag release); `Info.plist` Bluetooth usage strings;
+  macOS PDF tool lookup includes Homebrew prefixes; `niimbot-render` /
+  `niimbot-transport` / `niimbot-protocol` / `niimbot-cli` check for
+  `aarch64-apple-darwin`. macOS bundles must be built on macOS/CI.
+  See `app/README.md` § Release builds.
 - Label Studio app: R5 / D11 Pro findings wired into the desktop app
   (2026-12-27): `print_label(json, gray?, consolePort?)` and
   `print_batch(labels, copies?, consolePort?)` send the USB-CDC console
