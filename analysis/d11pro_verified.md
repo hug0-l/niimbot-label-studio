@@ -439,6 +439,21 @@ Bluetooth: `SPP slave`, `YichipFPGA-1308`, `Yichip Xy Test`, `Yichip-le`,
 `bt status:%s` — the dual-mode (SPP + LE) Yichip BT stack lives in the same
 firmware; BLE is not a separate module.
 
+**YC3122 SDK reference (RT-Thread BSP, 2026-12-27):** RT-Thread v5.0.1+
+ships `bsp/yichip/yc3122-pos` — the Yichip YC3122 vendor SDK for the same
+rev AB silicon: `yc3122.h` + `YC3122.svd` (register map), `libraries/sdk/`
+(`yc_gpio.c/.h`, `yc_uart.c/.h`, `yc_wdt.c/.h`, `yc_exti.c/.h`, `yc_qspi.h`
++ `libyc_qspi.a`/`yc_qspi.lib`), `libraries/core/rom_api.h` (ROM API table:
+delay 0x5020/0x5058+1, OTP, LPM sleep, QSPI flash; our image calls
+`0x5059` = `FUNC_DELAY_MS_ADDR` of rev AB → confirms AB), `board_config.h`
+(GPIO/UART pin map). It contains **no BT/BLE stack**. Register bases from
+`yc3122.h`: `MWDT` 0xF0000, `MRCC` 0xF8400, `MSYSCTRL` 0xF8520, `MRSTGEN`
+0xF8574, `MGPIO` 0xF8700, `MLPM` 0xFA800, `MRTC` 0xFAF00, `MADC` 0xFBB00.
+This maps four addresses used in the 4.28 image: `0xF87C0` = MGPIO+0xC0
+(GPIO input read `0x1013680`), `0xF8540` = MSYSCTRL+0x20, `0xFAA80` =
+MLPM+0x280 (the `0x55/0xAA/0x17` + watchdog reset sequence `0x1016F88`),
+`MWDT->KICK` key 0x5937 (feed).
+
 ### 3.3 GATT table on flash
 
 At VA `0x01033FBF` (payload offset `0x23FBF`), little-endian wire order:

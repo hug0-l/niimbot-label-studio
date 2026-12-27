@@ -281,10 +281,14 @@ Updated: 2026-12-17
   patch --preset unlock` (= `analysis/tools/fw_patch.py`; 3 bit-19
   suppressions + `no_tag_writeback`, CRCs recomputed and verified, CLI dry-run
   + `--flash --mock` accepted — see "Prepared, awaiting owner approval to
-  flash"); (c) per-job USB-CDC console flag `niimbot unlock --port COM4
-  --console-port COM5` (or `--console-port COM5` on a print command; cleared
-  at PrintEnd). Owner decision pending: flash it (needs COM4 + one label to
-  verify) or not.
+  flash"); (b) is blocked in practice: flashed live 2026-12-27 (owner-approved,
+  SPP + BLE, patched and pure-official-bumped images) — the printer ACKs
+  `0x9D=1` / `0x9E=1` but keeps booting the old 4.28 image
+  (`analysis/d11pro_rfid_patch_image.md` §8); (c) per-job USB-CDC console flag
+  `niimbot unlock --port COM4 --console-port COM5` (or `--console-port COM5`
+  on a print command; cleared at PrintEnd) — **verified live 2026-12-27**
+  (`#20001:1*38#`, per-job `--console-port` print OK) → **this is the working
+  path** (owner chose it 2026-12-27).
 
 ### 3. Minor polish
 - (none open)
@@ -363,7 +367,19 @@ Updated: 2026-12-17
 - Optional: read the physical gap between the printed 144-dot ruler bars and
   the paper edges to add a non-symmetric safe margin.
 
-## Prepared, awaiting owner approval to flash (offline done, 2026-12-26)
+## Flash prepared (offline done, 2026-12-26) — flashed 2026-12-27, ACKed but did NOT switch
+
+**Update 2026-12-27 (owner-approved flash):** five live attempts (SPP COM4
+`--force` unlock 4.28; SPP unlock v429; owner power cycles with cable on/off;
+SPP official 4.28 body with version bumped to 4.29; BLE GATT flash via
+`local/hw_20261225/ble_flasher.py`) all returned `0x9D=1`, `0x9E=1` and the
+printer reset, but `0x40 09` kept answering `04 1c` (4.28) and the tag
+`used` still advanced after a print → the staged image never becomes the
+running one (details: `analysis/d11pro_rfid_patch_image.md` §8). **The
+firmware-patch route is blocked**; the device stays on stock 4.28 and the
+owner chose the USB-CDC console `#20001` path (`niimbot unlock` /
+`--console-port`, verified live). The notes below are kept as the offline
+build record.
 
 The owner's goal is a D11 Pro that prints without a chip / with third-party
 labels, so the R5 lock is patched at the firmware level instead of worked
@@ -405,9 +421,18 @@ done (`analysis/d11pro_opcodes_heartbeat.md` §6/§7). The rest needs one of:
 
 - **Hardware runs**: R5 tag swaps T1/T2/T2b/T3, gray `0x8D` printout check,
   head-offset measurement, `0x15` PrintQuantity, `0x8E` calibration, BLE bond
-  across power cycles, flashing the prepared R5 patch image (see the section
-  above). USB-CDC `#20001` console done 2026-12-26 (`d11pro_rfid_r5.md` §2.7).
+  across power cycles. Flash of the prepared R5 patch image was attempted
+  2026-12-27 and did not switch (see above). USB-CDC `#20001` console done
+  2026-12-26 and used live 2026-12-27 (`d11pro_rfid_r5.md` §2.7/§4.1).
 - **Firmware images**: other printer families (D11 203 dpi is the only other
   image on hand) for opcode/profile diffs.
 - **Yichip YC3122 BLE SDK or a live RAM trace**: the BLE stack is not in the
-  image (only `yc_bt_mult.c` glue + RAM-init GATT record stream).
+  image (only `yc_bt_mult.c` glue + RAM-init GATT record stream). The RT-Thread
+  `bsp/yichip/yc3122-pos` BSP (v5.0.1+) has the YC3122 vendor SDK peripherals
+  (`yc_gpio/uart/wdt/exti`, `yc_qspi` blob), `yc3122.h` / `YC3122.svd` register
+  map and `rom_api.h` (ROM delay/OTP/LPM/QSPI; confirms YC3122 rev AB via
+  `0x5059` = `FUNC_DELAY_MS_ADDR`) but **no BT/BLE stack**; public BT leads:
+  `oushaojun/yc1021_bluetooth` (YC1021, older), `Yichip-Microelectronics/16xx`
+  (YC16xx RISC-V BLE 5.4, different chip); YC3122 datasheet mentions an
+  optional RSA-signed secure boot on the YC3X family (worth checking for the
+  "flash ACK but no switch" issue).

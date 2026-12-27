@@ -6,6 +6,30 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 ## [Unreleased]
 
 ### Added
+- D11 Pro live session 2026-12-27 (R5 flash attempt + USB-CDC path):
+  * Flash of the patched image was attempted with owner approval — 5 runs
+    (SPP COM4 `--force` unlock 4.28; SPP unlock v429; owner power cycles with
+    USB cable on / off; SPP pure official 4.28 body with version bumped to
+    4.29; BLE GATT flash via `local/hw_20261225/ble_flasher.py`, MTU 244,
+    741 chunks ~280 s). Every run got `0x9D=1`, `0x9E=1` (event `0x608`) and
+    a watchdog reset, but `0x40 09` kept answering `04 1c` and the tag `used`
+    still advanced after a print → the staged image never becomes the running
+    one (`analysis/d11pro_rfid_patch_image.md` §8). Patch route blocked; the
+    device stays on stock 4.28.
+  * `niimbot unlock --port COM4 --console-port COM5` verified live
+    (`COM5: -> #20001 V04.01,D11_Pro-IB27010469*`, `<- #20001:1*38#`), and
+    `niimbot image --port COM4 --input local/test-144x472.png --console-port
+    COM5` sent the line before the job then printed (`used` 63 → 64).
+  * Full-length test prints 144 × 472 dots (40 mm): `local/test-144x472.png`,
+    `local/column-ruler-144x472.png`, `local/gray-test-144x472.png` (earlier
+    prints were 160/240 rows → only half the label length); `-safe.png`
+    variants inset 1 mm for the rounded-end bleed band.
+  * Yichip YC3122 SDK/register map found in the RT-Thread BSP
+    `bsp/yichip/yc3122-pos` (v5.0.1+): `yc3122.h` / `YC3122.svd`,
+    `yc_gpio/uart/wdt/exti`, `rom_api.h` (confirms rev AB via
+    `0x5059` = `FUNC_DELAY_MS_ADDR`; maps `0xF87C0`=MGPIO+0xC0,
+    `0xF8540`=MSYSCTRL+0x20, `0xFAA80`=MLPM+0x280, `MWDT`=0xF0000) — but no
+    BLE stack (see `ROADMAP.md`).
 - R5 RFID findings as Rust CLI tools (offline; `analysis/d11pro_rfid_r5.md`
   §4.1): (1) USB-CDC debug console driver — `niimbot-protocol::console`
   (live reply checksums `*NN#` = XOR after `#`, `#20001` line builder with the

@@ -2,8 +2,11 @@
 
 Status: **static analysis complete + baseline print done (2026-12-25 21:24);
 USB-CDC debug console verified live on COM5 and `#20001` bypass flag set
-(2026-12-26, §2.7); live no-tag / reused-tag tests still pending owner
-(physical paper swap).**
+(2026-12-26, §2.7); firmware-patch flash attempted live 2026-12-27 — printer
+ACKs `0x9D`/`0x9E` but keeps booting 4.28, so the patch is not active
+(`d11pro_rfid_patch_image.md` §8); `niimbot unlock --port COM4 --console-port
+COM5` and the per-job `--console-port` path verified live; live no-tag /
+reused-tag tests still pending owner (physical paper swap).**
 
 Question (owner, 2026-12-25): does the D11 Pro firmware itself refuse to print
 without an original RFID-tagged roll (or with an exhausted counter), or is the
@@ -377,8 +380,12 @@ response is captured.
    `analysis/d11pro_rfid_patch_image.md`. Same builder is now a CLI subcommand:
    `niimbot firmware patch --preset unlock [--bump-version] [--flash …]`
    (Rust port, byte-identical output; dry-run default, `--flash` asks for
-   confirmation) — §4.1. Not flashed yet; requires owner go-ahead and a label
-   for verification.
+   confirmation) — §4.1. **Live flash attempted 2026-12-27** (owner-approved,
+   SPP + BLE): `0x9D=1`, `0x9E=1`, watchdog reset, but the printer keeps
+   booting the old 4.28 image (`0x40 09` = `04 1c`; also with a pure
+   official 4.28 body + version bump) — see
+   `analysis/d11pro_rfid_patch_image.md` §8. Patch route blocked; the
+   USB-CDC console path (item 4) is the working unlock.
 4. **USB-serial debug console `#20001`** **[live 2026-12-26, §2.7]**:
    `#20001 V04.01,D11_Pro-IB27010469*` sets `[0x207ec+0xb] = 1` (bypasses the
    error-word check only; cleared on PrintEnd; other PrintStart guards still
@@ -409,7 +416,12 @@ Python needed; tests in `rust/crates/niimbot-cli/tests/cli.rs`):
     `--dry-run` prints the line only. A name without the `D11_Pro-` prefix
     is accepted by the firmware but renames the printer → the CLI warns.
   * `print` / `image` / `batch` take `--console-port COM5`: the line is sent
-    before **every** job (the flag is cleared at PrintEnd).
+    before **every** job (the flag is cleared at PrintEnd). Live 2026-12-27:
+    `niimbot unlock --port COM4 --console-port COM5` →
+    `COM5: -> #20001 V04.01,D11_Pro-IB27010469*` / `<- #20001:1*38#`;
+    `niimbot image --port COM4 --input local/test-144x472.png --console-port
+    COM5` sent the line then printed (PrintStatus `00 01 64 64 15 16 00 00`,
+    tag `used` 63 → 64).
   * Unit tests cover the live reply strings/checksums, the `*`/name rules
     (`V04.` literal, ≤ 20 chars, 10-char `[A-Z0-9]` tail), the framing
     buffer, and a fake `ConsoleLink` end-to-end with the mock printer.
@@ -420,7 +432,9 @@ Python needed; tests in `rust/crates/niimbot-cli/tests/cli.rs`):
     `--flash` requires typing `flash` (or `--yes`). Output is byte-identical
     to the Python-built `D11_Pro_4.28_rfid_unlock*.bin` images (verified:
     payload `F1E5423E` / header `BCA87DF1` / whole `EC5B65A1`; `_all`
-    `EE0DBC62`; `_v429` header `04141A94`).
+    `EE0DBC62`; `_v429` header `04141A94`). Live flash 2026-12-27: ACKed
+    (`0x9D=1`, `0x9E=1`) but the printer stays on 4.28 → see
+    `d11pro_rfid_patch_image.md` §8.
 * **NTAG213 tag payload** (`niimbot-protocol::rfid_tag`, `niimbot rfid-tag`):
   Rust port of `rfid_tag_tool.py` — TEA-ECB with the `0x207A8` key, CRC32
     pair, layout accessors, `reset --new-uuid`, `make` (alias `clone`), 120

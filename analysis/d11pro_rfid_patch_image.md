@@ -1,8 +1,10 @@
-# R5 RFID lock — patched D11 Pro 4.28 image (offline build, NOT flashed)
+# R5 RFID lock — patched D11 Pro 4.28 image (built offline; live flash tried 2026-12-27, did NOT switch)
 
-Date: 2026-12-26. Status: **built and statically verified offline; not flashed,
-not hardware-tested.** Flashing is owner-gated (`ROADMAP.md` "Prepared, awaiting
-owner approval to flash").
+Date: 2026-12-26 (built) / 2026-12-27 (flash attempt). Status: **built and
+statically verified offline; flashed live on 2026-12-27 (owner-approved) — the
+printer ACKs every step (`0x9D=1`, `0x9E=1`, event `0x608`) but keeps booting
+the old 4.28 image, so the patch is NOT active (§8). The working path is the
+USB-CDC console flag `#20001` (`analysis/d11pro_rfid_r5.md` §2.7/§4.1).**
 
 Builder: `analysis/tools/fw_patch.py` (pure Python + optional Capstone) or its
 Rust CLI port `niimbot firmware patch` (`rust/crates/niimbot-cli`, byte-identical
@@ -211,3 +213,39 @@ After the flash (power-cycle, then over COM4):
   printer-side unlock. The CLI/lab print path does not check RFID.
 * If the printer rejects an equal-version image, use `--bump-version` (§6).
 * Gray `0x8D` rows remain unvalidated on hardware (unrelated to this patch).
+
+## 8. Live flash attempt 2026-12-27 — protocol accepts, boot does not switch
+
+Owner approved flashing; device connected (COM4 SPP + COM5 USB-CDC). Log:
+`local/hw_20261225/r5_flash_run_20261227.log` (+ `ble_ver_poll.log`,
+`ble_flasher.py`, `full_length_prints_20261227.log`).
+
+| # | Transport | Image | Steps | After reset / power-cycle |
+|---|---|---|---|---|
+| 1 | SPP COM4 `--force` | `D11_Pro_4.28_rfid_unlock.bin` | 741 chunks, `0x9D=1`, `0x9E=1`, event `0x608`, watchdog reset | `0x40 09` = `04 1c` (4.28). Test print 144x80 OK (page complete) but tag `used` 58 → 59 (console `test rfid1`) → `no_tag_writeback` not active |
+| 2 | SPP COM4 | `D11_Pro_4.28_rfid_unlock_v429.bin` (4.29) | same | `0x40 09` = `04 1c` — not 4.29, also after owner power cycles (cable on / cable off) |
+| 3 | SPP COM4 | official 4.28 body + version bumped to 4.29, no code patches (`D11_Pro_4.28_orig_v429.bin`, header CRC `a25885c7`, whole CRC `49C96124`) | same | `0x40 09` = `04 1c` |
+| 4 | **BLE** (bleak GATT, MTU 244, `local/hw_20261225/ble_flasher.py`) | `D11_Pro_4.28_rfid_unlock_v429.bin` | 741 chunks, ~280 s, `0x9D=1`, `0x9E=1` | `0x40 09` = `04 1c` |
+
+Also: polling `0x40 09` over BLE every 0.2 s during an SPP flash to catch a
+short "trial boot" of the new image — the BLE link is silent during OTA, then
+`04 1c`; no `04 1d` ever seen.
+
+What is known about the OTA path (static): `0x9B` writes the payload to a
+staged flash area via `0x1020A34` (range check `0x1060000..0x07EC010B` ->
+staged base >= `0x01060000`); `0x9C` flushes and verifies the flash CRC
+(`0x10209A8`, event `0x608`, reply `0x9D [1]`); after `0x92` the OTA thread
+(`0x1013D26`..) sends `0x9E [1]`, sets `[0x20A3C] = 0xAAAA`, persists the
+settings block (`0x10253C0` -> flash `0x10FF000`), calls `0x10252E0` (first
+check: `[0x207C9] == 1`, else returns early), then `0x1016F88` (WDT unlock +
+`[0xFAA80]` -> watchdog reset). At boot `0x101FA40` -> `0x101BA70` writes
+`[0x20A3C] = 0xBBBB`. No reader of the `0xAAAA` marker exists in this image, so
+the boot switch (if any) lives in the bootloader / another image, or is keyed
+on a field not yet identified.
+
+Outcome: **the firmware-patch route is blocked**; the device stays on the
+original 4.28 (fully functional). The chosen working path is the USB-CDC
+console flag (`#20001`), verified live 2026-12-27 via
+`niimbot unlock --port COM4 --console-port COM5` (reply `#20001:1*38#`) and
+`niimbot image ... --console-port COM5` (flag line sent before the job, print
+complete).
